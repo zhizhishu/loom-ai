@@ -6,6 +6,7 @@ import { spawn } from 'node:child_process'
 import { seedCompletedOnboardingForAcceptance } from './lib/dev-desktop.mjs'
 import { appExecutablePath, resolvePackageGeneration } from './lib/package-generation.mjs'
 import { evaluate, waitForTarget } from './lib/cdp-ui.mjs'
+import { runProcess } from './lib/run-process.mjs'
 
 const root = resolve(import.meta.dirname, '..')
 const appPath = resolve(
@@ -2341,26 +2342,6 @@ async function historicalProfile(databasePath, agentId) {
   const [profile] = JSON.parse(output)
   assert(profile, `Historical Profile ${agentId} was not retained`)
   return profile
-}
-
-function runProcess(command, args) {
-  return new Promise((resolveRun, rejectRun) => {
-    const child = spawn(command, args, {
-      cwd: root,
-      stdio: ['ignore', 'pipe', 'pipe']
-    })
-    const stdout = []
-    const stderr = []
-    child.stdout.on('data', (chunk) => stdout.push(String(chunk)))
-    child.stderr.on('data', (chunk) => stderr.push(String(chunk)))
-    child.once('error', rejectRun)
-    child.once('close', (code, signal) => {
-      if (code === 0) resolveRun(stdout.join(''))
-      else rejectRun(
-        new Error(`${command} exited with ${code ?? signal}: ${stderr.join('')}`)
-      )
-    })
-  })
 }
 
 function assert(condition, message) {

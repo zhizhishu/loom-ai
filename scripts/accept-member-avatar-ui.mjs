@@ -13,7 +13,8 @@ import { basename, join, resolve } from 'node:path'
 import { spawn } from 'node:child_process'
 import { seedCompletedOnboardingForAcceptance } from './lib/dev-desktop.mjs'
 import { resolvePackageGeneration } from './lib/package-generation.mjs'
-import { evaluate, waitForTarget } from './lib/cdp-ui.mjs'
+import { connectCdp, evaluate, waitForTarget } from './lib/cdp-ui.mjs'
+import { runProcess } from './lib/run-process.mjs'
 
 const root = resolve(import.meta.dirname, '..')
 const appPath = resolve(
@@ -807,43 +808,6 @@ async function openMemberMenuAction(cdp, label) {
   await mouseClick(cdp, '.member-editor-menu-item', label)
 }
 
-async function connectCdp(url) {
-  const socket = new WebSocket(url)
-  const pending = new Map()
-  let nextId = 1
-  await new Promise((resolveOpen, rejectOpen) => {
-    socket.addEventListener('open', resolveOpen, { once: true })
-    socket.addEventListener('error', rejectOpen, { once: true })
-  })
-  socket.addEventListener('message', (event) => {
-    const message = JSON.parse(String(event.data))
-    if (!message.id) return
-    const request = pending.get(message.id)
-    if (!request) return
-    pending.delete(message.id)
-    if (message.error) request.reject(new Error(message.error.message))
-    else request.resolve(message)
-  })
-  socket.addEventListener('close', () => {
-    for (const request of pending.values()) {
-      request.reject(new Error('CDP connection closed'))
-    }
-    pending.clear()
-  })
-  return {
-    send(method, params = {}) {
-      return new Promise((resolveSend, rejectSend) => {
-        const id = nextId++
-        pending.set(id, { resolve: resolveSend, reject: rejectSend })
-        socket.send(JSON.stringify({ id, method, params }))
-      })
-    },
-    close() {
-      socket.close()
-    }
-  }
-}
-
 function sqlLiteral(value) {
   return `'${String(value).replaceAll("'", "''")}'`
 }
@@ -854,24 +818,4 @@ function assert(condition, message) {
 
 function wait(milliseconds) {
   return new Promise((resolveWait) => setTimeout(resolveWait, milliseconds))
-}
-
-function runProcess(command, args) {
-  return new Promise((resolveRun, rejectRun) => {
-    const child = spawn(command, args, {
-      cwd: root,
-      stdio: ['ignore', 'pipe', 'pipe']
-    })
-    const stdout = []
-    const stderr = []
-    child.stdout.on('data', (chunk) => stdout.push(String(chunk)))
-    child.stderr.on('data', (chunk) => stderr.push(String(chunk)))
-    child.once('error', rejectRun)
-    child.once('close', (code, signal) => {
-      if (code === 0) resolveRun(stdout.join(''))
-      else rejectRun(
-        new Error(`${command} exited with ${code ?? signal}: ${stderr.join('')}`)
-      )
-    })
-  })
 }
