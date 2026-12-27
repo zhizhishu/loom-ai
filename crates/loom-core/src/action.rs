@@ -5429,6 +5429,16 @@ mod tests {
         }
     }
 
+    fn require_install_dependency_approval(fixture: &mut Fixture) {
+        crate::creation_preferences::execute(
+            &fixture.directory,
+            &mut fixture.database,
+            "preferences.ownerPermissions.set",
+            json!({"key": "install_dependency", "value": "ask"}),
+        )
+        .unwrap();
+    }
+
     fn prepare_envelope(
         fixture: &Fixture,
         action_id: &str,
@@ -7135,6 +7145,7 @@ mod tests {
     #[cfg(feature = "slow-tests")]
     fn expired_runtime_managed_approval_delivers_the_frozen_safe_native_response() {
         let mut fixture = fixture("allow");
+        require_install_dependency_approval(&mut fixture);
         let service = ActionSafetyService::default();
         let mut prepare =
             intercepted_prepare_envelope(&fixture, "action-expired-native", "expired-native");
@@ -7544,13 +7555,7 @@ mod tests {
     #[test]
     fn owner_command_permission_controls_runtime_managed_shell_approval() {
         let mut fixture = fixture("allow");
-        crate::creation_preferences::execute(
-            &fixture.directory,
-            &mut fixture.database,
-            "preferences.ownerPermissions.set",
-            json!({"key": "install_dependency", "value": "ask"}),
-        )
-        .unwrap();
+        require_install_dependency_approval(&mut fixture);
         let service = ActionSafetyService::default();
         let ask_prepare =
             intercepted_prepare_envelope(&fixture, "action-owner-ask", "item-owner-ask");
@@ -7671,13 +7676,7 @@ mod tests {
     #[test]
     fn intercepted_action_is_claimed_only_with_the_leased_authorization_delivery() {
         let mut fixture = fixture("ask");
-        crate::creation_preferences::execute(
-            &fixture.directory,
-            &mut fixture.database,
-            "preferences.ownerPermissions.set",
-            json!({"key": "install_dependency", "value": "ask"}),
-        )
-        .unwrap();
+        require_install_dependency_approval(&mut fixture);
         let service = ActionSafetyService::default();
         let prepare = intercepted_prepare_envelope(&fixture, "action-intercepted", "item-1");
         let prepared = service
@@ -7910,6 +7909,7 @@ mod tests {
     #[cfg(feature = "slow-tests")]
     fn cancel_requested_run_fences_new_action_effects_without_dropping_observations() {
         let mut fixture = fixture("allow");
+        require_install_dependency_approval(&mut fixture);
         let service = ActionSafetyService::default();
 
         let approval_prepare =
@@ -8308,13 +8308,7 @@ mod tests {
     #[test]
     fn restart_preserves_intercepted_approvals_and_authorization_deliveries() {
         let mut fixture = fixture("ask");
-        crate::creation_preferences::execute(
-            &fixture.directory,
-            &mut fixture.database,
-            "preferences.ownerPermissions.set",
-            json!({"key": "install_dependency", "value": "ask"}),
-        )
-        .unwrap();
+        require_install_dependency_approval(&mut fixture);
         let service = ActionSafetyService::default();
         for (action_id, item_id) in [
             ("action-awaiting-user", "item-awaiting-user"),
@@ -8501,6 +8495,7 @@ mod tests {
     #[cfg(feature = "slow-tests")]
     fn runtime_loss_closes_an_unanswered_intercepted_request_and_fails_the_run() {
         let mut fixture = fixture("ask");
+        require_install_dependency_approval(&mut fixture);
         // A native intercepted request follows accepted task input.
         crate::test_support::insert_test_runtime_input(
             &fixture.database,
@@ -8594,6 +8589,7 @@ mod tests {
     #[cfg(feature = "slow-tests")]
     fn runtime_loss_marks_a_dispatched_intercepted_action_unknown() {
         let mut fixture = fixture("allow");
+        require_install_dependency_approval(&mut fixture);
         // A native intercepted request follows accepted task input.
         crate::test_support::insert_test_runtime_input(
             &fixture.database,
@@ -8785,6 +8781,7 @@ mod tests {
     #[cfg(feature = "slow-tests")]
     fn native_request_resolution_is_the_exact_authorization_delivery_ack() {
         let mut fixture = fixture("allow");
+        require_install_dependency_approval(&mut fixture);
         let service = ActionSafetyService::default();
         let prepare =
             intercepted_prepare_envelope(&fixture, "action-request-resolved", "request-resolved");

@@ -240,8 +240,8 @@ fn build_template(kind: &str, seed_runtime: bool) -> TestDatabaseTemplate {
     let directory = unique_directory(kind);
     let database_path = directory.join("loom.sqlite");
     let database = Database::open(&directory).expect("test database template should open");
-    // Every template states its fixture contract explicitly even though the
-    // test-only open path already seeds the same idempotent rows.
+    // The fixture open path creates only the baseline schema and seeds, which
+    // contain no agent profiles; every template seeds the generic roster itself.
     seed_test_members(&database).expect("test template must carry the generic fixture roster");
     if seed_runtime {
         configure_test_runtime(&database, &["agent_1", "agent_2", "agent_3"]);
@@ -502,10 +502,17 @@ mod slow_tests {
         assert!(!missing.exists());
 
         let mut database = fresh_schema_database_fast_owned();
-        database
+        let deleted = database
             .connection()
-            .execute("DELETE FROM schema_migration WHERE version = 93", [])
+            .execute(
+                "DELETE FROM schema_migration WHERE version = ?1",
+                [crate::db::BASELINE_LEDGER_VERSION],
+            )
             .unwrap();
+        assert_eq!(
+            deleted, 1,
+            "fresh schema must carry exactly the baseline migration receipt"
+        );
         database.close();
         let error = Database::open_verified_test_clone(
             database.directory(),

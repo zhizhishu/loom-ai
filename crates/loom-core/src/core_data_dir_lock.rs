@@ -47,10 +47,6 @@ impl FilesystemObjectIdentity {
             platform_key: platform_identity_key(path, &metadata)?,
         })
     }
-
-    pub(crate) fn platform_key(&self) -> &str {
-        &self.platform_key
-    }
 }
 
 #[cfg(unix)]

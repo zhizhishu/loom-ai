@@ -5278,7 +5278,16 @@ mod slow_tests {
             RenameThreadCommand, TestThreadConversationCommand, TestThreadMessageAddress,
             TestThreadMessageCommand,
         },
-        command::{ActorRef, COMMAND_RESULT_STORAGE_MARKER_JSON, CommandEnvelope},
+        command::{
+            ActorRef, COMMAND_RESULT_STORAGE_MARKER_JSON, CommandEnvelope, CommandResultStatus,
+        },
+        context::{
+            CharterDeliveryMode, ContextMaterialization, ContextService,
+            DEFAULT_MAX_CONTEXT_PAYLOAD_BYTES, MaterializeContextRequest,
+        },
+        managed_blob::ManagedBlobStore,
+        runtime::{ClaimAgentRunCommand, ExecutionRuntimeService},
+        team_tool::TeamToolService,
     };
     use serde_json::json;
     use uuid::Uuid;
@@ -5460,41 +5469,84 @@ mod slow_tests {
                 ),
             )
             .unwrap();
-        let camp_id = created.result.payload["threadId"].as_str().unwrap();
-        let agent_run_id = created.result.payload["agentRunIds"][0].as_str().unwrap();
-        let now = chrono::Utc::now().to_rfc3339();
-        database
-            .connection()
-            .execute_batch("PRAGMA foreign_keys = OFF;")
+        let camp_id = created.result.payload["threadId"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let agent_run_id = created.result.payload["agentRunIds"][0]
+            .as_str()
+            .unwrap()
+            .to_string();
+        crate::camp_attachment_view::ThreadAttachmentViewStore::for_test(&database)
+            .unwrap()
+            .ensure_empty_camp_ready(&mut database, &camp_id)
             .unwrap();
-        database
-            .connection()
-            .execute(
-                r#"
-                INSERT INTO runtime_input_delivery(
-                    id, agent_run_id, execution_epoch, context_manifest_id,
-                    native_binding_id, native_binding_generation,
-                    boundary_camp_message_sequence, dynamic_payload_digest,
-                    status, native_input_id, prepared_at, accepted_at, updated_at,
-                    runtime_attachment_auth_receipt_version,
-                    runtime_attachment_auth_receipt_json,
-                    runtime_attachment_auth_receipt_digest,
-                    runtime_request_digest
-                ) VALUES (
-                    'null-unsettled-effect-input', ?1, 1,
-                    'null-unsettled-effect-manifest', 'null-unsettled-effect-binding',
-                    1, 1, 'sha256:null-unsettled-effect', 'accepted',
-                    'null-unsettled-effect-native-input', ?2, ?2, ?2,
-                    1, '{"schemaVersion":1}', 'sha256:test-auth', 'sha256:test-request'
-                )
-                "#,
-                params![agent_run_id, now],
+        // Use the real Manifest/Delivery path so source fencing and FKs stay enforced.
+        let runtime = ExecutionRuntimeService::default();
+        let candidate = runtime
+            .load_dispatchable_agent_run(&database, &agent_run_id)
+            .unwrap()
+            .expect("fixture Run should be dispatchable");
+        let claim = runtime
+            .claim_agent_run(
+                &mut database,
+                &CommandEnvelope {
+                    command_id: "null-unsettled-effect-claim".to_string(),
+                    actor: ActorRef::System {
+                        component_id: "agent-run-scheduler".to_string(),
+                    },
+                    camp_id: Some(camp_id.clone()),
+                    expected_versions: Vec::new(),
+                    execution_epoch: None,
+                    payload: ClaimAgentRunCommand {
+                        agent_run_id: agent_run_id.clone(),
+                        expected_version: candidate.version,
+                        lease_owner: "test-scheduler".to_string(),
+                        lease_seconds: 60,
+                        workspace: None,
+                        starting_git_observation: None,
+                    },
+                },
             )
             .unwrap();
-        database
-            .connection()
-            .execute_batch("PRAGMA foreign_keys = ON;")
+        assert_eq!(claim.result.status, CommandResultStatus::Accepted);
+        let execution_epoch = claim.result.payload["executionEpoch"].as_i64().unwrap();
+        TeamToolService::default()
+            .prepare_binding_credential(&mut database, &agent_run_id, execution_epoch, false)
             .unwrap();
+        let blobs = ManagedBlobStore::new(&directory);
+        let ContextMaterialization::Ready(context) = ContextService
+            .materialize(
+                &mut database,
+                &blobs,
+                &MaterializeContextRequest {
+                    agent_run_id: &agent_run_id,
+                    execution_epoch,
+                    charter_delivery_mode: CharterDeliveryMode::NativeAppend,
+                    max_payload_bytes: DEFAULT_MAX_CONTEXT_PAYLOAD_BYTES,
+                },
+            )
+            .unwrap()
+        else {
+            panic!("fixture Context should materialize");
+        };
+        let delivery = ContextService
+            .prepare_input_delivery_for_context(
+                &mut database,
+                &agent_run_id,
+                execution_epoch,
+                &context,
+            )
+            .unwrap();
+        let accepted = ContextService
+            .acknowledge_input_delivery(
+                &mut database,
+                &delivery.id,
+                "null-unsettled-effect-native-input",
+            )
+            .unwrap();
+        assert_eq!(accepted.status, "accepted");
+        let now = chrono::Utc::now().to_rfc3339();
         database
             .connection()
             .execute(
@@ -5509,7 +5561,7 @@ mod slow_tests {
             .unwrap();
 
         let snapshot = ReadModelService
-            .camp_snapshot(&mut database, camp_id)
+            .camp_snapshot(&mut database, &camp_id)
             .unwrap();
         let run = snapshot
             .agent_runs
@@ -5519,7 +5571,7 @@ mod slow_tests {
         assert!(!run.has_unsettled_external_effects);
 
         drop(database);
-        std::fs::remove_dir_all(directory).unwrap();
+        crate::camp_attachment::remove_managed_attachment_tree(&directory).unwrap();
     }
 
     #[test]
@@ -7875,6 +7927,7 @@ mod slow_tests {
     #[test]
     fn event_reader_hydrates_mixed_command_result_storage_without_changing_pagination() {
         let (mut database, directory) = crate::test_support::fresh_schema_database_fast();
+        crate::task_capability::set(database.connection(), true).unwrap();
         let after: i64 = database
             .connection()
             .query_row(

@@ -1,3 +1,4 @@
+use crate::camp_attachment::remove_managed_attachment_tree;
 use crate::memory_distill::*;
 
 #[tokio::test]
@@ -45,7 +46,7 @@ async fn b5_old_review_count_without_a_card_requires_a_new_review() -> Result<()
     )?;
     assert_eq!(item, (preference.to_owned(), current_camp));
     drop(db);
-    std::fs::remove_dir_all(dir)?;
+    remove_managed_attachment_tree(&dir)?;
     Ok(())
 }
 
@@ -136,7 +137,7 @@ async fn b5_review_first_restart_does_not_recount_a_finished_owner_turn() -> Res
     )?;
     assert_eq!(counts, (1, 0));
     drop(db);
-    std::fs::remove_dir_all(dir)?;
+    remove_managed_attachment_tree(&dir)?;
     Ok(())
 }
 
@@ -146,7 +147,7 @@ fn b5_mixed_batch_credits_only_its_composer_message_as_owner_speech() -> Result<
     assert!(owner.contains("Webhook"));
     assert_eq!(turn(db.connection(), &run)?.unwrap().users, vec![owner]);
     drop(db);
-    std::fs::remove_dir_all(dir)?;
+    remove_managed_attachment_tree(&dir)?;
     Ok(())
 }
 

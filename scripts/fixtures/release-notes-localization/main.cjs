@@ -97,7 +97,7 @@ app.whenReady().then(async () => {
     assert.ok((await visibleNotes()).text.includes('English title-cleanup fallback'))
     await run(`window.releaseNotesTest.notes(${JSON.stringify('# LOOM v0.0.3\n\n[docs]: https://example.com/guide')})`); await settle()
     assert.equal(await run("document.querySelector('#about-release-panel-available .about-release-notes') === null"), true)
-    assert.ok(await run("document.querySelector('#about-release-panel-available .about-release-empty').textContent.includes('此版本没有提供更新日志')"))
+    assert.ok(await run("document.querySelector('#about-release-panel-available .about-release-empty').textContent.includes('这个版本没有提供更新日志')"))
     assert.equal(await run("document.querySelector('[data-app-update-release-tab=available]').getAttribute('aria-selected')"), 'true')
     assert.deepEqual(await run('window.releaseNotesTest.requests'), [])
     await run(`window.releaseNotesTest.notes(${JSON.stringify('<!-- lang:en -->\n\n<script>alert(1)</script>\n\n[unsafe](javascript:alert(1)) ![pixel](https://example.com/pixel.png)\n\n<!-- lang:zh-CN -->\n\n安全正文')})`)

@@ -1985,8 +1985,7 @@ mod tests {
             .find(|definition| definition["name"] == "member.update")
             .unwrap();
         assert!(
-            required_in_every_variant(&member_update["inputSchema"])
-                .contains(&"requestId".to_string()),
+            required_in_every_variant(&member_update["inputSchema"]).contains("requestId"),
             "member.update must require requestId"
         );
         assert!(!AUTHORITY_INPUT_KEYS.contains(&"requestId"));

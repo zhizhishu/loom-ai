@@ -12,32 +12,8 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::json;
 use std::path::{Path, PathBuf};
 
-pub(crate) const SCHEMA_SQL: &str = r#"
-CREATE TABLE member_skill_source (
-    skill_id TEXT PRIMARY KEY REFERENCES skill(id) ON DELETE CASCADE,
-    library_root TEXT NOT NULL CHECK(length(library_root) BETWEEN 1 AND 4096),
-    registered_at TEXT NOT NULL
-);
-"#;
-
 /// Catalog ids of registered Skills keep this prefix; Library uuids stay untouched inside.
 pub(crate) const ID_PREFIX: &str = "library:";
-
-pub(crate) fn schema_matches(connection: &Connection) -> rusqlite::Result<bool> {
-    let compact = |sql: &str| sql.split_whitespace().collect::<String>();
-    let sql: Option<String> = connection
-        .query_row(
-            "SELECT sql FROM sqlite_master WHERE type='table' AND name='member_skill_source'",
-            [],
-            |row| row.get(0),
-        )
-        .optional()?;
-    Ok(sql.is_some_and(|sql| {
-        let sql = compact(&sql);
-        sql.contains(&compact("REFERENCES skill(id) ON DELETE CASCADE"))
-            && sql.contains(&compact("library_root TEXT NOT NULL"))
-    }))
-}
 
 /// The Library revision facts a catalog row is stamped with, never a copy of the body.
 #[derive(Debug, Clone, PartialEq, Eq)]

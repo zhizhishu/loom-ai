@@ -7,34 +7,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(crate) const SCHEMA_SQL: &str = r#"
-CREATE TABLE member_hook_review (
-    agent_id TEXT NOT NULL REFERENCES agent_profile(id) ON DELETE CASCADE,
-    item_id TEXT NOT NULL REFERENCES member_capability_item(item_id) ON DELETE CASCADE,
-    scope_digest TEXT NOT NULL CHECK(length(scope_digest)=71 AND substr(scope_digest,1,7)='sha256:' AND substr(scope_digest,8) NOT GLOB '*[^0-9a-f]*'),
-    definition_digest TEXT NOT NULL CHECK(length(definition_digest)=71 AND substr(definition_digest,1,7)='sha256:' AND substr(definition_digest,8) NOT GLOB '*[^0-9a-f]*'),
-    reviewed_revision TEXT NOT NULL CHECK(length(reviewed_revision)=64 AND reviewed_revision NOT GLOB '*[^0-9a-f]*'),
-    reviewed_at TEXT NOT NULL CHECK(length(reviewed_at) BETWEEN 1 AND 80),
-    PRIMARY KEY (agent_id,item_id,scope_digest)
-);
-"#;
-
-pub(crate) fn schema_matches(connection: &Connection) -> rusqlite::Result<bool> {
-    let actual: Option<String> = connection
-        .query_row(
-            "SELECT sql FROM sqlite_master WHERE type='table' AND name='member_hook_review'",
-            [],
-            |row| row.get(0),
-        )
-        .optional()?;
-    let compact = |sql: &str| {
-        sql.chars()
-            .filter(|c| !c.is_whitespace() && *c != ';')
-            .collect::<String>()
-    };
-    Ok(actual.is_some_and(|sql| compact(&sql) == compact(SCHEMA_SQL)))
-}
-
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct RemoteHookReviewScope {

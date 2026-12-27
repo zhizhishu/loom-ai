@@ -3943,6 +3943,7 @@ impl PiRuntime {
     /// Revoke every in-flight read-only child of this parent Run and wait for confirmed teardown.
     /// `false` means the process tree could not be proven gone; the slot is never released in that
     /// case, so no further child can start under this Run.
+    #[cfg(all(test, feature = "extended-tests", target_os = "linux"))]
     pub(crate) async fn revoke_subagents(&self) -> bool {
         self.host.abort_subagents(SubagentAbortReason::Revoked);
         self.host.drain_subagents(SUBAGENT_STOP_BUDGET).await
@@ -4244,13 +4245,7 @@ impl PiRpcRuntimeAdapter {
 
     /// Hand this adapter the authority connection the Application already owns, so a pending Pi
     /// question outlives a Core restart. Takes the plain `Arc<Mutex<Database>>` rather than a private
-    /// store type, so the owner can wire it without naming anything in this module.
-    pub fn with_pending_questions(self, database: Arc<Mutex<crate::db::Database>>) -> Self {
-        self.attach_pending_questions(database);
-        self
-    }
-
-    /// Same wiring for a Core that is already built and cannot be reordered: idempotent, and a
+    /// store type, so the owner can wire it without naming anything in this module. Idempotent: a
     /// second call can never replace the store the first one installed.
     pub fn attach_pending_questions(&self, database: Arc<Mutex<crate::db::Database>>) {
         let _ = self

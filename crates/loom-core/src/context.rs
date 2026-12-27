@@ -4202,7 +4202,7 @@ fn assemble_memory_entrypoint<R: ContextReadConnection>(
             row,
         ));
     }
-    companion_bodies.sort_by(|left, right| right.0.cmp(&left.0));
+    companion_bodies.sort_by_key(|row| std::cmp::Reverse(row.0));
     let ranked_companion = companion_bodies
         .into_iter()
         .map(|(_, row)| row)
@@ -10776,7 +10776,7 @@ mod slow_tests {
     fn single_chat_contract_bytes_and_dynamic_section_order_are_exact() {
         assert_eq!(
             sha256_text(SINGLE_CHAT_SESSION_CHARTER),
-            "sha256:09972339c6e890a1f0e66071ae2575702801c2238738b25a4989dc1a6c40af60",
+            "sha256:62340c60c63891be4724de1b212a71d53b49504eb10ff87bf5fbbbd7050972d4",
             "Single Chat charter bytes changed; replace this pinned digest with the actual one and record the wording change in the model-context change document"
         );
         assert_eq!(
@@ -11459,8 +11459,7 @@ mod slow_tests {
             BootstrapContents::read(&fixture.database, &fixture.directory, &single_chat).unwrap();
         assert!(single_contents.team_guidance.is_none());
         assert!(single_contents.session_charter.contains("RULE_AFTER_CLAIM"));
-        drop(fixture.database);
-        std::fs::remove_dir_all(fixture.directory).unwrap();
+        fixture.cleanup();
     }
 
     // Keep coverage of pre-v36 preparation-time identity failure behavior.
@@ -13493,6 +13492,7 @@ mod slow_tests {
                 "name": "requirements.txt",
                 "mediaType": "text/plain; charset=utf-8",
                 "path": stable_path.clone(),
+                "extractedText": null,
             }])
         );
         assert_eq!(
@@ -18117,9 +18117,17 @@ mod slow_tests {
                 "{adapter_kind:?}"
             );
         }
-        assert!(BUILTIN_CLI_CHARTER.len() <= 2_560);
+        // Pin the entire shipped charter, including the separate visual examples.
         assert_eq!(
-            BUILTIN_CLI_CHARTER,
+            sha256_text(BUILTIN_CLI_CHARTER),
+            "sha256:339a98c1e1a79ce63008d8048a9c59ab12a2d6fac8cba34372dec8a489cc1af4"
+        );
+        let (operations, _) = BUILTIN_CLI_CHARTER
+            .split_once("\nVisual answers (")
+            .unwrap();
+        assert!(operations.len() <= 2_560);
+        assert_eq!(
+            operations,
             "Workspace operations\n\
             \n\
             - Use the local `loom` CLI for built-in operations. Use `loom --help` to discover commands and exact command help for syntax; reuse help already in context.\n\
@@ -18289,8 +18297,11 @@ mod slow_tests {
                 }
             }
         }
+        let (conversation, _) = SINGLE_CHAT_SESSION_CHARTER
+            .split_once("\nVisual answers (")
+            .unwrap();
         assert_eq!(
-            SINGLE_CHAT_SESSION_CHARTER,
+            conversation,
             "LOOM private conversation\n\
             \n\
             - MEMBER_IDENTITY describes you. Answer the User here; do not publish to the Thread.\n\

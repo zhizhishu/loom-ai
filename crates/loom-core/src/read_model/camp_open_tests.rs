@@ -346,6 +346,7 @@ fn append_waiting_user_deliveries(database: &mut Database, camp_id: &str, active
 #[test]
 fn camp_open_preserves_business_state_without_reading_event_history() {
     let (mut database, camp_id, completed_run, active_run) = business_fixture();
+    crate::task_capability::set(database.connection(), true).unwrap();
     append_waiting_user_deliveries(&mut database, &camp_id, &active_run);
     let snapshot = ReadModelService
         .camp_snapshot(&mut database, &camp_id)
