@@ -1531,10 +1531,10 @@ mod tests {
     fn wait_for_op(sidecar: &Arc<MockSidecar>, op: &str) -> Arc<testing::MockLink> {
         let started = Instant::now();
         loop {
-            if let Some(link) = sidecar.current() {
-                if link.ops().iter().any(|sent| sent == op) {
-                    return link;
-                }
+            if let Some(link) = sidecar.current()
+                && link.ops().iter().any(|sent| sent == op)
+            {
+                return link;
             }
             assert!(started.elapsed() < Duration::from_secs(10), "no {op} sent");
             std::thread::sleep(Duration::from_millis(5));
