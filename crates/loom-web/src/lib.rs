@@ -2307,9 +2307,9 @@ fn owner_muse_method(
     operation: &str,
     role: Option<UserRole>,
     cloud_owner: bool,
-) -> std::result::Result<&'static str, Response> {
+) -> std::result::Result<&'static str, (StatusCode, &'static str)> {
     if role != Some(UserRole::Owner) || !cloud_owner {
-        return Err(error(StatusCode::FORBIDDEN, "owner_only"));
+        return Err((StatusCode::FORBIDDEN, "owner_only"));
     }
     Ok(match operation {
         "action.grants.list" => "action.grants.list",
@@ -2322,7 +2322,7 @@ fn owner_muse_method(
         "memory.muse.embedding_config" => "memory.muse.embedding_config",
         "chat.muse.fastloop" => "chat.muse.fastloop",
         "chat.muse.inbox" => "chat.muse.inbox",
-        _ => return Err(error(StatusCode::BAD_REQUEST, "operation_not_admitted")),
+        _ => return Err((StatusCode::BAD_REQUEST, "operation_not_admitted")),
     })
 }
 
@@ -2338,7 +2338,7 @@ async fn owner_muse_request(
         session.is_cloud_owner(),
     ) {
         Ok(method) => method,
-        Err(denial) => return denial,
+        Err((status, code)) => return error(status, code),
     };
     if method.starts_with("action.grants.") || method.starts_with("chat.muse.") {
         let Some(id) = body.params["threadId"]
@@ -2446,34 +2446,34 @@ async fn workspace_result(
     session: &Arc<Session>,
     method: WorkspaceMethod,
     params: Value,
-) -> std::result::Result<Value, Response> {
+) -> std::result::Result<Value, (StatusCode, &'static str)> {
     let _transition = state.multiuser.identity_transition.read().await;
-    let role = session_role(state, session)
-        .ok_or_else(|| error(StatusCode::UNAUTHORIZED, "session_required"))?;
+    let role =
+        session_role(state, session).ok_or((StatusCode::UNAUTHORIZED, "session_required"))?;
     let id = params["threadId"]
         .as_str()
         .filter(|id| loom_core::camp_id::ThreadId::parse(id).is_ok())
-        .ok_or_else(|| error(StatusCode::BAD_REQUEST, "invalid_thread"))?;
+        .ok_or((StatusCode::BAD_REQUEST, "invalid_thread"))?;
     let owner = role == UserRole::Owner && session.is_cloud_owner();
     if (role == UserRole::Owner && !owner) || (method == WorkspaceMethod::Decisions && !owner) {
-        return Err(error(StatusCode::FORBIDDEN, "owner_only"));
+        return Err((StatusCode::FORBIDDEN, "owner_only"));
     }
     if method != WorkspaceMethod::Decisions && !workspace_file_params(method.wire(), &params) {
-        return Err(error(StatusCode::BAD_REQUEST, "invalid_workspace_query"));
+        return Err((StatusCode::BAD_REQUEST, "invalid_workspace_query"));
     }
     if owner
         && state.multiuser.enabled()
         && !state.multiuser.camp_visible(&session.cloud_user_id, id)
     {
-        return Err(error(StatusCode::NOT_FOUND, "resource_not_found"));
+        return Err((StatusCode::NOT_FOUND, "resource_not_found"));
     }
     let editor = DraftClient::verified_web(&session.client_id)
-        .map_err(|_| error(StatusCode::UNAUTHORIZED, "session_required"))?;
+        .map_err(|_| (StatusCode::UNAUTHORIZED, "session_required"))?;
     let _permit = state
         .requests
         .clone()
         .try_acquire_owned()
-        .map_err(|_| error(StatusCode::TOO_MANY_REQUESTS, "request_capacity"))?;
+        .map_err(|_| (StatusCode::TOO_MANY_REQUESTS, "request_capacity"))?;
     let query = async {
         if owner {
             state
@@ -2491,20 +2491,17 @@ async fn workspace_result(
     };
     let reply = tokio::time::timeout(Duration::from_secs(80), query)
         .await
-        .map_err(|_| error(StatusCode::GATEWAY_TIMEOUT, "result_unavailable"))?
-        .map_err(|_| error(StatusCode::SERVICE_UNAVAILABLE, "core_unavailable"))?;
+        .map_err(|_| (StatusCode::GATEWAY_TIMEOUT, "result_unavailable"))?
+        .map_err(|_| (StatusCode::SERVICE_UNAVAILABLE, "core_unavailable"))?;
     if !state.sessions.is_live(session) {
-        return Err(error(StatusCode::UNAUTHORIZED, "session_required"));
+        return Err((StatusCode::UNAUTHORIZED, "session_required"));
     }
     if reply.error.is_some() {
-        return Err(error(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "workspace_request_failed",
-        ));
+        return Err((StatusCode::UNPROCESSABLE_ENTITY, "workspace_request_failed"));
     }
     reply
         .result
-        .ok_or_else(|| error(StatusCode::SERVICE_UNAVAILABLE, "result_unavailable"))
+        .ok_or((StatusCode::SERVICE_UNAVAILABLE, "result_unavailable"))
 }
 
 fn workspace_download_path(method: &Method, route: &str, query: &str) -> Option<String> {
@@ -2551,7 +2548,7 @@ async fn thread_workspace_download(
     .await;
     let source = match result {
         Ok(v) => v,
-        Err(r) => return r,
+        Err((status, code)) => return error(status, code),
     };
     if source["kind"] != "download" {
         return error(StatusCode::CONFLICT, "source_changed");
@@ -2650,7 +2647,7 @@ async fn request(
         Ok(Json(BrowserRequest::Workspace(body))) => {
             return match workspace_result(&state, &session, body.operation, body.params).await {
                 Ok(value) => Json(json!({"result":value,"error":null})).into_response(),
-                Err(response) => response,
+                Err((status, code)) => error(status, code),
             };
         }
         Err(_) => return error(StatusCode::BAD_REQUEST, "operation_not_admitted"),
@@ -5237,6 +5234,8 @@ mod tests {
     #[test]
     fn clearing_muse_history_requires_a_live_owner_before_core_dispatch() {
         use super::UserRole::{Member, Owner};
+        use axum::http::StatusCode;
+
         let wire = "memory.muse.clear_log";
         let params = json!({"expectedLatestChangeId": "change-1"});
         let parsed: super::BrowserRequest =
@@ -5255,10 +5254,15 @@ mod tests {
             (Some(Owner), false),
             (None, true),
         ] {
-            let denial =
-                super::owner_muse_method(&request.operation, role, owner_session).unwrap_err();
-            assert_eq!(denial.status(), axum::http::StatusCode::FORBIDDEN);
+            assert_eq!(
+                super::owner_muse_method(&request.operation, role, owner_session),
+                Err((StatusCode::FORBIDDEN, "owner_only"))
+            );
         }
+        assert_eq!(
+            super::owner_muse_method("unknown", Some(Owner), true),
+            Err((StatusCode::BAD_REQUEST, "operation_not_admitted"))
+        );
         assert!(!super::member_operation_allowed(wire, &params));
         assert!(!super::tenant_core_operation_allowed(wire, &params));
     }

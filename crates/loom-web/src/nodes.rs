@@ -1305,22 +1305,6 @@ impl Hub {
         inner.fs_waiters.retain(|_, wait| wait.deadline > now);
     }
 
-    /// The Owner's zero-argument entry point for every Owner path and test that
-    /// names no tenant. Production handlers pass their session's tenant instead,
-    /// so this stays as the default an owner-only caller can rely on.
-    #[allow(dead_code)]
-    async fn dispatch(
-        &self,
-        runtime: &str,
-        cwd: &str,
-        args: &[String],
-        existing_run: Option<&str>,
-        scope: &RunScope,
-    ) -> Result<(String, RunOutcome), &'static str> {
-        self.dispatch_for_tenant(None, runtime, cwd, args, existing_run, scope)
-            .await
-    }
-
     /// Run on whichever node this tenant reaches. `tenant_id == None` is the Owner;
     /// `Some(member)` runs only on a node that member paired, and the run it starts
     /// is minted with the member marker so its output is that member's for good.
@@ -1338,15 +1322,22 @@ impl Hub {
         // assistant ownership proof belongs to the HTTP admission that has the
         // session (see `exec`), and the run's tenant comes from the node it runs on.
 
-        let deadline = Instant::now() + NODE_WAIT;
-        let (run_id, rx) = loop {
-            match self
-                .try_dispatch(tenant_id, runtime, cwd, args, existing_run, scope, None)
+        let (run_id, rx) = if let Some(run_id) = existing_run {
+            // A retry cannot fall back to a fresh run or reveal another tenant's run.
+            self.assert_run_owned_by_tenant(tenant_id, run_id)?;
+            self.try_redispatch(tenant_id, run_id, runtime, cwd, args, scope)
                 .await?
-            {
-                Some(started) => break started,
-                None if Instant::now() >= deadline => return Err("node_runtime_unavailable"),
-                None => tokio::time::sleep(Duration::from_millis(50)).await,
+        } else {
+            let deadline = Instant::now() + NODE_WAIT;
+            loop {
+                match self
+                    .try_dispatch(tenant_id, runtime, cwd, args, scope, None)
+                    .await?
+                {
+                    Some(started) => break started,
+                    None if Instant::now() >= deadline => return Err("node_runtime_unavailable"),
+                    None => tokio::time::sleep(Duration::from_millis(50)).await,
+                }
             }
         };
         self.await_legacy_dispatch(run_id, rx, RUN_TIMEOUT).await
@@ -1383,20 +1374,10 @@ impl Hub {
         runtime: &str,
         cwd: &str,
         args: &[String],
-        existing_run: Option<&str>,
         scope: &RunScope,
         only_node: Option<&str>,
     ) -> Result<Option<(String, oneshot::Receiver<Result<RunOutcome, &'static str>>)>, &'static str>
     {
-        if let Some(run_id) = existing_run {
-            // A retry is only ever the original tenant's: another tenant that
-            // guessed the id gets the same answer as an id that never existed.
-            self.assert_run_owned_by_tenant(tenant_id, run_id)?;
-            return self
-                .try_redispatch(tenant_id, run_id, runtime, cwd, args, scope)
-                .await
-                .map(Some);
-        }
         // A node the caller pinned must be this tenant's before anything is
         // selected, and an unpinned dispatch may only consider that tenant's own
         // nodes. Both answers are strict equality against the persisted ownership,
@@ -1790,7 +1771,7 @@ impl Hub {
             return self.spawn_local(node_id, runtime, cwd, args).await;
         }
         let Some((run_id, rx)) = self
-            .try_dispatch(tenant_id, runtime, cwd, args, None, scope, Some(node_id))
+            .try_dispatch(tenant_id, runtime, cwd, args, scope, Some(node_id))
             .await?
         else {
             return Err("node_runtime_unavailable");
@@ -2263,15 +2244,6 @@ impl Hub {
         Ok(view)
     }
 
-    /// The Owner's own view: the nodes the Owner paired, never a member's. This is
-    /// the zero-argument entry point an Owner-only caller relies on; production
-    /// handlers pass their session's tenant instead.
-    #[allow(dead_code)]
-    #[allow(clippy::question_mark)]
-    async fn list_nodes(&self) -> Result<Value, &'static str> {
-        self.list_nodes_for_tenant(None).await
-    }
-
     /// Every registered node in the JSON shape the list and the single-node
     /// answer share, with its live capability view.
     async fn node_views(&self) -> Result<Vec<(String, Value)>, &'static str> {
@@ -2285,9 +2257,7 @@ impl Hub {
                 .nodes
                 .iter()
                 .filter_map(|(id, node)| {
-                    if node.outbound.is_none() {
-                        return None;
-                    }
+                    node.outbound.as_ref()?;
                     let kinds = node
                         .clis
                         .iter()
@@ -4978,15 +4948,7 @@ mod tests {
         let hub = test_hub();
         let started = Instant::now();
         let pending = hub
-            .try_dispatch(
-                None,
-                "codex-cli",
-                "/work",
-                &[],
-                None,
-                &RunScope::default(),
-                None,
-            )
+            .try_dispatch(None, "codex-cli", "/work", &[], &RunScope::default(), None)
             .await
             .unwrap();
         assert!(pending.is_none());
@@ -5000,7 +4962,8 @@ mod tests {
             attach_reports(&hub, vec![cli_report("codex-cli", "/opt/codex", true)]).await;
         let started = Instant::now();
         let err = match hub
-            .dispatch(
+            .dispatch_for_tenant(
+                None,
                 "claude-code-cli",
                 "/work",
                 &["-p".into()],
@@ -5022,7 +4985,7 @@ mod tests {
             frames.try_recv().is_err(),
             "refused launch still queued a frame"
         );
-        let listed = hub.list_nodes().await.unwrap();
+        let listed = hub.list_nodes_for_tenant(None).await.unwrap();
         let node = remote_node(&listed, &node_id);
         assert_eq!(node["activeRunCount"], 0);
         assert_eq!(node["clis"][0]["adapterKind"], "codex-cli");
@@ -5036,7 +4999,7 @@ mod tests {
         let hub = test_hub();
         let (node_id, _frames) =
             attach_reports(&hub, vec![cli_report("codex-cli", "/opt/codex", true)]).await;
-        let listed = hub.list_nodes().await.unwrap();
+        let listed = hub.list_nodes_for_tenant(None).await.unwrap();
         let reported_at = remote_node(&listed, &node_id)["clis"][0]["reportedAt"]
             .as_str()
             .unwrap()
@@ -5058,7 +5021,7 @@ mod tests {
         )
         .await
         .unwrap();
-        let listed = hub.list_nodes().await.unwrap();
+        let listed = hub.list_nodes_for_tenant(None).await.unwrap();
         let cli = &remote_node(&listed, &node_id)["clis"][0];
         assert_eq!(cli["adapterKind"], "codex-cli");
         assert_eq!(cli["path"], "/opt/codex");
@@ -5068,7 +5031,8 @@ mod tests {
         assert_ne!(cli["path"], "path_missing");
         let started = Instant::now();
         match hub
-            .dispatch(
+            .dispatch_for_tenant(
+                None,
                 "codex-cli",
                 "/work",
                 &["exec".into()],
@@ -5088,7 +5052,7 @@ mod tests {
         let hub = test_hub();
         let (node_id, _frames) =
             attach_reports(&hub, vec![cli_report("codex-cli", "/opt/codex", false)]).await;
-        let listed = hub.list_nodes().await.unwrap();
+        let listed = hub.list_nodes_for_tenant(None).await.unwrap();
         let cli = &remote_node(&listed, &node_id)["clis"][0];
         assert_eq!(cli["path"], "/opt/codex");
         assert_eq!(cli["pathPresent"], false);
@@ -5096,7 +5060,8 @@ mod tests {
         assert_ne!(cli["path"], "path_missing");
         assert!(cli["reportedAt"].as_str().unwrap().len() > 10);
         match hub
-            .dispatch(
+            .dispatch_for_tenant(
+                None,
                 "codex-cli",
                 "/work",
                 &["exec".into()],
@@ -5200,16 +5165,8 @@ mod tests {
         };
         let args = vec!["exec".to_string(), "fixture task".to_string()];
         assert!(matches!(
-            hub.try_dispatch(
-                None,
-                "codex-cli",
-                "/work",
-                &args,
-                None,
-                &scope,
-                Some(&node_id)
-            )
-            .await,
+            hub.try_dispatch(None, "codex-cli", "/work", &args, &scope, Some(&node_id))
+                .await,
             Err("bundle_version_unsupported")
         ));
         assert!(frames.try_recv().is_err());
@@ -5217,15 +5174,7 @@ mod tests {
         hub.set_run_bundle_versions(&node_id, generation, vec![RUN_BUNDLE_VERSION])
             .await;
         let (run_id, _result) = hub
-            .try_dispatch(
-                None,
-                "codex-cli",
-                "/work",
-                &args,
-                None,
-                &scope,
-                Some(&node_id),
-            )
+            .try_dispatch(None, "codex-cli", "/work", &args, &scope, Some(&node_id))
             .await
             .unwrap()
             .unwrap();
@@ -5339,7 +5288,6 @@ mod tests {
                 "codex-cli",
                 "/work",
                 &[],
-                None,
                 &RunScope::default(),
                 Some(&node_id),
             )
@@ -5434,7 +5382,6 @@ mod tests {
                 "codex-cli",
                 "/work",
                 &[],
-                None,
                 &RunScope::default(),
                 Some(&node_id),
             )
@@ -5492,7 +5439,6 @@ mod tests {
                 "codex-cli",
                 "/work",
                 &[],
-                None,
                 &RunScope::default(),
                 Some(&node_id),
             )
@@ -5523,7 +5469,6 @@ mod tests {
                 "codex-cli",
                 "/work",
                 &[],
-                None,
                 &RunScope::default(),
                 Some(&node_id),
             )
@@ -5544,7 +5489,6 @@ mod tests {
                 "codex-cli",
                 "/work",
                 &[],
-                None,
                 &RunScope::default(),
                 Some(&node_id),
             )
@@ -7282,7 +7226,6 @@ mod tests {
                     "codex-cli",
                     "/work",
                     &[],
-                    None,
                     &RunScope::default(),
                     Some(&node_id),
                 )
@@ -7294,15 +7237,7 @@ mod tests {
         assert!(
             fixture
                 .hub
-                .try_dispatch(
-                    None,
-                    "codex-cli",
-                    "/work",
-                    &[],
-                    None,
-                    &RunScope::default(),
-                    None,
-                )
+                .try_dispatch(None, "codex-cli", "/work", &[], &RunScope::default(), None)
                 .await
                 .unwrap()
                 .is_none(),
@@ -7363,7 +7298,6 @@ mod tests {
                 "codex-cli",
                 "/work",
                 &[],
-                None,
                 &RunScope::default(),
                 Some(&node_id),
             )
@@ -7382,7 +7316,6 @@ mod tests {
                     "codex-cli",
                     "/work",
                     &[],
-                    None,
                     &RunScope::default(),
                     Some(&node_id),
                 )
@@ -7404,7 +7337,6 @@ mod tests {
                     "codex-cli",
                     "/work",
                     &[],
-                    None,
                     &RunScope::default(),
                     None,
                 )
@@ -7485,7 +7417,6 @@ mod tests {
                         "codex-cli",
                         "/work",
                         &[],
-                        None,
                         &RunScope::default(),
                         Some(&node_id),
                     )
@@ -7607,7 +7538,6 @@ mod tests {
                 "codex-cli",
                 "/work",
                 &[],
-                None,
                 &RunScope::default(),
                 Some(&node_id),
             )
@@ -7656,38 +7586,32 @@ mod tests {
             fixture.hub.output_from_for_tenant(None, &run_id, 0).err(),
             Some("node_run_not_found")
         );
-        // The other member cannot retry it, and a guessed id answers the same.
-        assert_eq!(
-            fixture
-                .hub
-                .try_dispatch(
-                    Some("member_b"),
-                    "codex-cli",
-                    "/work",
-                    &[],
-                    Some(&run_id),
-                    &RunScope::default(),
-                    None,
-                )
-                .await
-                .err(),
-            Some("node_run_not_found")
-        );
-        assert_eq!(
-            fixture
-                .hub
-                .try_dispatch(
-                    Some("member_b"),
-                    "codex-cli",
-                    "/work",
-                    &[],
-                    Some("run_never_dispatched"),
-                    &RunScope::default(),
-                    None,
-                )
-                .await
-                .err(),
-            Some("node_run_not_found")
+        // Only the original tenant may learn the run already completed.
+        for (tenant, id, expected) in [
+            ("member_a", run_id.as_str(), "node_run_not_interrupted"),
+            ("member_b", run_id.as_str(), "node_run_not_found"),
+            ("member_b", "run_never_dispatched", "node_run_not_found"),
+        ] {
+            assert_eq!(
+                fixture
+                    .hub
+                    .dispatch_for_tenant(
+                        Some(tenant),
+                        "codex-cli",
+                        "/work",
+                        &[],
+                        Some(id),
+                        &RunScope::default(),
+                    )
+                    .await
+                    .err(),
+                Some(expected)
+            );
+        }
+        let original = fixture.hub.store.current_attempt(&run_id, 1).unwrap();
+        assert!(
+            original.is_some(),
+            "a refused retry must not advance the attempt"
         );
         // A new Hub reads the run's owner from the same side table.
         let reopened = Hub::new(
@@ -8961,7 +8885,6 @@ mod tests {
                     "codex-cli",
                     "/work",
                     &[],
-                    None,
                     &RunScope::default(),
                     Some(&node_id),
                 )

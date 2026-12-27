@@ -38,7 +38,7 @@ use std::{
 };
 
 use crate::auth::Session;
-use crate::tenants;
+use crate::tenants::{self, rejects_link};
 
 const WORKSPACE_BROWSE_TIMEOUT: Duration = Duration::from_secs(15);
 /// One page of directory children: the same bounds the Owner picker always used.
@@ -1007,21 +1007,6 @@ fn observe_git_without_process(project: &Path, canonical_root: &Path) -> Value {
             GitFacts::default(),
         ),
     }
-}
-
-fn rejects_link(metadata: &std::fs::Metadata) -> bool {
-    if metadata.file_type().is_symlink() {
-        return true;
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt as _;
-        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
-        if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-            return true;
-        }
-    }
-    false
 }
 
 /// RFC 3339 in UTC. `loom-web` carries no date crate, and the value only has to be

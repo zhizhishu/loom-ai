@@ -605,6 +605,9 @@ fn evict_oldest_dead(
     }
 }
 
+/// Owner and grantee stamps are independently optional on a live grant.
+type ShareIdentityStamps = (Option<u64>, Option<u64>);
+
 impl Hub {
     /// The private file beside the ledger that holds this ACL's audit trail.
     ///
@@ -780,7 +783,7 @@ impl Hub {
     pub(crate) fn share_identity_stamps(
         &self,
         proof: &NodeShareProof,
-    ) -> Result<Option<(Option<u64>, Option<u64>)>, &'static str> {
+    ) -> Result<Option<ShareIdentityStamps>, &'static str> {
         let ledger = self.tenants().map_err(|_| "node_share_unavailable")?;
         if ledger.poisoned {
             return Err("node_share_unavailable");
@@ -823,7 +826,7 @@ impl Hub {
             .filter(|(_, row)| row.node_id == node_id)
             .map(|(grant_id, row)| (row.created_at, grant_json(grant_id, row)))
             .collect();
-        rows.sort_by(|left, right| right.0.cmp(&left.0));
+        rows.sort_by_key(|row| std::cmp::Reverse(row.0));
         Ok(rows.into_iter().map(|(_, row)| row).collect())
     }
 
