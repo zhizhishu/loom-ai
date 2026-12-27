@@ -33302,6 +33302,8 @@ mod tests {
         let workspace = root.join("workspace");
         std::fs::create_dir_all(&workspace).unwrap();
         let mut db = core.database.lock().await;
+        crate::test_support::seed_test_members(&db).unwrap();
+        loom_core::agent_profile::configure_test_runtime(&db, &["agent_1"]);
         let mut create = CreateThreadCommand::for_test_with_members(
             workspace.to_string_lossy().into_owned(),
             &["agent_1"],
@@ -33358,7 +33360,7 @@ mod tests {
         assert!(attached.contains(&id));
         drop(db);
         drop(core);
-        std::fs::remove_dir_all(root).unwrap();
+        crate::camp_attachment::remove_managed_attachment_tree(&root).unwrap();
     }
 
     #[cfg(all(unix, feature = "slow-tests"))]
@@ -38772,6 +38774,28 @@ done
     }
 
     #[cfg(feature = "slow-tests")]
+    fn initialize_dispatch_fixture(
+        data_dir: &Path,
+        runtime_root: &Path,
+    ) -> (Database, ThreadAttachmentViewStore) {
+        // Assess an empty authority before admitting its nested server runtime root,
+        // in the same order as embedded startup.
+        let lease = CoreDataDirLease::acquire(data_dir).unwrap();
+        let AdmissionAssessment::Initializable(ticket) = DatabaseAdmission::assess(&lease).unwrap()
+        else {
+            panic!("dispatch fixture must start empty");
+        };
+        let views = ThreadAttachmentViewStore::admit(runtime_root, data_dir, &[]).unwrap();
+        let database = Database::initialize_new_with_runtime_camp_files_root(
+            *ticket,
+            views.root(),
+            views.root_identity_digest(),
+        )
+        .unwrap();
+        (database, views)
+    }
+
+    #[cfg(feature = "slow-tests")]
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn independent_reads_do_not_inherit_an_unrelated_non_database_wait() {
         struct InstalledBarrier(RequestDispatchTestBarrier);
@@ -38813,14 +38837,9 @@ done
         let runtime_camp_files_root =
             loom_core::storage_layout::server_runtime_root(&data_dir).unwrap();
         let (camp_ids, repair_camp_id, web_client, pasted_source) = {
-            let attachment_views =
-                ThreadAttachmentViewStore::admit(&runtime_camp_files_root, &data_dir, &[]).unwrap();
-            let mut database = Database::open_with_runtime_camp_files_root(
-                &data_dir,
-                attachment_views.root(),
-                attachment_views.root_identity_digest(),
-            )
-            .unwrap();
+            let (mut database, attachment_views) =
+                initialize_dispatch_fixture(&data_dir, &runtime_camp_files_root);
+            crate::test_support::seed_test_members(&database).unwrap();
             let mut create = |index: usize, members: &[&str], lead: &str| {
                 let mut command = CreateThreadCommand::for_test_with_members(
                     workspace_dir.to_string_lossy().into_owned(),
@@ -39491,14 +39510,8 @@ done
         fs::create_dir_all(&data_dir).unwrap();
         let runtime_camp_files_root =
             loom_core::storage_layout::server_runtime_root(&data_dir).unwrap();
-        let attachment_views =
-            ThreadAttachmentViewStore::admit(&runtime_camp_files_root, &data_dir, &[]).unwrap();
-        let mut database = Database::open_with_runtime_camp_files_root(
-            &data_dir,
-            attachment_views.root(),
-            attachment_views.root_identity_digest(),
-        )
-        .unwrap();
+        let (mut database, attachment_views) =
+            initialize_dispatch_fixture(&data_dir, &runtime_camp_files_root);
         let agent_id = AgentProfileService::default()
             .list_profiles(&database)
             .unwrap()
@@ -41011,17 +41024,9 @@ process.stdin.on('end', () => {
             drop(permit);
             drop(admission);
             ThreadAttachmentStore::new(&core.data_dir).remove_camp(&camp)?;
-            let view = core.attachment_views.root().join("camps").join(&camp);
             drop(core);
-            for path in [
-                &view,
-                view.parent().unwrap(),
-                view.parent().unwrap().parent().unwrap(),
-            ] {
-                fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
-            }
         }
-        fs::remove_dir_all(root)?;
+        crate::camp_attachment::remove_managed_attachment_tree(&root)?;
         Ok(())
     }
 

@@ -389,7 +389,7 @@ fn is_value_terminator(byte: u8) -> bool {
         )
 }
 fn boundary_before(text: &str, index: usize) -> bool {
-    text[..index].chars().next_back().map_or(true, |character| {
+    text[..index].chars().next_back().is_none_or(|character| {
         !(character.is_ascii_alphanumeric() || matches!(character, '_' | '-'))
     })
 }
@@ -397,7 +397,7 @@ fn boundary_before_label(text: &str, index: usize) -> bool {
     text[..index]
         .chars()
         .next_back()
-        .map_or(true, |character| !character.is_ascii_alphanumeric())
+        .is_none_or(|character| !character.is_ascii_alphanumeric())
 }
 fn starts_with_ascii_ci(text: &str, index: usize, word: &str) -> bool {
     text.as_bytes()

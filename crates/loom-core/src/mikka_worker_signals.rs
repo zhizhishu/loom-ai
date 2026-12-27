@@ -190,7 +190,7 @@ impl WorkerSignal {
                 short(question, 4096)
                     && options.len() <= 16
                     && options.iter().all(|s| short(s, 512))
-                    && context.as_ref().map_or(true, |s| s.len() <= 16_384)
+                    && context.as_ref().is_none_or(|s| s.len() <= 16_384)
             }
             Self::Blocked { reason } => short(reason, 16_384),
             Self::SubmitArtifact {
@@ -205,7 +205,7 @@ impl WorkerSignal {
                     _ => return Err("unsupported artifact kind"),
                 };
                 // Filename is display metadata ONLY. No machine-local reads or chosen destinations.
-                let safe_name = file_path.as_ref().map_or(true, |s| {
+                let safe_name = file_path.as_ref().is_none_or(|s| {
                     short(s, 240)
                         && s != "."
                         && s != ".."

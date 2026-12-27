@@ -744,10 +744,10 @@ impl Sessions {
         if !state.running() {
             return Reply::refused(request_id, CODE_NOT_RUNNING);
         }
-        if let Some(current) = state.controller.as_deref() {
-            if current != controller_id {
-                return Reply::refused(request_id, CODE_ATTACHED);
-            }
+        if let Some(current) = state.controller.as_deref()
+            && current != controller_id
+        {
+            return Reply::refused(request_id, CODE_ATTACHED);
         }
         state.controller = Some(controller_id.to_owned());
         Reply::session(request_id, state.summary.clone(), state.end)
@@ -855,11 +855,11 @@ impl Sessions {
         };
         let (terminal, summary, error, end) = {
             let mut state = lock(&entry.state);
-            if let Some(current) = state.controller.as_deref() {
-                if current != controller_id {
-                    // Never let a bystander kill another viewer's shell.
-                    return Reply::refused(request_id, CODE_NOT_ATTACHED);
-                }
+            if let Some(current) = state.controller.as_deref()
+                && current != controller_id
+            {
+                // Never let a bystander kill another viewer's shell.
+                return Reply::refused(request_id, CODE_NOT_ATTACHED);
             }
             let Some(terminal) = state.terminal.clone() else {
                 // Already settled: closing twice is not an error and stops

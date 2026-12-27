@@ -22,7 +22,6 @@ use std::{
 use anyhow::{Context, Result};
 use rusqlite::{Connection, ErrorCode, OpenFlags, OptionalExtension, TransactionBehavior, params};
 use serde::Serialize;
-use serde_json::{Value, json};
 use uuid::Uuid;
 
 #[cfg(all(test, feature = "extended-tests"))]
@@ -138,20 +137,6 @@ impl DatabaseOpenError {
             code,
             message: format!("failed to {operation} {}: {error}", path.display()),
             authority_block: None,
-        }
-    }
-
-    fn contract_changed(path: &Path) -> Self {
-        Self {
-            code: "authority_contract_changed",
-            message: format!(
-                "authority data contract changed before opening {}",
-                path.display()
-            ),
-            authority_block: Some(Box::new(AuthorityBlock::IdentityChanged {
-                target: path.to_path_buf(),
-                stage: crate::database_admission::BusyStage::Revalidation,
-            })),
         }
     }
 
@@ -334,10 +319,7 @@ fn baseline_schema_objects() -> rusqlite::Result<&'static Vec<BaselineSchemaObje
         schema_objects(&connection).map_err(|error| error.to_string())
     });
     cached.as_ref().map_err(|message| {
-        rusqlite::Error::ToSqlConversionFailure(Box::new(std::io::Error::new(
-            std::io::ErrorKind::Other,
-            message.clone(),
-        )))
+        rusqlite::Error::ToSqlConversionFailure(Box::new(std::io::Error::other(message.clone())))
     })
 }
 
@@ -397,6 +379,7 @@ pub(crate) fn classify_database_contract(
     Ok(DatabaseContractClassification::Current(marker))
 }
 
+#[cfg(all(test, feature = "extended-tests"))]
 fn table_columns(connection: &Connection, table: &str) -> Result<Vec<String>> {
     let mut statement = connection.prepare(&format!("PRAGMA table_info({table})"))?;
     Ok(statement
@@ -999,29 +982,7 @@ impl Database {
         let root_identity = crate::camp_attachment_view::runtime_root_identity_digest_for_database(
             &runtime_camp_files_root,
         )?;
-        Self::open_with_runtime_camp_files_root_and_enforcement(
-            data_dir,
-            &runtime_camp_files_root,
-            &root_identity,
-            !cfg!(test),
-        )
-    }
-
-    #[cfg(all(test, feature = "extended-tests"))]
-    fn open_with_data_contract_enforcement(
-        data_dir: &Path,
-        enforce_data_contract: bool,
-    ) -> Result<Self> {
-        let runtime_camp_files_root = data_dir.join("runtime-files");
-        let root_identity = crate::camp_attachment_view::runtime_root_identity_digest_for_database(
-            &runtime_camp_files_root,
-        )?;
-        Self::open_with_runtime_camp_files_root_and_enforcement(
-            data_dir,
-            &runtime_camp_files_root,
-            &root_identity,
-            enforce_data_contract,
-        )
+        Self::open_with_runtime_camp_files_root(data_dir, &runtime_camp_files_root, &root_identity)
     }
 
     #[cfg(any(test, feature = "slow-tests"))]
@@ -1029,21 +990,6 @@ impl Database {
         data_dir: &Path,
         runtime_camp_files_root: &Path,
         runtime_camp_files_root_identity_digest: &str,
-    ) -> Result<Self> {
-        Self::open_with_runtime_camp_files_root_and_enforcement(
-            data_dir,
-            runtime_camp_files_root,
-            runtime_camp_files_root_identity_digest,
-            !cfg!(test),
-        )
-    }
-
-    #[cfg(any(test, feature = "slow-tests"))]
-    fn open_with_runtime_camp_files_root_and_enforcement(
-        data_dir: &Path,
-        runtime_camp_files_root: &Path,
-        runtime_camp_files_root_identity_digest: &str,
-        _enforce_data_contract: bool,
     ) -> Result<Self> {
         // Fixture entry point with the production rules: a missing authority is
         // created from the baseline, an existing one must already be current.

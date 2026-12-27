@@ -3,7 +3,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use rusqlite::{Connection, ErrorCode, OpenFlags};
+use rusqlite::{ErrorCode, OpenFlags};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -623,14 +623,16 @@ fn state_key_mtime_matches(left: &str, right: &str) -> bool {
     left.len() == 4 && right.len() == 4 && left[..2] == right[..2]
 }
 
+#[cfg(test)]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct AuthorityArtifactIdentityToken {
+struct AuthorityArtifactIdentityToken {
     object_key: String,
     byte_length: u64,
     state_key: String,
 }
 
+#[cfg(test)]
 impl AuthorityArtifactIdentityToken {
     /// Only old manifest recovery may explain a rename's ctime change. Ordinary
     /// admission applies the same ctime-blind rule to freshly observed
@@ -994,28 +996,6 @@ fn artifact_state_key(metadata: &std::fs::Metadata) -> String {
         .unwrap_or_else(|| "modified-time-unavailable".to_string())
 }
 
-pub(crate) fn observe_authority_identity_token(
-    path: &Path,
-) -> io::Result<AuthorityArtifactIdentityToken> {
-    let metadata = std::fs::symlink_metadata(path)?;
-    if metadata.file_type().is_symlink() || !metadata.is_file() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!(
-                "authority identity target is not a regular file: {}",
-                path.display()
-            ),
-        ));
-    }
-    Ok(AuthorityArtifactIdentityToken {
-        object_key: FilesystemObjectIdentity::observe(path)?
-            .platform_key()
-            .to_string(),
-        byte_length: metadata.len(),
-        state_key: artifact_state_key(&metadata),
-    })
-}
-
 #[derive(Debug, Clone, Copy)]
 enum SqliteJournalRecovery {
     Rollback,
@@ -1234,6 +1214,7 @@ fn revalidate_optional_shm(
 mod tests {
     use super::*;
     use crate::core_data_dir_lock::CoreDataDirLease;
+    use rusqlite::Connection;
     use std::{
         process::{Child, Command, Stdio},
         time::Duration,

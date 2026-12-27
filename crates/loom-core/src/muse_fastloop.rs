@@ -167,7 +167,7 @@ fn messages_for_step(
             continue;
         }
         let encoded = json!(input.memory[i]).to_string();
-        if encoded.len() + 1 <= left {
+        if encoded.len() < left {
             left -= encoded.len() + 1;
             lines.push(encoded);
         }

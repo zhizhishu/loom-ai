@@ -1183,9 +1183,9 @@ mod tests {
         assert!(!complete_pdf(b"%PDF-1.7\npreview\n"));
         assert!(!complete_pdf(b"%PDF-1\n%%EOF"));
         let mut distant = b"%PDF-1.7\n".to_vec();
-        distant.extend(std::iter::repeat(b'x').take(2048));
+        distant.extend(std::iter::repeat_n(b'x', 2048));
         distant.extend_from_slice(b"%%EOF");
-        distant.extend(std::iter::repeat(b'x').take(2048));
+        distant.extend(std::iter::repeat_n(b'x', 2048));
         assert!(
             !complete_pdf(&distant),
             "assertion a %%EOF outside the ported 1024-byte tail window is refused"

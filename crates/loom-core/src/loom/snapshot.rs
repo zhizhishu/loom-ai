@@ -9,8 +9,7 @@
 //! from the schema, so `blob_id` here keeps the Blob out of GC and `ON DELETE CASCADE` releases
 //! this row together with its artifact.
 //!
-//! This module owns its schema statement and hands it to Core's migration; it never runs a
-//! migration of its own.
+//! Production schema lives in the baseline; the isolated fixture below tests the evidence guards.
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
@@ -21,10 +20,8 @@ use sha2::{Digest, Sha256};
 use crate::db::Database;
 use crate::managed_blob::{MAX_BLOB_BYTES, ManagedBlobStore};
 
-/// Applied by Core's unpublished schema 232 (`schema 182`) next to `db_loom`'s own LOOM
-/// statements. `parent_scope` is what makes this table evidence rather than a pointer: a row may
-/// only exist for a local artifact whose recorded digest and size it repeats.
-pub(crate) const MIGRATION_SQL: &str = r#"
+#[cfg(all(test, feature = "extended-tests"))]
+const SNAPSHOT_FIXTURE_SQL: &str = r#"
 CREATE TABLE loom_artifact_snapshot (
     artifact_id TEXT PRIMARY KEY REFERENCES loom_artifact(artifact_id) ON DELETE CASCADE,
     blob_id TEXT NOT NULL REFERENCES managed_blob(id),
@@ -198,8 +195,7 @@ pub(crate) fn read_verified_bytes(
 mod tests {
     use super::*;
 
-    /// The schema statement is what Core's migration will execute; the triggers are the part that
-    /// makes the table evidence, so each of them is exercised here instead of being trusted.
+    /// Isolate the snapshot triggers from the rest of the authority schema.
     fn schema() -> Connection {
         let connection = Connection::open_in_memory().unwrap();
         connection
@@ -216,7 +212,7 @@ mod tests {
                  CREATE TABLE managed_blob (id TEXT PRIMARY KEY);",
             )
             .unwrap();
-        connection.execute_batch(MIGRATION_SQL).unwrap();
+        connection.execute_batch(SNAPSHOT_FIXTURE_SQL).unwrap();
         connection
             .execute_batch(
                 "INSERT INTO managed_blob(id) VALUES('blob-a');

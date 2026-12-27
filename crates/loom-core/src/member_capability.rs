@@ -13,8 +13,7 @@ mod skill_visibility;
 #[cfg(test)]
 pub(crate) use hook_review::test_remote_scope;
 pub(crate) use hook_review::{
-    FrozenHookReview, HookDefinitionView, HookReviewApproval, SCHEMA_SQL as HOOK_REVIEW_SCHEMA_SQL,
-    frozen_review_digest, schema_matches as hook_review_schema_matches,
+    FrozenHookReview, HookDefinitionView, HookReviewApproval, frozen_review_digest,
     validate_frozen as validate_frozen_hook_reviews,
     validate_frozen_local_scope as validate_frozen_local_hook_scope,
     validate_frozen_scope as validate_frozen_hook_scope,
@@ -22,8 +21,8 @@ pub(crate) use hook_review::{
 #[cfg(all(test, feature = "slow-tests", unix))]
 pub(crate) use skill_source::require_selectable as require_selectable_skill_source;
 pub(crate) use skill_source::{
-    ID_PREFIX as SKILL_SOURCE_ID_PREFIX, SCHEMA_SQL as SKILL_SOURCE_SCHEMA_SQL, SelectedSource,
-    admit_library_root as admit_skill_library_root, schema_matches as skill_source_schema_matches,
+    ID_PREFIX as SKILL_SOURCE_ID_PREFIX, SelectedSource,
+    admit_library_root as admit_skill_library_root,
     verify_selected_source as verify_selected_skill_source,
 };
 
@@ -46,67 +45,6 @@ use crate::{
     mcp::{McpConfigStore, McpMutationResult, McpRiskLevel, SetMcpMembersParams},
     skill::SkillLibraryService,
 };
-
-pub const SCHEMA_SQL: &str = r#"
-CREATE TABLE member_capability_item (
-    item_id TEXT PRIMARY KEY CHECK(length(item_id) BETWEEN 1 AND 80),
-    kind TEXT NOT NULL CHECK(kind IN ('rule','hook')),
-    name TEXT NOT NULL CHECK(length(name) BETWEEN 1 AND 120),
-    note TEXT NOT NULL DEFAULT '' CHECK(length(note) <= 400),
-    source_label TEXT NOT NULL CHECK(length(source_label) BETWEEN 1 AND 40),
-    scope TEXT NOT NULL CHECK(scope IN ('project','cloud')),
-    body TEXT NOT NULL DEFAULT '' CHECK(length(body) <= 8000),
-    created_at TEXT NOT NULL
-);
-CREATE TABLE member_capability_choice (
-    agent_id TEXT NOT NULL,
-    kind TEXT NOT NULL CHECK(kind IN ('skill','mcp','rule','hook')),
-    item_key TEXT NOT NULL,
-    selected INTEGER NOT NULL CHECK(selected IN (0,1)),
-    origin TEXT NOT NULL CHECK(origin IN ('inherited','explicit')),
-    updated_at TEXT NOT NULL,
-    PRIMARY KEY (agent_id, kind, item_key)
-);
-CREATE TABLE member_capability_tool_claim (
-    kind TEXT NOT NULL CHECK(kind IN ('skill','mcp','rule','hook')),
-    item_key TEXT NOT NULL,
-    tool_name TEXT NOT NULL CHECK(length(tool_name) BETWEEN 1 AND 80),
-    PRIMARY KEY (kind, item_key, tool_name)
-);
-"#;
-
-pub(crate) fn schema_matches(connection: &Connection) -> rusqlite::Result<bool> {
-    let compact = |sql: &str| sql.split_whitespace().collect::<String>();
-    let holds = |table: &str, tokens: &[&str]| -> rusqlite::Result<bool> {
-        let sql: Option<String> = connection
-            .query_row(
-                "SELECT sql FROM sqlite_master WHERE type='table' AND name=?1",
-                [table],
-                |row| row.get(0),
-            )
-            .optional()?;
-        Ok(sql.is_some_and(|sql| {
-            let sql = compact(&sql);
-            tokens.iter().all(|token| sql.contains(&compact(token)))
-        }))
-    };
-    Ok(holds(
-        "member_capability_item",
-        &[
-            "CHECK(kind IN ('rule','hook'))",
-            "CHECK(scope IN ('project','cloud'))",
-        ],
-    )? && holds(
-        "member_capability_choice",
-        &[
-            "PRIMARY KEY (agent_id, kind, item_key)",
-            "CHECK(origin IN ('inherited','explicit'))",
-        ],
-    )? && holds(
-        "member_capability_tool_claim",
-        &["PRIMARY KEY (kind, item_key, tool_name)"],
-    )?)
-}
 
 #[derive(Debug)]
 pub(crate) struct MemberCapabilityError {

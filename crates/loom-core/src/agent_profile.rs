@@ -7628,6 +7628,7 @@ mod slow_tests {
                 AdapterKind::CursorAgent,
                 AdapterKind::KimiCodeCli,
                 AdapterKind::MinimaxCodeCli,
+                AdapterKind::HermesCli,
                 AdapterKind::GrokBuild,
                 AdapterKind::DeepseekHarness,
                 AdapterKind::ZcodeApp,
@@ -7680,13 +7681,6 @@ mod slow_tests {
 
     fn production_like_database() -> (Database, std::path::PathBuf) {
         crate::test_support::fresh_schema_database()
-    }
-
-    fn startup_database() -> (Database, std::path::PathBuf) {
-        let directory =
-            std::env::temp_dir().join(format!("loom-agent-profile-test-{}", Uuid::new_v4()));
-        let database = Database::open(&directory).expect("database should open");
-        (database, directory)
     }
 
     #[test]
@@ -8482,12 +8476,16 @@ mod slow_tests {
     }
 
     #[test]
-    fn starter_profiles_are_generic_and_runtime_is_not_configured() {
-        let (database, directory) = startup_database();
+    fn fixture_roster_profiles_are_generic_and_runtime_is_not_configured() {
+        let (database, directory) = crate::test_support::fresh_schema_database();
         let profiles = AgentProfileService::default()
             .list_profiles(&database)
             .expect("profiles should load");
-        assert_eq!(profiles.len(), 4);
+        assert_eq!(
+            profiles.len(),
+            4,
+            "the shared fixture roster carries four synthetic members"
+        );
         let public_profile = serde_json::to_value(&profiles[0]).unwrap();
         assert!(public_profile.get("uuid").is_none());
         assert!(public_profile.get("handle").is_none());
