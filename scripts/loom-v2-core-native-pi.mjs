@@ -24,6 +24,7 @@ import {
   runtimeCampFilesRootForDataDirectory
 } from './lib/runtime-camp-files-root.mjs'
 import { createConfiguredCampAndSend } from './lib/create-configured-camp.mjs'
+import { pidAlive } from './lib/process-helpers.mjs'
 
 const repository = resolve(import.meta.dirname, '..')
 
@@ -587,18 +588,6 @@ export async function createIsolatedPiProfile({ agentDir, baseUrl }) {
 // ---------------------------------------------------------------------------
 // Core JSONL harness (string request ids, core_startup frames, bounded shutdown)
 // ---------------------------------------------------------------------------
-
-function pidAlive(pid) {
-  if (!pid) return false
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch (error) {
-    if (error?.code === 'ESRCH') return false
-    if (error?.code === 'EPERM') return true
-    throw error
-  }
-}
 
 function killProcessTree(child, budgetMs) {
   const pid = child.pid
