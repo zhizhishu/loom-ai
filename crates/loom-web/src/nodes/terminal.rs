@@ -422,7 +422,7 @@ pub(crate) async fn call(
     let Ok(Json(body)) = body else {
         return error(StatusCode::BAD_REQUEST, CODE_PROTOCOL);
     };
-    if let Err(denial) = admit_node(&state, &session, &node_id).await {
+    if let Some(denial) = node_denial(&state, &session, &node_id).await {
         return denial;
     }
     let request = match Request::admit(body.terminal_id, body.op) {
@@ -483,10 +483,10 @@ pub(crate) async fn authorize_directory(
     let Ok(Json(body)) = body else {
         return error(StatusCode::BAD_REQUEST, CODE_PROTOCOL);
     };
-    if let Err(denial) = require_owner(&state, &session) {
+    if let Some(denial) = crate::owner_route_denial(crate::session_role(&state, &session)) {
         return denial;
     }
-    if let Err(denial) = admit_node(&state, &session, &node_id).await {
+    if let Some(denial) = node_denial(&state, &session, &node_id).await {
         return denial;
     }
     if !valid_workspace_id(&body.workspace_id) {
@@ -537,10 +537,10 @@ pub(crate) async fn browse_directory(
     let Ok(Json(body)) = body else {
         return error(StatusCode::BAD_REQUEST, CODE_PROTOCOL);
     };
-    if let Err(denial) = require_owner(&state, &session) {
+    if let Some(denial) = crate::owner_route_denial(crate::session_role(&state, &session)) {
         return denial;
     }
-    if let Err(denial) = admit_node(&state, &session, &node_id).await {
+    if let Some(denial) = node_denial(&state, &session, &node_id).await {
         return denial;
     }
     if !valid_absolute_path(&body.root) {
@@ -572,31 +572,22 @@ pub(crate) async fn browse_directory(
     }
 }
 
-/// Live Owner verdict for a Host-global capability: the identity store decides,
-/// so closing or disabling the Owner closes this surface on the next request.
-fn require_owner(state: &WebState, session: &Session) -> Result<(), Response> {
-    match crate::owner_route_denial(crate::session_role(state, session)) {
-        Some(denial) => Err(denial),
-        None => Ok(()),
-    }
-}
-
 /// The node must belong to this Session's tenant: a wrong guess is
 /// `node_not_found`, never an existence oracle.
-async fn admit_node(state: &WebState, session: &Session, node_id: &str) -> Result<(), Response> {
+async fn node_denial(state: &WebState, session: &Session, node_id: &str) -> Option<Response> {
     match state
         .nodes
         .assert_node_owned_by_tenant(tenant_scope(session), node_id)
         .await
     {
-        Ok(()) => Ok(()),
+        Ok(()) => None,
         Err(code) => {
             // An unreadable ownership side table is not a missing node, and a
             // missing node is never "another tenant's".
             if matches!(code, "node_store_unavailable" | "node_tenant_unavailable") {
-                Err(error(StatusCode::SERVICE_UNAVAILABLE, code))
+                Some(error(StatusCode::SERVICE_UNAVAILABLE, code))
             } else {
-                Err(error(StatusCode::NOT_FOUND, "node_not_found"))
+                Some(error(StatusCode::NOT_FOUND, "node_not_found"))
             }
         }
     }

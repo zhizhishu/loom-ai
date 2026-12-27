@@ -3,7 +3,7 @@
 //!
 //! Nothing here captures a screen or injects input. Every capture and every synthetic
 //! event runs through [`computer::Computer`] with a *trusted admission closure*
-//! (`frame_guarded`/`input_guarded`), so the browser session, the grant expiry and the
+//! (`frame_admitted`/`input_admitted`), so the browser session, the grant expiry and the
 //! grant revocation are rechecked at the last possible instant — while the physical
 //! gate is held, immediately before the OS call and immediately before capture bytes
 //! are returned. A tool request that waited behind the gate can therefore never execute
@@ -1949,6 +1949,7 @@ impl AgentGrants {
     }
 
     /// The legacy Owner decision entry: exactly the Host Owner's own cards.
+    #[cfg(test)]
     fn decide_approval(
         &self,
         approval_id: &str,
@@ -2062,6 +2063,7 @@ impl AgentGrants {
         })
     }
 
+    #[cfg(test)]
     fn supported(&self) -> Result<&Config, &'static str> {
         self.config.as_ref().ok_or("computer_agent_unsupported")
     }
@@ -2354,7 +2356,7 @@ async fn try_retire_on(
 /// Apply one tool failure to the grant.
 ///
 /// Only an unaccounted OS outcome retires the grant. An unconfirmed input does not: the
-/// physical lease is already fenced inside [`Computer::input_guarded`], which expires the
+/// physical lease is already fenced inside [`Computer::input_admitted`], which expires the
 /// control and burns the sequence, so nothing can be replayed and nothing is left to tear
 /// down. Retiring here would also disable and delete the grant's MCP server, which takes
 /// the computer tools away from every later run in the same thread long before the grant
@@ -3924,7 +3926,7 @@ fn map_computer(code: &'static str) -> Failure {
         // An input-only view never produces a frame, and a view-only share never types.
         "computer_view_scope_denied" => Failure::code("computer_agent_scope_denied"),
         // An unconfirmed input is not a revocation: the physical lease was already fenced
-        // inside `Computer::input_guarded` (expired control, burnt sequence, no replay),
+        // inside `Computer::input_admitted` (expired control, burnt sequence, no replay),
         // and the grant with its MCP server stays for the next call.
         "computer_input_unknown" => Failure::code("computer_agent_input_unknown"),
         "computer_input_not_sent" | "node_offline" => Failure::code("computer_agent_node_offline"),
@@ -3950,6 +3952,7 @@ struct Call<'a> {
 
 /// The entry with no explicit share, so the Host's own screen and the node owner's own path
 /// keep exactly their previous behaviour.
+#[cfg(test)]
 fn run_tool(
     computer: &Computer,
     browser: &Sessions,

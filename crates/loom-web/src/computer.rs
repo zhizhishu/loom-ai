@@ -1281,7 +1281,7 @@ impl Computer {
                 return Err("session_required");
             }
             self.throttle(&gate, now)?;
-            // Same reservation rule as `frame_guarded`.
+            // Same reservation rule as `frame_admitted`.
             gate.last_capture_at = now;
         }
         // Read-only preview: capture consent only, never a control lease.
@@ -1303,11 +1303,7 @@ impl Computer {
         self.frame_admitted(sessions, session, body, None, &|| Ok(()))
     }
 
-    /// Same capture contract as [`Self::frame`], plus a trusted admission closure
-    /// that runs while the physical gate is held — once before the capture and once
-    /// after it, immediately before any bytes are returned. `guard` is how a caller
-    /// with a *narrower* authorization than the session registry (an agent grant)
-    /// revalidates its own state at the exact moment that matters.
+    #[cfg(test)]
     pub(crate) fn frame_guarded(
         &self,
         sessions: &Sessions,
@@ -1318,7 +1314,11 @@ impl Computer {
         self.frame_admitted(sessions, session, body, None, guard)
     }
 
-    /// [`Self::frame_guarded`] plus the explicit share this request presents.
+    /// Same capture contract as [`Self::frame`], plus a trusted admission closure
+    /// that runs while the physical gate is held — once before the capture and once
+    /// after it, immediately before any bytes are returned. `guard` is how a caller
+    /// with a *narrower* authorization than the session registry (an agent grant)
+    /// revalidates its own state at the exact moment that matters.
     ///
     /// The view must have been admitted under exactly that share, compared under the
     /// device gate against the stamp the view was created with: a view bound to a share
@@ -1407,6 +1407,7 @@ impl Computer {
         self.acquire_kind(sessions, session, body, false, None, &|| Ok(()))
     }
 
+    #[cfg(test)]
     pub(crate) fn acquire_agent(
         &self,
         sessions: &Sessions,
@@ -1430,7 +1431,7 @@ impl Computer {
         self.acquire_kind(sessions, session, body, false, share, guard)
     }
 
-    /// [`Self::acquire_agent`] with the same explicit-share binding.
+    /// Agent takeover with the same explicit-share binding as [`Self::acquire_admitted`].
     pub(crate) fn acquire_agent_admitted(
         &self,
         sessions: &Sessions,
@@ -1579,10 +1580,7 @@ impl Computer {
         self.heartbeat_admitted(sessions, session, body, None, &|| Ok(()))
     }
 
-    /// [`Self::heartbeat`] with a trusted admission closure, run while the device gate
-    /// is held, immediately before the renewal is committed. A renewal is an
-    /// authorization decision (`expiresAt` moves forward), so a share that was revoked
-    /// or expired while this call queued must not extend the lease.
+    #[cfg(test)]
     pub(crate) fn heartbeat_guarded(
         &self,
         sessions: &Sessions,
@@ -1593,9 +1591,13 @@ impl Computer {
         self.heartbeat_admitted(sessions, session, body, None, guard)
     }
 
-    /// [`Self::heartbeat_guarded`] plus the explicit share this request presents: the
-    /// lease's own view must have been admitted under exactly that share, compared here,
-    /// with the gate held, so a re-granted share cannot renew the old lease either.
+    /// [`Self::heartbeat`] with a trusted admission closure, run while the device gate
+    /// is held, immediately before the renewal is committed. A renewal is an
+    /// authorization decision (`expiresAt` moves forward), so a share that was revoked
+    /// or expired while this call queued must not extend the lease.
+    ///
+    /// The lease's view must match the explicit share under the same gate,
+    /// so a re-granted share cannot renew an old lease.
     pub(crate) fn heartbeat_admitted(
         &self,
         sessions: &Sessions,
@@ -1764,10 +1766,7 @@ impl Computer {
         self.input_admitted(sessions, session, body, None, &|| Ok(()))
     }
 
-    /// The single input gate with a trusted admission closure. `guard` runs while
-    /// the gate is held, after every provider-side check and immediately before the
-    /// OS call, so a caller cannot admit on a state that has since changed. A refusal
-    /// also leaves the sequence unconsumed, because nothing was sent.
+    #[cfg(test)]
     pub(crate) fn input_guarded(
         &self,
         sessions: &Sessions,
@@ -1778,7 +1777,10 @@ impl Computer {
         self.input_admitted(sessions, session, body, None, guard)
     }
 
-    /// [`Self::input_guarded`] plus the explicit share this request presents.
+    /// The single input gate with a trusted admission closure. `guard` runs while
+    /// the gate is held, after every provider-side check and immediately before the
+    /// OS call, so a caller cannot admit on a state that has since changed. A refusal
+    /// also leaves the sequence unconsumed, because nothing was sent.
     ///
     /// The view that admits the coordinates must have been created under exactly
     /// this share, and the lease must have been issued through that view, so a share
