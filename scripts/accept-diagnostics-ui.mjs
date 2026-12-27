@@ -4,6 +4,7 @@ import { basename, join, resolve } from 'node:path'
 import { spawn } from 'node:child_process'
 import { seedCompletedOnboardingForAcceptance } from './lib/dev-desktop.mjs'
 import { appExecutablePath, resolvePackageGeneration } from './lib/package-generation.mjs'
+import { clickWithPointer, evaluate } from './lib/cdp-ui.mjs'
 
 const root = resolve(import.meta.dirname, '..')
 const appPath = resolve(process.argv[2] ?? join(root, 'dist', 'mac-arm64', 'LOOM.app'))
@@ -343,21 +344,6 @@ async function clickSectionButton(cdp, sectionId, selector, label) {
   assert(clicked, `Could not click enabled button ${JSON.stringify(label)} within section ${sectionId}`)
 }
 
-/** 真实指针点击：先移入再按下/抬起，Radix 菜单这类靠 pointerdown 开合的原生控件才会响应。 */
-async function clickWithPointer(cdp, expression, description) {
-  const point = await evaluate(cdp, `(() => {
-    const node = ${expression}
-    if (!node || node.disabled) return null
-    const box = node.getBoundingClientRect()
-    if (box.width <= 0 || box.height <= 0) return null
-    return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
-  })()`)
-  assert(point, `Could not find ${description}`)
-  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: point.x, y: point.y })
-  await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: point.x, y: point.y, button: 'left', clickCount: 1 })
-  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: point.x, y: point.y, button: 'left', clickCount: 1 })
-}
-
 async function request(cdp, method, params = {}) {
   return evaluate(cdp,
     `window.loom.request(${JSON.stringify(method)}, ${JSON.stringify(params)})`, true)
@@ -469,20 +455,6 @@ async function capture(cdp, path) {
     fromSurface: true
   })
   await writeFile(path, Buffer.from(result.result.data, 'base64'))
-}
-
-async function evaluate(cdp, expression, awaitPromise = false) {
-  const response = await cdp.send('Runtime.evaluate', {
-    expression,
-    awaitPromise,
-    returnByValue: true
-  })
-  if (response.result?.exceptionDetails) {
-    throw new Error(response.result.exceptionDetails.exception?.description
-      ?? response.result.exceptionDetails.text
-      ?? `Evaluation failed: ${expression}`)
-  }
-  return response.result?.result?.value
 }
 
 async function waitForSelector(cdp, selector, timeoutMs = 10_000) {

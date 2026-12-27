@@ -14,6 +14,7 @@ import {
   coreDataDirectoryArguments,
   runtimeCampFilesRootForDataDirectory
 } from './lib/runtime-camp-files-root.mjs'
+import { evaluate } from './lib/cdp-ui.mjs'
 
 const root = resolve(import.meta.dirname, '..')
 const appPath = resolve(process.argv[2] ?? join(root, 'dist', 'mac-arm64', 'LOOM.app'))
@@ -5660,18 +5661,6 @@ async function capture(cdp, path) {
     format: 'png', captureBeyondViewport: false, fromSurface: true
   })
   await writeFile(path, Buffer.from(result.result.data, 'base64'))
-}
-
-async function evaluate(cdp, expression, awaitPromise = false) {
-  const response = await cdp.send('Runtime.evaluate', {
-    expression, awaitPromise, returnByValue: true
-  })
-  if (response.result?.exceptionDetails) {
-    throw new Error(response.result.exceptionDetails.exception?.description
-      ?? response.result.exceptionDetails.text
-      ?? `Evaluation failed: ${expression}`)
-  }
-  return response.result?.result?.value
 }
 
 async function focusExecutionDrawerResizeHandle(cdp) {

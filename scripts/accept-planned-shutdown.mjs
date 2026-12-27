@@ -15,6 +15,7 @@ import {
 import { requestNormalApplicationQuit } from './lib/planned-shutdown-app-quit.mjs'
 import { querySqliteRows } from './lib/sqlite.mjs'
 import { acceptExecutionText } from './lib/execution-text-acceptance.mjs'
+import { evaluate } from './lib/cdp-ui.mjs'
 
 const root = resolve(import.meta.dirname, '..')
 const defaultAppPath = process.platform === 'win32'
@@ -726,20 +727,6 @@ async function capture(cdp, path) {
     fromSurface: true
   })
   await writeFile(path, Buffer.from(result.result.data, 'base64'))
-}
-
-async function evaluate(cdp, expression, awaitPromise = false) {
-  const response = await cdp.send('Runtime.evaluate', {
-    expression,
-    awaitPromise,
-    returnByValue: true
-  })
-  if (response.result?.exceptionDetails) {
-    throw new Error(response.result.exceptionDetails.exception?.description
-      ?? response.result.exceptionDetails.text
-      ?? `Evaluation failed: ${expression}`)
-  }
-  return response.result?.result?.value
 }
 
 async function waitForExpression(cdp, expression, timeoutMs = 10_000, intervalMs = 80) {

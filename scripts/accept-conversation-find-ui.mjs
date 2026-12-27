@@ -10,6 +10,7 @@ import { packagedCorePath, stagedCorePath } from './lib/core-binary-paths.mjs'
 import { appExecutablePath, resolvePackageGeneration } from './lib/package-generation.mjs'
 import { hostSidecarTargetKey } from './lib/sidecar-targets.mjs'
 import { coreDataDirectoryArguments } from './lib/runtime-camp-files-root.mjs'
+import { evaluate } from './lib/cdp-ui.mjs'
 
 const root = resolve(import.meta.dirname, '..')
 // The default is the current packaged App. The program names of the App that is
@@ -814,18 +815,6 @@ async function pressKey(cdp, key, code, windowsVirtualKeyCode, modifiers = 0) {
   }
   await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', ...params })
   await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', ...params })
-}
-
-async function evaluate(cdp, expression, awaitPromise = false) {
-  const response = await cdp.send('Runtime.evaluate', {
-    expression, awaitPromise, returnByValue: true
-  })
-  if (response.result?.exceptionDetails) {
-    throw new Error(response.result.exceptionDetails.exception?.description
-      ?? response.result.exceptionDetails.text
-      ?? `Evaluation failed: ${expression}`)
-  }
-  return response.result?.result?.value
 }
 
 async function waitForExpression(cdp, expression, timeoutMs = 10_000) {

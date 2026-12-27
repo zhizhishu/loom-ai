@@ -8,6 +8,7 @@ import { startQualificationCore } from './lib/qualification-core.mjs'
 import { packagedCorePath } from './lib/core-binary-paths.mjs'
 import { appExecutablePath, bundledMacHostPath, resolvePackageGeneration } from './lib/package-generation.mjs'
 import { removeEphemeralRuntimeCampFilesRoot } from './lib/runtime-camp-files-root.mjs'
+import { evaluate } from './lib/cdp-ui.mjs'
 
 if (process.platform !== 'darwin' && !process.argv.includes('--check-paths')) {
   throw new Error('Bootstrap Shell packaged UI acceptance currently requires macOS')
@@ -615,20 +616,6 @@ async function capture(cdp, path) {
     fromSurface: true
   })
   await writeFile(path, Buffer.from(result.result.data, 'base64'))
-}
-
-async function evaluate(cdp, expression, awaitPromise = false) {
-  const response = await cdp.send('Runtime.evaluate', {
-    expression,
-    awaitPromise,
-    returnByValue: true
-  })
-  if (response.result?.exceptionDetails) {
-    throw new Error(response.result.exceptionDetails.exception?.description
-      ?? response.result.exceptionDetails.text
-      ?? `Evaluation failed: ${expression}`)
-  }
-  return response.result?.result?.value
 }
 
 async function waitForSelector(cdp, selector, timeoutMs = 10_000) {
