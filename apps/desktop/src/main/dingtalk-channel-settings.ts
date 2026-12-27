@@ -14,10 +14,11 @@ import type {
   StoredCommandResult
 } from '@contracts'
 import type { CoreClient } from './core-client'
-import type {
-  DingTalkAppCredential,
-  DingTalkCredentialStore,
-  PublishedChannelCredential
+import {
+  sessionRevisionFrom,
+  type DingTalkAppCredential,
+  type DingTalkCredentialStore,
+  type PublishedChannelCredential
 } from './channel-credential-store'
 import type {
   DingTalkDeveloperIdentity,
@@ -2163,18 +2164,6 @@ function dingtalkConnectionAccount(identity: DingTalkDeveloperIdentity): {
     corpName: identity.corpName,
     oauthProfileRef: identity.oauthProfileRef
   }
-}
-
-function sessionRevisionFrom(result: StoredCommandResult): number {
-  const payload = result.payload
-  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
-    throw new Error('channel_developer_session_response_invalid')
-  }
-  const revision = (payload as Record<string, unknown>).sessionRevision
-  if (!Number.isSafeInteger(revision) || Number(revision) < 1) {
-    throw new Error('channel_developer_session_response_invalid')
-  }
-  return Number(revision)
 }
 
 function pendingDingTalkConnection(
