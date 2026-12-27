@@ -139,16 +139,35 @@ app.whenReady().then(async () => {
     await settle()
     await capture('update-settings-final')
     await run("document.documentElement.dataset.mobileWeb='true'")
-    window.setContentSize(390, 844)
-    await settle()
-    assert.equal(await run('document.documentElement.scrollWidth > innerWidth + 1'), false)
-    assert.equal(await run(`(() => {
-      const actions = document.querySelector('.about-update-actions')
-      const primary = actions.querySelector('.ln-action.is-primary').getBoundingClientRect()
-      const secondary = actions.querySelector('.ln-action:not(.is-primary)').getBoundingClientRect()
-      return primary.height >= 44 && secondary.height >= 44 && (primary.right <= secondary.left || secondary.right <= primary.left)
-    })()`), true)
-    await capture('update-mobile-390')
+    for (const width of [390, 760, 761]) {
+      window.setContentSize(width, 844)
+      await settle()
+      const layout = await run(`(() => {
+        const actions = document.querySelector('.about-update-actions')
+        const measure = selector => {
+          const button = actions.querySelector(selector)
+          const rect = button.getBoundingClientRect()
+          const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)
+          return { ...rect.toJSON(), clickable: !button.disabled && button.contains(hit) }
+        }
+        const app = actions.closest('.ln-app')
+        return { width: innerWidth, scrollWidth: document.documentElement.scrollWidth,
+          appOverflow: app.scrollWidth - app.clientWidth,
+          primary: measure('.ln-action.is-primary'), secondary: measure('.ln-action:not(.is-primary)') }
+      })()`)
+      const { primary, secondary } = layout
+      const details = JSON.stringify(layout)
+      assert.equal(layout.width, width, details)
+      assert.ok(layout.scrollWidth <= width + 1, details)
+      assert.ok(layout.appOverflow <= 1, details)
+      for (const button of [primary, secondary]) {
+        assert.ok(button.clickable && button.left >= 0 && button.right <= width, details)
+        if (width <= 760) assert.ok(button.height >= 44, details)
+      }
+      if (width <= 760) assert.ok(primary.bottom <= secondary.top, details)
+      else assert.ok(secondary.right <= primary.left, details)
+      if (width === 390) await capture('update-mobile-390')
+    }
     process.stdout.write(JSON.stringify({ ok: true, verified: ['即时语言切换', '两个日志版本', 'tab 选择保留', '原始快照保留', '零更新请求', '历史与单语回退', '引用链接保留', '七项 Markdown 边界', '行内异常标记全文回退', '标题清理后语言回退', '无可见正文空态', '安全 Markdown', '日夜主题及紧凑缩放', '版本标签原生键盘', '日志先于检查记录', '单一百分比', '显式下载与安装', '手机390px与44px操作区'] }) + '\n')
     app.exit(0)
   } catch (error) {

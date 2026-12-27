@@ -38795,9 +38795,40 @@ done
         (database, views)
     }
 
+    // Embedded startup publishes its command path and adapter settings process-wide.
+    // Run each writer in its own libtest process, just like the timezone fixture.
+    #[cfg(feature = "slow-tests")]
+    fn run_dispatch_in_child(test: &str) -> bool {
+        const CHILD: &str = "LOOM_DISPATCH_TEST_CHILD";
+        if std::env::var(CHILD).as_deref() == Ok(test) {
+            return false;
+        }
+        let tools =
+            || ["git", "python3"].map(crate::runtime_discovery::resolve_active_command_path);
+        let before = tools();
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", test, "--color=never"])
+            .env(CHILD, test)
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("test result: ok. 1 passed;"),
+            "{test}: {stdout}{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(before, tools(), "{test} changed the host tool lookup");
+        true
+    }
+
     #[cfg(feature = "slow-tests")]
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn independent_reads_do_not_inherit_an_unrelated_non_database_wait() {
+        if run_dispatch_in_child(
+            "application::tests::independent_reads_do_not_inherit_an_unrelated_non_database_wait",
+        ) {
+            return;
+        }
         struct InstalledBarrier(RequestDispatchTestBarrier);
 
         impl Drop for InstalledBarrier {
@@ -38924,6 +38955,14 @@ done
         tokio::time::timeout(Duration::from_secs(5), barrier.entered.notified())
             .await
             .expect("the unrelated ordered request should reach its controlled barrier");
+
+        // Startup has now published an empty PATH. An unrelated task in this
+        // process must see it, but the outer test process must keep its own PATH.
+        let git =
+            tokio::spawn(async { crate::runtime_discovery::resolve_active_command_path("git") })
+                .await
+                .unwrap();
+        assert!(git.is_none(), "the embedded Core must keep its empty PATH");
 
         let page_service = service.clone();
         let mut page_request = tokio::spawn(async move {
@@ -39198,28 +39237,11 @@ done
                 .remove_camp(camp_id)
                 .unwrap();
         }
-        #[cfg(unix)]
-        if runtime_camp_files_root.join("camps").exists() {
-            use std::os::unix::fs::PermissionsExt;
-            for camp_id in camp_ids.iter().chain(std::iter::once(&repair_camp_id)) {
-                let camp_root = runtime_camp_files_root.join("camps").join(camp_id);
-                let attachments = camp_root.join("attachments");
-                if attachments.exists() {
-                    fs::set_permissions(&attachments, fs::Permissions::from_mode(0o700)).unwrap();
-                }
-                if camp_root.exists() {
-                    fs::set_permissions(&camp_root, fs::Permissions::from_mode(0o700)).unwrap();
-                }
-            }
-            fs::set_permissions(
-                runtime_camp_files_root.join("camps"),
-                fs::Permissions::from_mode(0o700),
-            )
-            .unwrap();
-        }
-        if let Err(error) = fs::remove_dir_all(&root) {
-            eprintln!("isolated dispatch fixture cleanup deferred: {error}");
-        }
+        crate::camp_attachment::remove_managed_attachment_tree(
+            &runtime_camp_files_root.join("camps"),
+        )
+        .unwrap();
+        fs::remove_dir_all(&root).unwrap();
 
         assert!(
             page_finished_while_blocked,
@@ -39317,6 +39339,12 @@ done
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn mission_git_reads_release_ingress_database_and_lifecycle_authority() {
         use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+        if run_dispatch_in_child(
+            "application::tests::mission_git_reads_release_ingress_database_and_lifecycle_authority",
+        ) {
+            return;
+        }
 
         struct InstalledMissionGitBarrier(MissionGitReadTestBarrier);
         impl InstalledMissionGitBarrier {
@@ -39593,41 +39621,19 @@ done
                 },
             )
             .unwrap();
-        let agent_run_id = sent.result.payload["agentRunIds"][0]
-            .as_str()
-            .unwrap()
-            .to_string();
-        database
-            .connection()
-            .execute(
-                "UPDATE agent_run SET status='running',execution_epoch=1 WHERE id=?1",
-                [&agent_run_id],
-            )
-            .unwrap();
-        // Tool output is bounded before persistence. A plan explanation uses
-        // the ordinary managed-Blob path that this concurrency test reads.
-        let secret = format!("MISSION_GIT_BLOB_{}", "x".repeat(24_000));
-        let evidence = ExecutionEvidenceService
-            .record_runtime_event(
-                &mut database,
-                &ManagedBlobStore::new(&data_dir),
-                &agent_run_id,
-                1,
-                "runtime.plan",
-                &json!({
-                    "explanation": secret,
-                    "plan": [],
-                }),
-            )
-            .unwrap()
-            .unwrap();
-        assert!(evidence.is_truncated && evidence.content_blob_id.is_some());
-        let evidence_id = evidence.id.clone();
+        assert_eq!(
+            sent.result.status,
+            CommandResultStatus::Accepted,
+            "{}",
+            sent.result.code
+        );
+        // A Mission queues the message until its execution workspace has been prepared.
+        assert_eq!(sent.result.payload["agentRunIds"], json!([]));
 
         let mission_git = crate::mission_workspace::MissionGit::new(git_path.clone()).unwrap();
         let repository = mission_git.inspect(&source).await.unwrap().unwrap();
         let worktree = root.join("mission-worktree");
-        let mut workspace = crate::mission_workspace::MissionWorkspace {
+        let workspace = crate::mission_workspace::MissionWorkspace {
             id: uuid::Uuid::new_v4().to_string(),
             mission_id: mission_id.clone(),
             camp_id: camp_id.clone(),
@@ -39653,9 +39659,8 @@ done
         crate::mission_workspace::persist_plan(database.connection(), &workspace).unwrap();
         drop(database);
         mission_git.materialize(&workspace).await.unwrap();
-        workspace.state = "ready".into();
         fs::write(worktree.join("tracked.txt"), "changed\n").unwrap();
-        let database = Database::open_with_runtime_camp_files_root(
+        let mut database = Database::open_with_runtime_camp_files_root(
             &data_dir,
             attachment_views.root(),
             attachment_views.root_identity_digest(),
@@ -39668,6 +39673,41 @@ done
                 [&workspace.id],
             )
             .unwrap();
+        let runs =
+            crate::test_support::claim_mission_batches_with_fixture_workspaces(&mut database);
+        let [agent_run_id]: [String; 1] = runs.try_into().expect("one claimed Mission Run");
+        let message_id = sent.result.payload["threadMessageId"].as_str().unwrap();
+        let started = database
+            .connection()
+            .execute(
+                "UPDATE agent_run SET status='running',execution_epoch=1
+                 WHERE id=?1 AND status='queued' AND camp_id=?2 AND anchor_message_id=?3",
+                rusqlite::params![agent_run_id, camp_id, message_id],
+            )
+            .unwrap();
+        assert_eq!(
+            started, 1,
+            "expected the queued Run for this Mission message"
+        );
+        // Tool output is bounded before persistence. A plan explanation uses
+        // the ordinary managed-Blob path that this concurrency test reads.
+        let secret = format!("MISSION_GIT_BLOB_{}", "x".repeat(24_000));
+        let evidence = ExecutionEvidenceService
+            .record_runtime_event(
+                &mut database,
+                &ManagedBlobStore::new(&data_dir),
+                &agent_run_id,
+                1,
+                "runtime.plan",
+                &json!({
+                    "explanation": secret,
+                    "plan": [],
+                }),
+            )
+            .unwrap()
+            .unwrap();
+        assert!(evidence.is_truncated && evidence.content_blob_id.is_some());
+        let evidence_id = evidence.id.clone();
         let database_path = database.path().to_path_buf();
         drop(database);
         drop(attachment_views);
@@ -39943,23 +39983,10 @@ done
         ThreadAttachmentStore::new(&data_dir)
             .remove_camp(&camp_id)
             .unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let view_attachment_root = runtime_camp_files_root
-                .join("camps")
-                .join(&camp_id)
-                .join("attachments");
-            for directory in [
-                view_attachment_root.as_path(),
-                view_attachment_root.parent().unwrap(),
-                view_attachment_root.parent().unwrap().parent().unwrap(),
-            ] {
-                if directory.exists() {
-                    fs::set_permissions(directory, fs::Permissions::from_mode(0o700)).unwrap();
-                }
-            }
-        }
+        crate::camp_attachment::remove_managed_attachment_tree(
+            &runtime_camp_files_root.join("camps"),
+        )
+        .unwrap();
         fs::remove_dir_all(&root).unwrap();
     }
 
