@@ -48,7 +48,7 @@ jobs:
         with:
           cache-on-failure: ${{ github.job == 'rust-core' && github.event_name == 'push' && github.repository == 'zhizhishu/loom-ai' && github.ref == 'refs/heads/ci-run/rc3-shards' }}
       - run: cargo fmt --all --check
-      - run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+      - run: cargo clippy --locked --workspace --all-targets --all-features --keep-going -- -D warnings
 
   rust-core:
     runs-on: ubuntu-latest
