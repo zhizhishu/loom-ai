@@ -572,17 +572,3 @@ function outputForRun(snapshot, agentRunId) {
 function startForRun(events, agentRunId) {
   return events.find((event) => event.method === 'agent_run.started' && event.params?.agentRunId === agentRunId)
 }
-
-async function runCapture(command, args, cwd) {
-  return new Promise((resolveRun, rejectRun) => {
-    const child = spawn(command, args, { cwd, stdio: ['ignore', 'pipe', 'pipe'] })
-    const stdout = []
-    const stderr = []
-    child.stdout.on('data', (chunk) => stdout.push(String(chunk)))
-    child.stderr.on('data', (chunk) => stderr.push(String(chunk)))
-    child.once('error', rejectRun)
-    child.once('close', (code) => code === 0
-      ? resolveRun(stdout.join('').trim())
-      : rejectRun(new Error(`${command} failed (${code}): ${stderr.join('')}`)))
-  })
-}
