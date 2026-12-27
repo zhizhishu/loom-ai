@@ -1705,21 +1705,6 @@ impl Hub {
         Ok((run_id.to_owned(), rx))
     }
 
-    /// The Owner's zero-argument entry point for every Owner path and test that
-    /// names no tenant. Production handlers pass their session's tenant instead,
-    /// so this stays as the default an owner-only caller can rely on.
-    #[allow(dead_code)]
-    async fn dispatch_task(
-        &self,
-        task_id: &str,
-        runtime: &str,
-        cwd: &str,
-        args: &[String],
-    ) -> Result<(String, RunOutcome), &'static str> {
-        self.dispatch_task_for_tenant(None, task_id, runtime, cwd, args)
-            .await
-    }
-
     /// The task's own pin decides the node, and that node still has to be this
     /// tenant's: a member cannot run another tenant's pinned task, and the
     /// Owner's tasks keep working on the Owner's machines.
@@ -2309,14 +2294,6 @@ impl Hub {
                 (node_id, view)
             })
             .collect())
-    }
-
-    /// The Owner's zero-argument entry point for every Owner path and test that
-    /// names no tenant. Production handlers pass their session's tenant instead,
-    /// so this stays as the default an owner-only caller can rely on.
-    #[allow(dead_code)]
-    fn output_from(&self, run_id: &str, from_seq: u64) -> Result<Value, &'static str> {
-        self.output_from_for_tenant(None, run_id, from_seq)
     }
 
     /// One run's output as its own tenant sees it. Another tenant's run reads as
