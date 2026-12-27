@@ -694,13 +694,9 @@ mod tests {
             concat!(
                 "{{\"name\":\"{}\",\"version\":\"{}\",",
                 "\"bin\":{{\"codex\":\"{}\"}},",
-                "\"optionalDependencies\":{{\"{}\":\"{}\"}}}}"
+                "\"optionalDependencies\":{{\"{}-{}\":\"{}\"}}}}"
             ),
-            name,
-            version,
-            bin,
-            format!("{}-{}", CODEX_PACKAGE_NAME, platform.platform),
-            dependency
+            name, version, bin, CODEX_PACKAGE_NAME, platform.platform, dependency
         );
         fs::write(package.join("package.json"), manifest).unwrap();
     }
@@ -1514,11 +1510,7 @@ mod tests {
             fixture.platform_root.join("vendor-real"),
         )
         .unwrap();
-        symlink(
-            &outside.join("vendor"),
-            fixture.platform_root.join("vendor"),
-        )
-        .unwrap();
+        symlink(outside.join("vendor"), fixture.platform_root.join("vendor")).unwrap();
         assert_eq!(
             inspect_codex_npm_entrypoint(&fixture.native),
             CodexUnixEntrypoint::Rejected
