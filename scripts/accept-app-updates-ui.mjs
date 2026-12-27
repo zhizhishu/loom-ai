@@ -8,7 +8,7 @@ import {
   generationProductNames,
   resolvePackageGeneration
 } from './lib/package-generation.mjs'
-import { clickWithPointer, evaluate } from './lib/cdp-ui.mjs'
+import { clickWithPointer, connectCdp, evaluate } from './lib/cdp-ui.mjs'
 import { selectReleaseNotesLanguage } from '../apps/desktop/src/shared/release-notes-localization.ts'
 
 const root = resolve(import.meta.dirname, '..')
@@ -412,41 +412,6 @@ async function waitForTarget(stderr) {
     await wait(150)
   }
   throw new Error(`Electron DevTools target did not appear. ${stderr.join('')}`)
-}
-
-async function connectCdp(url) {
-  const socket = new WebSocket(url)
-  const pending = new Map()
-  let nextId = 1
-  await new Promise((resolveOpen, rejectOpen) => {
-    socket.addEventListener('open', resolveOpen, { once: true })
-    socket.addEventListener('error', rejectOpen, { once: true })
-  })
-  socket.addEventListener('message', (event) => {
-    const message = JSON.parse(String(event.data))
-    if (!message.id) return
-    const request = pending.get(message.id)
-    if (!request) return
-    pending.delete(message.id)
-    if (message.error) request.reject(new Error(message.error.message))
-    else request.resolve(message)
-  })
-  socket.addEventListener('close', () => {
-    for (const request of pending.values()) request.reject(new Error('CDP connection closed'))
-    pending.clear()
-  })
-  return {
-    send(method, params = {}) {
-      return new Promise((resolveSend, rejectSend) => {
-        const id = nextId++
-        pending.set(id, { resolve: resolveSend, reject: rejectSend })
-        socket.send(JSON.stringify({ id, method, params }))
-      })
-    },
-    close() {
-      socket.close()
-    }
-  }
 }
 
 function assert(condition, message) {

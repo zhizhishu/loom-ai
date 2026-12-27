@@ -7,7 +7,7 @@ import { seedCompletedOnboardingForAcceptance } from './lib/dev-desktop.mjs'
 import { packagedCorePath } from './lib/core-binary-paths.mjs'
 import { appExecutablePath, resolvePackageGeneration } from './lib/package-generation.mjs'
 import { coreDataDirectoryArguments } from './lib/runtime-camp-files-root.mjs'
-import { evaluate } from './lib/cdp-ui.mjs'
+import { connectCdp, evaluate, waitForTarget } from './lib/cdp-ui.mjs'
 
 const root = resolve(import.meta.dirname, '..')
 const appPath = resolve(process.argv[2] ?? join(root, 'dist', 'mac-arm64', 'LOOM.app'))
@@ -827,58 +827,6 @@ async function waitForExpression(cdp, expression, timeoutMs = 10_000) {
   await capture(cdp, join(outputDir, 'task-detail-wait-failure.png'))
   const visibleState = await evaluate(cdp, `document.body.innerText.slice(-7000)`)
   throw new Error(`Expression did not become true within ${timeoutMs}ms: ${expression}\nVisible state: ${visibleState}`)
-}
-
-async function waitForTarget(port, stderr) {
-  const startedAt = Date.now()
-  while (Date.now() - startedAt < 20_000) {
-    try {
-      const targets = await fetch(`http://127.0.0.1:${port}/json`).then((response) => response.json())
-      const target = targets.find((candidate) => candidate.type === 'page')
-      if (target) return target
-    } catch {
-      // Electron is still starting.
-    }
-    await wait(150)
-  }
-  throw new Error(`Electron DevTools target did not appear. ${stderr.join('')}`)
-}
-
-async function connectCdp(url) {
-  const socket = new WebSocket(url)
-  const pending = new Map()
-  let nextId = 1
-  await new Promise((resolveOpen, rejectOpen) => {
-    socket.addEventListener('open', resolveOpen, { once: true })
-    socket.addEventListener('error', rejectOpen, { once: true })
-  })
-  socket.addEventListener('message', (event) => {
-    const message = JSON.parse(String(event.data))
-    if (!message.id) return
-    const pendingRequest = pending.get(message.id)
-    if (!pendingRequest) return
-    pending.delete(message.id)
-    if (message.error) pendingRequest.reject(new Error(message.error.message))
-    else pendingRequest.resolve(message)
-  })
-  socket.addEventListener('close', () => {
-    for (const pendingRequest of pending.values()) {
-      pendingRequest.reject(new Error('CDP connection closed'))
-    }
-    pending.clear()
-  })
-  return {
-    send(method, params = {}) {
-      return new Promise((resolveSend, rejectSend) => {
-        const id = nextId++
-        pending.set(id, { resolve: resolveSend, reject: rejectSend })
-        socket.send(JSON.stringify({ id, method, params }))
-      })
-    },
-    close() {
-      socket.close()
-    }
-  }
 }
 
 function startCore(dataDirectory) {

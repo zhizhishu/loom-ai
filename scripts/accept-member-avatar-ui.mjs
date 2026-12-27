@@ -13,7 +13,7 @@ import { basename, join, resolve } from 'node:path'
 import { spawn } from 'node:child_process'
 import { seedCompletedOnboardingForAcceptance } from './lib/dev-desktop.mjs'
 import { resolvePackageGeneration } from './lib/package-generation.mjs'
-import { evaluate } from './lib/cdp-ui.mjs'
+import { evaluate, waitForTarget } from './lib/cdp-ui.mjs'
 
 const root = resolve(import.meta.dirname, '..')
 const appPath = resolve(
@@ -805,22 +805,6 @@ async function openMemberMenuAction(cdp, label) {
   await mouseClick(cdp, `${ACTIVE_MEMBER} .member-profile-tools button`)
   await waitForSelector(cdp, '.member-editor-menu')
   await mouseClick(cdp, '.member-editor-menu-item', label)
-}
-
-async function waitForTarget(port, stderr) {
-  const startedAt = Date.now()
-  while (Date.now() - startedAt < 20_000) {
-    try {
-      const targets = await fetch(`http://127.0.0.1:${port}/json`)
-        .then((response) => response.json())
-      const target = targets.find((candidate) => candidate.type === 'page')
-      if (target) return target
-    } catch {
-      // Electron is still starting.
-    }
-    await wait(150)
-  }
-  throw new Error(`Electron DevTools target did not appear. ${stderr.join('')}`)
 }
 
 async function connectCdp(url) {
