@@ -149,7 +149,7 @@ describe('RunProgress task capsule', () => {
       onStopRun: () => {}, expanded: true
     }
     const multi = html(common)
-    expect(multi).toContain('共 4 项 · 1 项正在停止')
+    expect(multi).toContain('3 位助手 · 1 项等待审批 · 1 项正在停止')
     expect(multi.match(/aria-expanded=/gu)).toHaveLength(1)
     expect(multi).toContain('data-run-id="r1"')
     expect(multi).toContain('data-run-id="r2"')
@@ -181,6 +181,92 @@ describe('RunProgress task capsule', () => {
     expect(queuedOnly).not.toContain('执行中')
   })
 
+  it('keeps multi-task blockers first while stopping wins on its own row and blockers never get stop', () => {
+    const runs = [
+      run({ id: 'r1', agentId: 'a', cancelRequestedAt: '2026-11-22T00:01:00.000Z' }),
+      run({ id: 'r2', agentId: 'b', status: 'waiting', waitReason: 'approval', cancelRequestedAt: '2026-11-22T00:01:00.000Z' }),
+      run({ id: 'r3', agentId: 'c', status: 'waiting', waitReason: 'user_input', cancelRequestedAt: '2026-11-22T00:01:00.000Z' }),
+      run({ id: 'r4', agentId: 'a', status: 'queued', waitReason: null, startedAt: null })
+    ]
+    const common = {
+      runs, waitingRuns: new Set(['r2', 'r3']), pendingApprovalRunIds: ['r2'],
+      onStopRun: () => {}, expanded: true
+    }
+    const multi = html(common)
+    expect(multi).toContain('3 位助手 · 1 项等待审批 · 1 项等你回答 · 3 项正在停止')
+    expect(item(multi, 'r1')).toContain('正在停止…')
+    expect(item(multi, 'r1')).toContain('disabled=""')
+    expect(item(multi, 'r2')).toContain('正在停止…')
+    expect(item(multi, 'r2')).not.toContain('<button')
+    expect(item(multi, 'r3')).toContain('正在停止…')
+    expect(item(multi, 'r3')).not.toContain('<button')
+    expect(item(multi, 'r4')).toContain('排队中')
+    expect(item(multi, 'r4')).toContain('停止：Nova')
+
+    const questionOnly = html({ ...common, runs: [runs[0], runs[2]] })
+    expect(questionOnly).toContain('2 位助手 · 1 项等你回答 · 2 项正在停止')
+
+    const singleStoppingApproval = html({
+      runs: [run({ id: 'r1', agentId: 'a', status: 'waiting', waitReason: 'approval', cancelRequestedAt: '2026-11-22T00:01:00.000Z' })],
+      waitingRuns: new Set(['r1']), pendingApprovalRunIds: ['r1'], onStopRun: () => {}, expanded: true
+    })
+    expect(singleStoppingApproval).toContain('Nova · 正在停止…')
+    expect(singleStoppingApproval).toContain('data-state="stopping"')
+    expect(singleStoppingApproval).not.toContain('Nova · 等待审批')
+    expect(singleStoppingApproval).not.toContain('aria-label="停止本次运行"')
+    expect(singleStoppingApproval).not.toContain('aria-label="停止：Nova"')
+
+    const singleApproval = html({
+      runs: [run({ id: 'r1', agentId: 'a', status: 'waiting', waitReason: 'approval' })],
+      waitingRuns: new Set(['r1']), pendingApprovalRunIds: ['r1'], onStopRun: () => {}, expanded: true
+    })
+    expect(singleApproval).toContain('Nova · 等待审批')
+    expect(singleApproval).not.toContain('aria-label="停止本次运行"')
+    expect(singleApproval).not.toContain('aria-label="停止：Nova"')
+
+    const singleQuestion = html({
+      runs: [run({ id: 'r1', agentId: 'a', status: 'waiting', waitReason: 'user_input' })],
+      waitingRuns: new Set(['r1']), onStopRun: () => {}, expanded: true
+    })
+    expect(singleQuestion).toContain('Nova · 等你回答')
+    expect(singleQuestion).not.toContain('aria-label="停止本次运行"')
+    expect(singleQuestion).not.toContain('aria-label="停止：Nova"')
+  })
+
+  it('counts distinct assistants and keeps the team stable across tool updates', () => {
+    const runs = [
+      run({ id: 'r1', agentId: 'a', executionToolCount: 0 }),
+      run({ id: 'r2', agentId: 'a', executionToolCount: 1 }),
+      run({ id: 'r3', agentId: 'b', executionToolCount: 2 }),
+      run({ id: 'r4', agentId: 'b', executionToolCount: 3 }),
+      run({ id: 'r5', agentId: 'c', executionToolCount: 4 })
+    ]
+    const first = html({ runs, expanded: true })
+    expect(first).toContain('3 位助手 · 5 项正在处理')
+    expect(first).toContain('工具 0 项')
+    expect(first).toContain('工具 4 项')
+    const updated = html({ runs: runs.map((entry, index) => ({ ...entry, executionToolCount: 40 - index })), expanded: true })
+    expect(updated).toContain('3 位助手 · 5 项正在处理')
+    expect(updated.indexOf('data-run-id="r1"')).toBeLessThan(updated.indexOf('data-run-id="r2"'))
+    expect(updated.indexOf('data-run-id="r2"')).toBeLessThan(updated.indexOf('data-run-id="r3"'))
+    expect(updated.indexOf('data-run-id="r3"')).toBeLessThan(updated.indexOf('data-run-id="r4"'))
+    expect(updated.indexOf('data-run-id="r4"')).toBeLessThan(updated.indexOf('data-run-id="r5"'))
+    expect(html({ runs: [run({ id: 's1', agentId: 'a' }), run({ id: 's2', agentId: 'a' })] })).toContain('2 项正在处理')
+    expect(html({ runs: [run({ id: 'd1', agentId: 'a' }), run({ id: 'd2', agentId: 'b' })] })).toContain('2 位助手 · 2 项正在处理')
+  })
+
+  it('projects active runs once and preserves state and aria for mixed snapshots', () => {
+    const markup = html({
+      runs: [run({ id: 'old', status: 'succeeded', endedAt: '2026-11-22T00:01:00.000Z' }), run({ id: 'r1', agentId: 'a' })],
+      onStopRun: () => {}
+    })
+    expect(markup).not.toContain('data-run-id="old"')
+    expect(markup).toContain('data-state="working"')
+    expect(markup).toContain('aria-busy="true"')
+    expect(markup).toContain('aria-expanded="false"')
+    expect(markup).toContain('aria-label="停止本次运行"')
+  })
+
   it('shows the question hint only for a single run on the existing toggle', () => {
     const single = run()
     const hint = html({ runs: [single], questionHint: true })
@@ -191,6 +277,33 @@ describe('RunProgress task capsule', () => {
     expect(multiHint).not.toContain('查看当前进度')
     expect(multiHint).toContain('2 项正在处理')
     expect(multiHint.match(/aria-expanded=/gu)).toHaveLength(1)
+  })
+
+  it('counts approval/question/stopping independently without swallowing or double-counting', () => {
+    const approvalRun = run({ id: 'r1', agentId: 'a', status: 'waiting', waitReason: 'approval', cancelRequestedAt: '2026-11-22T00:01:00.000Z' })
+    const questionRun = run({ id: 'r2', agentId: 'b', status: 'waiting', waitReason: 'user_input' })
+    // waitingRuns is the approval+question union in ConversationView; r1 must not count as a question too.
+    const union = new Set(['r1'])
+    const htmlWithUnion = html({
+      runs: [approvalRun, questionRun],
+      waitingRuns: union, pendingApprovalRunIds: ['r1'], onStopRun: () => {}, expanded: true
+    })
+    expect(htmlWithUnion).toContain('2 位助手 · 1 项等待审批 · 1 项等你回答 · 1 项正在停止')
+    expect(htmlWithUnion).not.toContain('2 项等你回答')
+    expect(item(htmlWithUnion, 'r1')).toContain('正在停止…')
+    expect(item(htmlWithUnion, 'r1')).not.toContain('<button')
+    expect(item(htmlWithUnion, 'r2')).toContain('等你回答')
+    expect(item(htmlWithUnion, 'r2')).not.toContain('<button')
+
+    const openApproval = run({ id: 'r3', agentId: 'a', status: 'waiting', waitReason: 'approval' })
+    const openQuestion = run({ id: 'r4', agentId: 'a', status: 'waiting', waitReason: 'user_input' })
+    const openHtml = html({
+      runs: [openApproval, openQuestion],
+      waitingRuns: new Set(['r3', 'r4']), pendingApprovalRunIds: ['r3'], onStopRun: () => {}, expanded: true
+    })
+    expect(openHtml).toContain('1 项等待审批 · 1 项等你回答')
+    expect(openHtml).not.toContain('正在停止')
+    expect(openHtml.match(/<button[^>]*aria-label="停止：/gu)).toBeNull()
   })
 })
 
@@ -240,5 +353,24 @@ describe('RunProgress interaction', () => {
     act(() => stops[1]!.click())
     expect(onStopRun).toHaveBeenCalledTimes(1)
     expect(onStopRun).toHaveBeenCalledWith(second)
+  })
+
+  it('keeps the same toggle and team while tool counts change', async () => {
+    const base = props({
+      runs: [run({ id: 'r1', agentId: 'a', executionToolCount: 0 }), run({ id: 'r2', agentId: 'b', executionToolCount: 1 })],
+      expanded: false
+    })
+    await render(createElement(RunProgress, base))
+    const toggle = host.querySelector<HTMLButtonElement>('button[aria-expanded]')!
+    expect(toggle.textContent).toContain('2 位助手 · 2 项正在处理')
+    toggle.focus()
+    await render(createElement(RunProgress, {
+      ...base,
+      runs: [run({ id: 'r1', agentId: 'a', executionToolCount: 7 }), run({ id: 'r2', agentId: 'b', executionToolCount: 0 })]
+    }))
+    const same = host.querySelector<HTMLButtonElement>('button[aria-expanded]')!
+    expect(same).toBe(toggle)
+    expect(document.activeElement).toBe(toggle)
+    expect(same.textContent).toContain('2 位助手 · 2 项正在处理')
   })
 })
