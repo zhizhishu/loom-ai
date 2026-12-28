@@ -1,7 +1,7 @@
 import { ApprovalDockBar } from './ApprovalDockBar'
 import { ChatFileDeliveryCard } from './ChatFileDeliveryCard'
 import { loadThreadWorkspaceFiles, deliveredFilesByMessage, type ChatDeliveredFile } from './chat-file-delivery'
-import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { uiAttribute } from '../interface-language'
 import { writeClipboardText } from '../clipboard'
 import type { ActionApprovalView, AgentRunExecutionBlock, AgentRunView, DomainEventView, HostPlatformKey, ThreadMessageView } from '@contracts'
@@ -82,6 +82,8 @@ type ChatFlowEntry =
 
 const EMPTY_OUTGOING: readonly OutgoingSend[] = []
 const EMPTY_MESSAGE_IDS: readonly string[] = []
+
+type ChatAnnouncement = { id: string; text: string }
 
 /** run 仍在「可能产出聊天活动」的阶段：工具行自动出现、思考块自动展开。 */
 const CHAT_ACTIVE_RUN_STATUSES = new Set(['queued', 'running', 'waiting'])
@@ -551,6 +553,30 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
   const resultEntries = useMemo(() => threadResultEntries(bundles, snapshot?.thread.id), [bundles, snapshot?.thread.id])
   const hasResults = hasThreadResults(resultEntries)
   const [segment, setSegment] = useState<ThreadSegment>('chat')
+  const activeSegment: ThreadSegment = hasResults ? segment : 'chat'
+  const tabsId = useId()
+  const chatTabId = `${tabsId}-tab-chat`
+  const resultsTabId = `${tabsId}-tab-results`
+  const chatPanelId = `${tabsId}-panel-chat`
+  const resultsPanelId = `${tabsId}-panel-results`
+  const chatTab = useRef<HTMLButtonElement>(null)
+  const resultsTab = useRef<HTMLButtonElement>(null)
+  const activateSegment = (next: ThreadSegment) => {
+    if (next === 'chat') pinned.current = true
+    setSegment(next)
+  }
+  useEffect(() => { if (!hasResults && segment !== 'chat') setSegment('chat') }, [hasResults, segment])
+  const handleTabKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>) => {
+    if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight' && event.key !== 'Home' && event.key !== 'End') return
+    event.preventDefault()
+    const next: ThreadSegment = event.key === 'Home' ? 'chat'
+      : event.key === 'End' ? 'results'
+      : activeSegment === 'chat' ? 'results' : 'chat'
+    activateSegment(next)
+    const target = next === 'chat' ? chatTab.current : resultsTab.current
+    target?.focus()
+  }
   const [copyFeedback, setCopyFeedback] = useState<{ id: string; ok: boolean } | null>(null)
   const [chatNotice, setChatNotice] = useState('')
   const copyRequest = useRef(0)
@@ -582,6 +608,41 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
   const messages = useMemo(() => snapshot?.messages.filter(message => !message.withdrawn) ?? [], [snapshot?.messages])
   const visibleMessages = useMemo(() => messages.filter(message => message.authorType !== 'system'), [messages])
   const systemMessages = useMemo(() => messages.filter(message => message.authorType === 'system'), [messages])
+  const runById = useMemo(() => new Map(snapshot?.agentRuns.map(run => [run.id, run])), [snapshot?.agentRuns])
+  const [chatAnnouncements, setChatAnnouncements] = useState<ChatAnnouncement[]>([])
+  const announcementCursor = useRef({ threadId: null as string | null, through: 0, waiting: new Set<string>() })
+  useEffect(() => {
+    const id = snapshot?.thread.id ?? null
+    const cursor = announcementCursor.current
+    if (cursor.threadId !== id) {
+      // A loading shell is not a history baseline. Wait for the first complete read.
+      announcementCursor.current = { threadId: loading ? null : id, through: snapshot?.messages.reduce((n, m) => Math.max(n, m.sequence), 0) ?? 0, waiting: new Set() }
+      setChatAnnouncements(previous => previous.length ? [] : previous)
+      return
+    }
+    if (!id || loading) return
+    // Track only unfinished replies in this projection. An older slow run must never
+    // suppress a later reply by another assistant or cause history to be announced.
+    const waiting = new Set<string>()
+    const fresh: ChatAnnouncement[] = []
+    let through = cursor.through
+    for (const message of snapshot?.messages ?? []) {
+      if (message.sequence <= cursor.through && !cursor.waiting.has(message.id)) continue
+      through = Math.max(through, message.sequence)
+      if (message.withdrawn || message.authorType !== 'agent') continue
+      if (message.sourceAgentRunId) {
+        const status = runById.get(message.sourceAgentRunId)?.status
+        if (status !== 'succeeded') {
+          if (!status || CHAT_ACTIVE_RUN_STATUSES.has(status)) waiting.add(message.id)
+          continue
+        }
+      }
+      const name = displayAgents.find(agent => agent.agentId === message.authorId)?.displayName || message.authorDisplayName
+      fresh.push({ id: message.id, text: name ? uiAttribute('{0} 有新回复', name) : uiAttribute('新回复') })
+    }
+    announcementCursor.current = { threadId: id, through, waiting }
+    if (fresh.length) setChatAnnouncements(previous => [...previous, ...fresh].slice(-8))
+  }, [loading, snapshot?.thread.id, snapshot?.messages, runById, displayAgents])
   const pendingQuestions = questions.filter(question => question.threadId === snapshot?.thread.id)
   const pendingApprovalRunIds = (snapshot?.approvals ?? []).filter(approval => approval.status === 'pending').map(approval => approval.agentRunId)
   const waitingRuns = new Set([...pendingQuestions.map(question => question.agentRunId), ...pendingApprovalRunIds])
@@ -623,6 +684,17 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
   const isGroup = members.length > 1
   const composerAgentId = isGroup ? mentionRecipient(draft, rawActiveMembers) : activeAgent?.agentId
   const composerAgent = displayAgents.find(agent => agent.agentId === composerAgentId) ?? activeAgent
+  // Keep the memoized Markdown surface stable through keystrokes and thought deltas.
+  const proposalContexts = useMemo(() => {
+    if (!client) return null
+    const entries = displayAgents.map(agent => [agent.agentId, {
+      client, agentId: agent.agentId, agentName: agent.displayName, theme, onApplied: onCapabilitiesChanged
+    }] as const)
+    return new Map(entries)
+  }, [client, displayAgents, theme, onCapabilitiesChanged])
+  // A missing author can save to the library, never enable on the current @recipient.
+  const fallbackProposal = useMemo(() => client ? { client, theme, onApplied: onCapabilitiesChanged } : undefined,
+    [client, theme, onCapabilitiesChanged])
   // A group routes messages; it never edits a member's saved settings. During a
   // thread switch wait for a matching snapshot and the sole member's identity.
   const canConfigure = item?.threadId
@@ -700,7 +772,7 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
   const [fileList, setFileList] = useState<{ client: ThreadClient; threadId: string; files: ChatDeliveredFile[]; error?: string } | null>(null)
   const [fileRetry, setFileRetry] = useState(0)
   const lastMessage = messages.at(-1)
-  const lastAnswerRun=lastMessage?.sourceAgentRunId ? snapshot?.agentRuns.find(r=>r.id===lastMessage.sourceAgentRunId) : null
+  const lastAnswerRun=lastMessage?.sourceAgentRunId ? runById.get(lastMessage.sourceAgentRunId) : null
   const fileRevision = lastMessage ? lastMessage.id + ':' + lastMessage.version + ':' + (lastAnswerRun?.endedAt ?? '') : ''
   useEffect(() => {
     if (!client || !deliveryThreadId || !fileRevision || !onOpenDelivery) return
@@ -713,10 +785,9 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
     return () => { current = false }
   }, [client,deliveryThreadId,fileRevision,fileRetry,Boolean(onOpenDelivery)])
   const currentList = fileList?.client === client && fileList?.threadId === deliveryThreadId ? fileList : null
-  const endedByRun = useMemo(()=>new Map((snapshot?.agentRuns ?? []).map(r=>[r.id,r.endedAt])),[snapshot?.agentRuns])
   const byMessage = useMemo(() => deliveredFilesByMessage(messages.filter(m=>m.authorType!=='system').map(m=>({
-    id:m.id, role:m.authorType==='agent'?'assistant':'user', text:m.body, createdAt:m.createdAt, runId:m.sourceAgentRunId, endedAt:m.sourceAgentRunId ? endedByRun.get(m.sourceAgentRunId) : undefined
-  })),currentList?.files ?? []),[messages,currentList,endedByRun])
+    id:m.id, role:m.authorType==='agent'?'assistant':'user', text:m.body, createdAt:m.createdAt, runId:m.sourceAgentRunId, endedAt:m.sourceAgentRunId ? runById.get(m.sourceAgentRunId)?.endedAt : undefined
+  })),currentList?.files ?? []),[messages,currentList,runById])
 
   // Only a new authorized read invalidates tools. Masked text patches retain its token.
   const snapshotLiveRevision = snapshot ? toolEvidenceRevision(snapshot) : null
@@ -777,7 +848,7 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
     ids: [], onReorder: () => {},
     onLongPressMenu: (id, point) => setChatMenu({ id, point })
   })
-  useEffect(() => { setChatMenu(null) }, [item?.id, snapshot?.thread.id, segment])
+  useEffect(() => { setChatMenu(null) }, [item?.id, snapshot?.thread.id, activeSegment])
   // 补全后把光标放回正文：受控 textarea 要等新值渲染完再设区间。
   useEffect(() => {
     if (pendingCaret.current === null || !input.current) return
@@ -790,7 +861,7 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
     if (pinned.current && scroll.current) {
       if (!readingFind.current) scroll.current.scrollTop = scroll.current.scrollHeight
     } else if (lastId) setShowLatest(true)
-  }, [lastId, item?.id, snapshot?.throughGlobalSequence, segment])
+  }, [lastId, item?.id, snapshot?.throughGlobalSequence, activeSegment])
   useEffect(() => {
     if (!input.current) return
     input.current.style.height = 'auto'
@@ -906,7 +977,7 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
       id: 'edit', icon: 'settings', label: interfaceLanguage === 'en' ? 'Assistant settings' : '打开助手设置',
       onSelect: () => onEditAssistant(menuAgent.agentId)
     })
-    const member = scope && segment === 'chat' && mentionMembers.find(candidate => candidate.agentId === menuAgent.agentId)
+    const member = scope && activeSegment === 'chat' && mentionMembers.find(candidate => candidate.agentId === menuAgent.agentId)
     if (member) menuItems.push({ id: 'mention', icon: 'at', label: `@${member.displayName}`, onSelect: () => insertMention(member) })
   }
   if (chatMenu && snapshot && manageMembers) menuItems.push({
@@ -925,18 +996,30 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
           ? (snapshot.thread.projectPath.split(/[\\/]/).filter(Boolean).pop()||uiAttribute('当前项目'))
           : uiAttribute(HOST_DEFAULT_ROOT_LABEL)}</span></button>}
       {manageMembers && snapshot && <button type="button" className="ln-chat-members-trigger" aria-label={uiAttribute("管理群聊成员")} onClick={manageMembers}><Icon name="people" size={15}/><span>{uiAttribute("{0} 位助手", snapshot.members.filter(member => member.membershipStatus === 'active').length)}</span></button>}
-      {segment === 'chat' && snapshot && threadId && item?.threadId === threadId && <ThreadFindBar key={threadId}
+      {activeSegment === 'chat' && snapshot && threadId && item?.threadId === threadId && <ThreadFindBar key={threadId}
         threadId={threadId} messages={snapshot.messages} transcript={scroll} pauseFollowing={pauseFollowing}/>}
       {inspectorHidden && <IconButton icon="board" label={t('打开工作面板')} onClick={onShowWork} className="ln-chat-work-toggle"/>}
     </header>
+    <div className="ln-sr-only" role="log" aria-label={t('新回复')} aria-live="polite" aria-relevant="additions" aria-atomic="false" data-slot="chat-announcer">
+      {chatAnnouncements.map(announcement => <p key={announcement.id}>{announcement.text}</p>)}
+    </div>
     {/* 聊天 | 成果（Mikka ThreadSegments）：线程产出过什么才出现，否则顶栏保持原样。 */}
     {hasResults && <div className="ln-thread-tabs-row">
       <div className="ln-segment-tabs ln-thread-tabs" role="tablist" aria-label={t('聊天与成果')}>
-        <button type="button" role="tab" aria-selected={segment === 'chat'} className={segment === 'chat' ? 'is-selected' : ''} onClick={() => { pinned.current = true; setSegment('chat') }}>{t('聊天')}</button>
-        <button type="button" role="tab" aria-selected={segment === 'results'} className={segment === 'results' ? 'is-selected' : ''} onClick={() => setSegment('results')}>{t('成果')}</button>
+        <button ref={chatTab} type="button" role="tab" id={chatTabId} aria-selected={activeSegment === 'chat'}
+          aria-controls={chatPanelId} tabIndex={activeSegment === 'chat' ? 0 : -1}
+          className={activeSegment === 'chat' ? 'is-selected' : ''} onClick={() => activateSegment('chat')}
+          onKeyDown={handleTabKeyDown}>{t('聊天')}</button>
+        <button ref={resultsTab} type="button" role="tab" id={resultsTabId} aria-selected={activeSegment === 'results'}
+          aria-controls={resultsPanelId} tabIndex={activeSegment === 'results' ? 0 : -1}
+          className={activeSegment === 'results' ? 'is-selected' : ''} onClick={() => activateSegment('results')}
+          onKeyDown={handleTabKeyDown}>{t('成果')}</button>
       </div>
     </div>}
-    {segment === 'chat' ? <div className="ln-transcript" ref={scroll} onScroll={event => {
+    <div className="ln-transcript" ref={scroll}
+      role={hasResults ? 'tabpanel' : undefined} id={hasResults ? chatPanelId : undefined}
+      aria-labelledby={hasResults ? chatTabId : undefined} tabIndex={hasResults ? 0 : undefined}
+      hidden={activeSegment !== 'chat'} onScroll={event => {
       if (readingFind.current) return
       const el = event.currentTarget; pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 90
       if (pinned.current) {
@@ -947,6 +1030,7 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
         setLeftBottomKey(current => current ?? lastId ?? null)
       }
     }}>
+      {activeSegment === 'chat' && <>
       {loading && !flowEntries.length && <div className="ln-chat-loading" role="status" aria-label="正在读取对话…"><span className="ln-sr-only">正在读取对话…</span><i/><i/><i/></div>}
       {showStarterEmpty && <Empty className="ln-chat-empty"><EmptyHeader><EmptyMedia>{isGroup ? <GroupAvatar title={title} members={activeMembers} size={56}/> : <Avatar agent={activeAgent} name={title} size={56}/>}</EmptyMedia><h1 className="ln-empty__title" data-slot="empty-title">{title}</h1><EmptyDescription>{item?.threadId ? t('发条消息，开始对话') : t('今天想一起做点什么？')}</EmptyDescription></EmptyHeader><EmptyContent><div className="ln-empty-starters" aria-label={t('试试这些例子')}>{[
         { icon:'board' as const, title:t('制定项目计划'), detail:t('列出每个阶段要做的事'), prompt:t('帮我把一个新项目拆解成清晰的阶段、交付物和可执行任务。') },
@@ -991,7 +1075,7 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
         const messageThinking = messageRuns.filter(run => thinkingByRun.has(run.id))
         const messageContent = handoff
           ? <details className="ln-execution-record"><summary><Icon name="branch" size={14}/><span><strong>{t('执行记录')}</strong><small>{t('查看分工和工具使用情况')}</small></span><Icon name="right" size={12}/></summary><AgentMarkdown text={message.body}/></details>
-          : <CollapsibleMessage>{quoted.quote && <ArtifactQuoteLine quote={quoted.quote}/>}<AgentMarkdown text={quoted.text} proposalContext={client && message.authorType === 'agent' ? { client, agentId: author?.agentId ?? composerAgent?.agentId, agentName: author?.displayName ?? composerAgent?.displayName, theme, onApplied: onCapabilitiesChanged } : undefined}/></CollapsibleMessage>
+          : <CollapsibleMessage>{quoted.quote && <ArtifactQuoteLine quote={quoted.quote}/>}<AgentMarkdown text={quoted.text} proposalContext={message.authorType === 'agent' ? proposalContexts?.get(message.authorId) ?? fallbackProposal : undefined}/></CollapsibleMessage>
         const neighborMessage = (offset: number): ThreadMessageView | null => {
           const neighbor = flowEntries[entryIndex + offset]
           return neighbor?.kind === 'message' ? neighbor.message : null
@@ -1051,9 +1135,12 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
       {wakeLines.map(line => <p key={`wake:${line.recipientAgentId}`} className="ln-wake-restore" role={line.working ? 'status' : 'alert'} data-state={line.state}>{line.label}</p>)}
       {endedRun?.status === 'failed' && <RunFailure run={endedRun} runs={snapshot?.agentRuns ?? []} agent={displayAgents.find(agent => agent.agentId === endedRun.agentId) ?? null} sending={sending} onRetry={retryHint ? undefined : onRetryRun} retryHint={retryHint} onConfigure={onConfigureRuntime} onOpenRuntimeSetup={onOpenRuntimeSetup} platform={hostPlatform}/>}
       {systemMessages.length > 0 && <details className="ln-system-records"><summary>{t('会话记录')} <span>{systemMessages.length}</span></summary>{systemMessages.map(message => <AgentMarkdown key={message.id} text={message.body}/>)}</details>}
-    </div> : <ThreadResults entries={resultEntries} onArtifact={onArtifact}/>}
+      </>}
+    </div>
+    {hasResults && <ThreadResults entries={resultEntries} onArtifact={onArtifact}
+      id={resultsPanelId} labelledBy={resultsTabId} active={activeSegment === 'results'}/>}
     <div className="ln-composer-area">
-      {segment === 'chat' && showLatest && (showUnreadPill
+      {activeSegment === 'chat' && showLatest && (showUnreadPill
         ? <UnreadPill count={bottomNewCount} onJump={jump} onDismiss={() => setDismissedLatestKey(lastId ?? null)}/>
         : bottomNewCount === 0 && <button type="button" className="ln-jump-latest" title={t('回到最新消息')} aria-label={t('回到最新消息')} onClick={jump}><Icon name="down" size={18}/></button>)}
       {chatNotice && <div role="status" className="ln-composer-hint">{chatNotice} <button type="button" aria-label={t('关闭')} onClick={() => setChatNotice('')}>×</button></div>}
@@ -1079,7 +1166,7 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
             key={a.id} approval={a} agentName={displayAgents.find(agent=>agent.agentId===a.agentId)?.displayName ?? a.agentId}
             busy={approvalBusy} onResolve={onResolveApproval}/>)}
       {resolvedApproval && <p className="ln-approval-result" data-slot="approval-result" data-state={resolvedApproval.status} aria-label={`${approvalStatusLabel(resolvedApproval.status, resolvedApproval.resolutionCode)}的授权`}><Icon name={resolvedApproval.status === 'approved' ? 'check' : 'blocked'} size={14}/><span>{resolvedApproval.actionSummary}</span><em>{approvalStatusLabel(resolvedApproval.status, resolvedApproval.resolutionCode)}</em></p>}
-      {segment === 'chat' && <form className="ln-composer"
+      {activeSegment === 'chat' && <form className="ln-composer"
         onDragOver={event => {
           if (Array.from(event.dataTransfer.types).includes('Files')) { event.preventDefault(); event.dataTransfer.dropEffect = 'copy' }
         }}

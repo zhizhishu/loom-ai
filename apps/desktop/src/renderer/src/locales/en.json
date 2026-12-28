@@ -147,6 +147,8 @@
   "本轮执行已停止": "This run has stopped",
   "已标记未读": "Marked unread",
   "有新回复": "New replies",
+  "新回复": "New reply",
+  "{0} 有新回复": "New reply from {0}",
   "提醒状态尚未加载，请稍后重试。": "Notification status is still loading. Please try again shortly.",
   "服务连接已断开": "Connection lost",
   "正在恢复连接…": "Restoring connection…",

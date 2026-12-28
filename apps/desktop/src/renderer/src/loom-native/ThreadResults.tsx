@@ -125,33 +125,39 @@ function EvidenceViewer({ entries, index, onIndex, onClose }: {
  * 各一组、各带数量，空组不出现。captures 照上游用缩略网格和 EvidenceViewer 式媒体查看器；
  * 其他行仍只打开既有预览入口，不造第二种阅读面。
  */
-export function ThreadResults({ entries, onArtifact }: {
+export function ThreadResults({ entries, onArtifact, id, labelledBy, active = true }: {
   entries: readonly ThreadResultEntry[]
   onArtifact: (selection: ArtifactSelection) => void
+  id?: string
+  labelledBy?: string
+  active?: boolean
 }) {
-  const groups = resultGroupViews(entries)
-  const captures = entries.filter(entry => entry.group === 'captures')
   const [viewing, setViewing] = useState<number | null>(null)
-  return <div className="ln-results" role="tabpanel" aria-label={uiAttribute('成果')}>
-    {groups.length === 0 && <Empty className="ln-empty--inline"><EmptyHeader><EmptyMedia variant="icon"><Icon name="file" size={18}/></EmptyMedia><EmptyTitle>{uiAttribute('这场对话还没有成果')}</EmptyTitle><EmptyDescription>{uiAttribute('助手交付的文件会归档在这里。')}</EmptyDescription></EmptyHeader></Empty>}
-    {groups.map(({ group, label, count, entries: groupEntries }) => <section className="ln-result-group" data-group={group} key={group}>
-      <h3>{label}<span className="ln-result-count">{count}</span></h3>
-      {group === 'captures' ? <div className="ln-capture-grid">
-        {groupEntries.map((entry, captureIndex) => <CaptureThumb entry={entry} key={entry.selection.artifact.artifactId} onOpen={() => setViewing(captureIndex)}/>)}
-      </div> : <div className="ln-result-list">
-        {groupEntries.map(({ selection }) => <button className="ln-artifact-card" data-artifact-id={selection.artifact.artifactId}
-          data-artifact-group={group} key={selection.artifact.artifactId} type="button"
-          aria-label={uiAttribute('打开成果：{0}', resultEntryTitle(selection.artifact.relativePath))}
-          onClick={() => onArtifact(selection)}>
-          <span className="ln-document-icon"><Icon name="file" size={22}/></span>
-          <span>
-            <strong>{resultEntryTitle(selection.artifact.relativePath)}</strong>
-            <small>{resultStatusLabel(selection.candidate)} · {artifactSizeLabel(selection.artifact.sizeBytes)}</small>
-          </span>
-          <Icon name="right" size={15}/>
-        </button>)}
-      </div>}
-    </section>)}
-    {viewing !== null && captures[viewing] && <EvidenceViewer entries={captures} index={viewing} onIndex={setViewing} onClose={() => setViewing(null)}/>}
+  useEffect(() => { if (!active) setViewing(null) }, [active])
+  const groups = active ? resultGroupViews(entries) : []
+  const captures = active ? entries.filter(entry => entry.group === 'captures') : []
+  return <div className="ln-results" role="tabpanel" id={id} aria-labelledby={labelledBy} aria-label={labelledBy ? undefined : uiAttribute('成果')} hidden={active ? undefined : true}>
+    {active && <>
+      {groups.length === 0 && <Empty className="ln-empty--inline"><EmptyHeader><EmptyMedia variant="icon"><Icon name="file" size={18}/></EmptyMedia><EmptyTitle>{uiAttribute('这场对话还没有成果')}</EmptyTitle><EmptyDescription>{uiAttribute('助手交付的文件会归档在这里。')}</EmptyDescription></EmptyHeader></Empty>}
+      {groups.map(({ group, label, count, entries: groupEntries }) => <section className="ln-result-group" data-group={group} key={group}>
+        <h3>{label}<span className="ln-result-count">{count}</span></h3>
+        {group === 'captures' ? <div className="ln-capture-grid">
+          {groupEntries.map((entry, captureIndex) => <CaptureThumb entry={entry} key={entry.selection.artifact.artifactId} onOpen={() => setViewing(captureIndex)}/>)}
+        </div> : <div className="ln-result-list">
+          {groupEntries.map(({ selection }) => <button className="ln-artifact-card" data-artifact-id={selection.artifact.artifactId}
+            data-artifact-group={group} key={selection.artifact.artifactId} type="button"
+            aria-label={uiAttribute('打开成果：{0}', resultEntryTitle(selection.artifact.relativePath))}
+            onClick={() => onArtifact(selection)}>
+            <span className="ln-document-icon"><Icon name="file" size={22}/></span>
+            <span>
+              <strong>{resultEntryTitle(selection.artifact.relativePath)}</strong>
+              <small>{resultStatusLabel(selection.candidate)} · {artifactSizeLabel(selection.artifact.sizeBytes)}</small>
+            </span>
+            <Icon name="right" size={15}/>
+          </button>)}
+        </div>}
+      </section>)}
+      {viewing !== null && captures[viewing] && <EvidenceViewer entries={captures} index={viewing} onIndex={setViewing} onClose={() => setViewing(null)}/>}
+    </>}
   </div>
 }

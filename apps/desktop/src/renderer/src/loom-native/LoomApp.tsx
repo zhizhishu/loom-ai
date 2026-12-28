@@ -7,7 +7,7 @@ import { attentionFactsFromApprovals, summarizeAttention } from './attention'
 import { BotBoard } from './BotBoard'
 import { PendingInbox } from './PendingInbox'
 import type { AgentRunView, ActionApprovalView, LocalAttachmentOwnerLocator, StoredCommandResult,WorkspaceSelection } from '@contracts'
-import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import type { BusinessEnvironment } from '../business-environment'
 import type { ArtifactSelection, ConversationItem, InspectorTab, InspectorMode, WorkItem } from './types'
@@ -497,7 +497,6 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
 
   const [dockSelection, setDockSelection] = useState<{ threadId: string | null; taskId: string | null } | null>(null)
   const [capabilityEpoch, setCapabilityEpoch] = useState(0)
-  const onCapabilitiesChanged = () => { setCapabilityEpoch(value => value + 1); void data.refresh().catch(report) }
   const [capabilityDirty, setCapabilityDirty] = useState(false)
   const [pendingInspectorAction, setPendingInspectorAction] = useState<(() => void) | null>(null)
   const safeInspectorAction = (action: () => void) => { if (capabilityDirty) setPendingInspectorAction(() => action); else action() }
@@ -606,7 +605,12 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
     ...attentionFactsFromWork(work),
     ...attentionFactsFromApprovals(data.snapshot?.approvals ?? [], data.snapshot?.thread.id ?? null, active?.missionId ?? data.snapshot?.thread.missionId ?? null)
   ]).count
-  const report = (error: unknown) => setNotice(error instanceof Error ? error.message : String(error))
+  const report = useCallback((error: unknown) => setNotice(error instanceof Error ? error.message : String(error)), [])
+  const { refresh } = data
+  const onCapabilitiesChanged = useCallback(() => {
+    setCapabilityEpoch(value => value + 1)
+    void refresh().catch(report)
+  }, [refresh, report])
   // Leaving the settings page goes through its unsaved-changes guard (SettingsPage `guardSettingsLeave`).
   const settingsLeaveGuard = useRef<SettingsLeaveGuard | null>(null)
   const registerSettingsLeave = useRef((guard: SettingsLeaveGuard | null) => { settingsLeaveGuard.current = guard }).current

@@ -1303,6 +1303,12 @@ pending_edit 或 message 的精确 owner locator，不提交路径。
 精确动作与结果合同见 [File Preview v5](../../contracts/file-preview-v5.md)和
 [Camp Attachment v9](../../contracts/camp-attachment-v9.md)。
 
+## 单聊与群聊的起步建议和成果切换
+
+在 `loom-native` 的空会话中，四条起步建议只填入草稿并聚焦输入框，不发送。宽屏显示简短说明，窄屏优先保留标题和点击区域。
+有实际成果时才显示「聊天／成果」。方向键循环选中，Home 和 End 分别选中首尾；最后一项成果消失时回到聊天，不锁住输入框。
+读屏只提示当前会话的新助手回复，不逐字读思考过程，也不重播切换会话或补入的旧历史。
+
 ## 空 Camp 欢迎状态
 
 宽屏空 Camp 使用开放的中央欢迎态：标题为“想先做些什么？”，下方以一行轻量文字显示真实
