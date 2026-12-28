@@ -11,6 +11,12 @@ import {
 } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { scanPendingApprovals } from '../src/loom/approval-scan.mjs'
+import {
+  readThreadActivity,
+  summarizeActivity,
+  type ActivityRead,
+  type ActivitySummary
+} from '../src/loom/activity-summary.mjs'
 import { newCommandId } from '../src/loom/client.mjs'
 import {
   describeError,
@@ -21,9 +27,6 @@ import {
   type ThreadRow
 } from '../src/ui/session-context'
 import { useLoomTheme } from '../src/ui/theme'
-
-/** What one bounded approval scan reported for the list it ran over. */
-type ApprovalScan = Awaited<ReturnType<typeof scanPendingApprovals>>
 
 function shortTime(iso: string): string {
   const at = new Date(iso)
@@ -44,11 +47,15 @@ function shortTime(iso: string): string {
  * failure and a genuinely empty Host are shown as different states, and pull to
  * refresh re-reads the whole snapshot.
  *
- * A pending approval is never inferred from the snapshot (it has no approval field;
- * `marker: 'loading'` also covers Runs waiting for recovery), so every listed row is
- * read through the existing `client.openThread` + `readThreadView` path and marked
- * only when its projection really lists a `status: 'pending'` approval. A row that
- * cannot be read stays unknown, not clear.
+ * The snapshot carries neither active work nor approvals (`marker: 'loading'`
+ * also covers Runs waiting for recovery), so every listed row is read once
+ * through the existing `client.openThread` path. That one projection feeds
+ * `readThreadView` (pending approvals) and `readThreadActivity` (active runs)
+ * independently: a missing/old `agentRuns` never hides approvals or turns
+ * active work into zero. No second scan, focus reload or timer is added. A row
+ * that cannot be read stays unknown, not clear. Every answer is bound to the
+ * list, account generation and live connection that asked for it, and a new
+ * list, sign-out, account switch or disconnect retires it.
  */
 export default function ThreadListScreen() {
   const session = useLoomSession()
@@ -58,13 +65,16 @@ export default function ThreadListScreen() {
   const [rows, setRows] = useState<ThreadRow[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [refreshing, setRefreshing] = useState(false)
-  const [approvalScan, setApprovalScan] = useState<ApprovalScan | null>(null)
+  const [summary, setSummary] = useState<ActivitySummary | null>(null)
 
-  const { client, reportSessionLost, revision } = session
-  // A scan that began under an older list, session or mount never publishes.
+  const { client, reportSessionLost, revision, generation, connectionState } = session
+  const connection = connectionState
+  // A scan that began under an older list, session, connection or mount never publishes.
   const mountedRef = useRef(true)
-  const generationRef = useRef(session.generation)
-  generationRef.current = session.generation
+  const generationRef = useRef(generation)
+  generationRef.current = generation
+  const connectionRef = useRef(connection)
+  connectionRef.current = connection
   const scanTokenRef = useRef(0)
   const loadTokenRef = useRef(0)
 
@@ -75,51 +85,92 @@ export default function ThreadListScreen() {
     }
   }, [])
 
+  // A new account or session never inherits rows or activity read under the old one.
+  useEffect(() => {
+    loadTokenRef.current += 1
+    scanTokenRef.current += 1
+    setRows(null)
+    setSummary(null)
+    setError(null)
+    setRefreshing(false)
+  }, [generation])
+
+  // Disconnected is not live: drop the summary and retire any scan in flight.
+  useEffect(() => {
+    if (connection === 'live') return
+    scanTokenRef.current += 1
+    setSummary(null)
+  }, [connection])
+
   /**
    * Every listed id is read, one at a time, and only under the token of the list that
-   * asked: a newer list — or a failed load — retires it, stops its remaining reads and
-   * drops its answer. A failed read is unknown, never "no approvals".
+   * asked: a newer list, disconnect, sign-out or account switch retires it, stops its
+   * remaining reads and drops its answer. A failed read is unknown, never "clear".
+   * The same `threads.open` reply supplies both pending approvals and active work.
    */
-  const scanApprovals = useCallback(
+  const scanActivity = useCallback(
     async (listed: ThreadRow[], token: number) => {
-      if (client === null) return
-      const generation = generationRef.current
-      const result = await scanPendingApprovals(
+      if (client === null || connectionRef.current !== 'live') return
+      const startedGeneration = generationRef.current
+      const reads = new Map<string, ActivityRead>()
+      const stillCurrent = () =>
+        mountedRef.current &&
+        token === scanTokenRef.current &&
+        startedGeneration === generationRef.current &&
+        connectionRef.current === 'live'
+      await scanPendingApprovals(
         listed.map(row => row.id),
         async (threadId: string) => {
-          // A newer list or a sign-out makes the remaining reads pointless.
-          if (!mountedRef.current || token !== scanTokenRef.current || generation !== generationRef.current) {
-            return { ok: false as const }
-          }
+          // A newer list, session or disconnect makes the remaining reads pointless.
+          if (!stillCurrent()) return { ok: false as const }
           try {
             // `threads.open` needs the trace id the Host logs; `newCommandId` is the UUID v4 source.
             const raw = await client.openThread({ threadId, traceId: newCommandId() })
-            const read = readThreadView(raw)
-            return read.ok ? { ok: true as const, pendingApprovals: read.value.approvals.length } : { ok: false as const }
+            if (!stillCurrent()) return { ok: false as const }
+            const view = readThreadView(raw)
+            if (!view.ok || view.value.id !== threadId) {
+              // Unreadable or another thread's reply: both facts stay unknown.
+              reads.set(threadId, { threadId, pendingApprovals: null, activeRuns: null })
+              return { ok: false as const }
+            }
+            // Activity is independent of the view: a missing/old agentRuns field
+            // leaves pending approvals usable and active work unknown, never zero.
+            const activity = readThreadActivity(raw)
+            const activeRuns = activity.ok && activity.value.threadId === threadId ? activity.value.activeRuns : null
+            reads.set(threadId, { threadId, pendingApprovals: view.value.approvals.length, activeRuns })
+            return { ok: true as const, pendingApprovals: view.value.approvals.length }
           } catch (failure) {
+            reads.set(threadId, { threadId, pendingApprovals: null, activeRuns: null })
             // A lost session is reported once, under the generation that is still live.
-            if (isSessionLost(failure) && generation === generationRef.current) {
+            if (isSessionLost(failure) && startedGeneration === generationRef.current) {
               reportSessionLost(describeError(failure, 'The session has ended. Sign in again.'))
             }
             return { ok: false as const }
           }
         }
       )
-      if (!mountedRef.current || token !== scanTokenRef.current || generation !== generationRef.current) return
-      setApprovalScan(result)
+      if (!stillCurrent()) return
+      setSummary(summarizeActivity(listed, Array.from(reads.values())))
     },
     [client, reportSessionLost]
   )
 
   const load = useCallback(
     async (mode: 'initial' | 'refresh') => {
-      if (client === null) return
+      if (client === null) {
+        setRows(null)
+        setSummary(null)
+        setError(null)
+        setRefreshing(false)
+        return
+      }
       if (mode === 'refresh') setRefreshing(true)
       const token = ++loadTokenRef.current
-      const generation = generationRef.current
+      const startedGeneration = generationRef.current
       // A new load owns the newest list and retires the scan that belonged to the last one.
       scanTokenRef.current += 1
-      const current = () => mountedRef.current && token === loadTokenRef.current && generation === generationRef.current
+      const current = () =>
+        mountedRef.current && token === loadTokenRef.current && startedGeneration === generationRef.current
       try {
         const raw = await client.listThreads({})
         if (!current()) return
@@ -128,12 +179,14 @@ export default function ThreadListScreen() {
           setRows(read.value.threads)
           setError(null)
           // The rows just adopted own the newest scan token, and the old scan's marks go with the old list.
-          setApprovalScan(null)
-          void scanApprovals(read.value.threads, ++scanTokenRef.current)
+          setSummary(null)
+          if (connectionRef.current === 'live') {
+            void scanActivity(read.value.threads, ++scanTokenRef.current)
+          }
         } else {
           setRows(null)
           setError(read.error)
-          setApprovalScan(null)
+          setSummary(null)
         }
       } catch (failure) {
         if (!current()) return
@@ -143,30 +196,48 @@ export default function ThreadListScreen() {
         }
         setRows(null)
         setError(describeError(failure, 'The thread list could not be read.'))
-        setApprovalScan(null)
+        setSummary(null)
       } finally {
         if (current()) setRefreshing(false)
       }
     },
-    [client, scanApprovals, reportSessionLost]
+    [client, scanActivity, reportSessionLost]
   )
+
+  const loadRef = useRef(load)
+  loadRef.current = load
+  const revisionRef = useRef(revision)
 
   useEffect(() => {
     void load('initial')
-  }, [load, revision])
+  }, [load, generation])
 
-  const connection = session.connectionState
+  // Only a confirmed Host invalidation (session.revision) re-reads the list.
+  // Plain connection-state transitions and route focus never add a second scan.
+  useEffect(() => {
+    if (revision === revisionRef.current) return
+    revisionRef.current = revision
+    void loadRef.current('refresh')
+  }, [revision])
+
   const connectionColor =
     connection === 'live' ? theme.colors.accent : connection === 'offline' ? theme.colors.danger : theme.colors.muted
 
+  const liveSummary = connection === 'live' ? summary : null
+  const activeById = useMemo(() => {
+    const map = new Map<string, ActivitySummary['active'][number]>()
+    if (liveSummary !== null) {
+      for (const entry of liveSummary.active) map.set(entry.threadId, entry)
+    }
+    return map
+  }, [liveSummary])
   const pendingIds = useMemo(
-    () => new Set<string>(approvalScan === null ? [] : (approvalScan.pending as string[])),
-    [approvalScan]
+    () => new Set<string>(liveSummary === null ? [] : liveSummary.pending.map(entry => entry.threadId)),
+    [liveSummary]
   )
-  // The leading thread is simply the first pending row in list order.
-  const leadingPending = approvalScan === null ? null : ((approvalScan.pending[0] as string | undefined) ?? null)
-  const leadingTitle =
-    leadingPending === null || rows === null ? null : (rows.find(row => row.id === leadingPending)?.title ?? null)
+  // The leading thread is simply the first active/pending row in list order.
+  const leadingActive = liveSummary === null ? null : (liveSummary.active[0] ?? null)
+  const leadingPending = liveSummary === null ? null : (liveSummary.pending[0] ?? null)
 
   const header = (
     <View style={[styles.header, { paddingTop: insets.top + theme.spacing.sm, borderBottomColor: theme.colors.border }]}>
@@ -243,14 +314,47 @@ export default function ThreadListScreen() {
           </View>
         ) : null}
 
-        {approvalScan !== null && approvalScan.pending.length > 0 ? (
+        {connection !== 'live' && rows !== null ? (
+          <Text style={{ color: theme.colors.muted, fontSize: theme.text.meta }}>
+            Offline — active work and approvals are hidden until the Host reconnects.
+          </Text>
+        ) : null}
+
+        {liveSummary !== null && liveSummary.active.length > 0 ? (
+          <Pressable
+            testID="active-work"
+            onPress={() => {
+              if (leadingActive !== null) router.push({ pathname: '/thread/[id]', params: { id: leadingActive.threadId } })
+            }}
+            accessibilityRole="button"
+            accessibilityLabel={leadingActive === null ? 'Active work' : `Active work: open ${leadingActive.title}`}
+            style={[
+              styles.approvalBanner,
+              { backgroundColor: theme.colors.card, borderColor: theme.colors.border, borderRadius: theme.radius.surface }
+            ]}
+          >
+            <Text style={{ color: theme.colors.accent, fontSize: theme.text.meta, letterSpacing: 0.6, fontWeight: '600' }}>
+              ACTIVE WORK
+            </Text>
+            <Text style={{ color: theme.colors.text, fontSize: theme.text.body, fontWeight: '600' }}>
+              {liveSummary.active.length === 1
+                ? 'One thread has work in progress.'
+                : `${liveSummary.active.length} threads have work in progress.`}
+            </Text>
+            <Text numberOfLines={1} style={{ color: theme.colors.muted, fontSize: theme.text.meta }}>
+              {leadingActive === null ? 'Open it to follow it.' : `Open ${leadingActive.title} to follow it.`}
+            </Text>
+          </Pressable>
+        ) : null}
+
+        {liveSummary !== null && liveSummary.pending.length > 0 ? (
           <Pressable
             testID="pending-approvals"
             onPress={() => {
-              if (leadingPending !== null) router.push({ pathname: '/thread/[id]', params: { id: leadingPending } })
+              if (leadingPending !== null) router.push({ pathname: '/thread/[id]', params: { id: leadingPending.threadId } })
             }}
             accessibilityRole="button"
-            accessibilityLabel={leadingTitle === null ? 'Pending approvals' : `Pending approvals: open ${leadingTitle}`}
+            accessibilityLabel={leadingPending === null ? 'Pending approvals' : `Pending approvals: open ${leadingPending.title}`}
             style={[
               styles.approvalBanner,
               { backgroundColor: theme.colors.card, borderColor: theme.colors.accent, borderRadius: theme.radius.surface }
@@ -260,19 +364,25 @@ export default function ThreadListScreen() {
               PENDING APPROVALS
             </Text>
             <Text style={{ color: theme.colors.text, fontSize: theme.text.body, fontWeight: '600' }}>
-              {approvalScan.pending.length === 1
+              {liveSummary.pending.length === 1
                 ? 'One thread is waiting for your decision.'
-                : `${approvalScan.pending.length} threads are waiting for your decision.`}
+                : `${liveSummary.pending.length} threads are waiting for your decision.`}
             </Text>
             <Text numberOfLines={1} style={{ color: theme.colors.muted, fontSize: theme.text.meta }}>
-              {leadingTitle === null ? 'Open it to answer.' : `Open ${leadingTitle} to answer.`}
+              {leadingPending === null ? 'Open it to answer.' : `Open ${leadingPending.title} to answer.`}
             </Text>
           </Pressable>
         ) : null}
 
-        {approvalScan !== null && approvalScan.failed > 0 ? (
+        {liveSummary !== null && liveSummary.unknownActive.length > 0 ? (
           <Text style={{ color: theme.colors.muted, fontSize: theme.text.meta }}>
-            {`${approvalScan.failed} of ${approvalScan.scanned} checked threads could not be read, so their approvals are unknown — not absent.`}
+            {`${liveSummary.unknownActive.length} of ${liveSummary.total} threads could not report active work; it is unknown, not zero.`}
+          </Text>
+        ) : null}
+
+        {liveSummary !== null && liveSummary.unknownPending.length > 0 ? (
+          <Text style={{ color: theme.colors.muted, fontSize: theme.text.meta }}>
+            {`${liveSummary.unknownPending.length} of ${liveSummary.total} threads could not be checked for pending approvals; their approvals are unknown.`}
           </Text>
         ) : null}
 
@@ -281,41 +391,53 @@ export default function ThreadListScreen() {
         ) : null}
 
         {rows !== null
-          ? rows.map(row => (
-              <Pressable
-                key={row.id}
-                onPress={() => router.push({ pathname: '/thread/[id]', params: { id: row.id } })}
-                accessibilityRole="button"
-                accessibilityLabel={pendingIds.has(row.id) ? `Open ${row.title}, pending approval` : `Open ${row.title}`}
-                style={({ pressed }: { pressed: boolean }) => [
-                  styles.row,
-                  {
-                    backgroundColor: pressed ? theme.colors.hover : theme.colors.card,
-                    borderColor: theme.colors.border,
-                    borderRadius: theme.radius.surface
-                  }
-                ]}
-              >
-                <View style={styles.rowHead}>
-                  <Text numberOfLines={1} style={{ color: theme.colors.text, fontSize: theme.text.body, fontWeight: '600', flex: 1 }}>
-                    {row.title}
+          ? rows.map(row => {
+              const active = activeById.get(row.id) ?? null
+              const pending = pendingIds.has(row.id)
+              const flags: string[] = []
+              if (active !== null) flags.push('active work')
+              if (pending) flags.push('pending approval')
+              return (
+                <Pressable
+                  key={row.id}
+                  onPress={() => router.push({ pathname: '/thread/[id]', params: { id: row.id } })}
+                  accessibilityRole="button"
+                  accessibilityLabel={flags.length === 0 ? `Open ${row.title}` : `Open ${row.title}, ${flags.join(', ')}`}
+                  style={({ pressed }: { pressed: boolean }) => [
+                    styles.row,
+                    {
+                      backgroundColor: pressed ? theme.colors.hover : theme.colors.card,
+                      borderColor: theme.colors.border,
+                      borderRadius: theme.radius.surface
+                    }
+                  ]}
+                >
+                  <View style={styles.rowHead}>
+                    <Text numberOfLines={1} style={{ color: theme.colors.text, fontSize: theme.text.body, fontWeight: '600', flex: 1 }}>
+                      {row.title}
+                    </Text>
+                    {row.marker === 'unread_completed' ? (
+                      <View style={[styles.dot, { backgroundColor: theme.colors.accent }]} />
+                    ) : null}
+                  </View>
+                  <Text numberOfLines={1} style={{ color: theme.colors.muted, fontSize: theme.text.meta }}>
+                    {row.lead === null ? 'No lead assigned' : row.lead.displayName}
+                    {'  ·  '}
+                    {shortTime(row.lastActivityAt)}
                   </Text>
-                  {row.marker === 'unread_completed' ? (
-                    <View style={[styles.dot, { backgroundColor: theme.colors.accent }]} />
+                  {active !== null ? (
+                    <Text style={{ color: theme.colors.accent, fontSize: theme.text.meta, fontWeight: '600', letterSpacing: 0.4 }}>
+                      {active.activeCount === 1 ? 'ACTIVE WORK · 1 RUN' : `ACTIVE WORK · ${active.activeCount} RUNS`}
+                    </Text>
                   ) : null}
-                </View>
-                <Text numberOfLines={1} style={{ color: theme.colors.muted, fontSize: theme.text.meta }}>
-                  {row.lead === null ? 'No lead assigned' : row.lead.displayName}
-                  {'  ·  '}
-                  {shortTime(row.lastActivityAt)}
-                </Text>
-                {pendingIds.has(row.id) ? (
-                  <Text style={{ color: theme.colors.accent, fontSize: theme.text.meta, fontWeight: '600', letterSpacing: 0.4 }}>
-                    PENDING APPROVAL
-                  </Text>
-                ) : null}
-              </Pressable>
-            ))
+                  {pending ? (
+                    <Text style={{ color: theme.colors.accent, fontSize: theme.text.meta, fontWeight: '600', letterSpacing: 0.4 }}>
+                      PENDING APPROVAL
+                    </Text>
+                  ) : null}
+                </Pressable>
+              )
+            })
           : null}
       </ScrollView>
     </View>

@@ -558,6 +558,53 @@ test('widget assets: a valid catalogue with no invented asset', () => {
   }
 })
 
+test('widget: iOS 17 thread card is additive and keeps the original home card', () => {
+  const source = read('ios-widgets/LoomWidgets.swift')
+
+  // The original static home card remains unconditional and still opens `loom://`.
+  assert.match(source, /struct LoomWidget: Widget \{[\s\S]*?StaticConfiguration\(kind: kind/)
+  assert.match(source, /\.widgetURL\(LoomWidgetLink\.open\)/)
+  assert.ok(source.indexOf('LoomWidget()') < source.indexOf('LoomThreadWidget()'))
+
+  // The configurable thread card is iOS 17+ only and availability-gated in the bundle.
+  assert.match(source, /if #available\(iOS 17\.0, \*\) \{\s*LoomThreadWidget\(\)\s*\}/)
+  assert.match(source, /@available\(iOS 17\.0, \*\)\s*struct LoomThreadWidgetIntent: WidgetConfigurationIntent/)
+  assert.match(source, /@available\(iOS 17\.0, \*\)\s*struct LoomThreadProvider: AppIntentTimelineProvider/)
+  assert.match(source, /@available\(iOS 17\.0, \*\)\s*struct LoomThreadWidget: Widget/)
+  assert.match(
+    source,
+    /AppIntentConfiguration\(kind: kind, intent: LoomThreadWidgetIntent\.self, provider: LoomThreadProvider\(\)\)/,
+  )
+  assert.match(source, /@Parameter\(title: "Thread ID"\)\s*var threadId: String\?/)
+  // No Host value or configured id is drawn; the view has only fixed copy.
+  assert.doesNotMatch(source, /Text\([^)]*threadId/)
+  assert.match(source, /Text\("Open this thread in LOOM\."\)/)
+  assert.match(source, /Text\("Set a thread ID in the widget settings\."\)/)
+  // No transport or stored preference is added by the new card.
+  assert.doesNotMatch(source, /URLSession|NSURLSession|WKWebView|NWConnection|https?:\/\//)
+  assert.doesNotMatch(source, /UserDefaults|AppStorage|suiteName/)
+})
+
+test('widget: thread ids mirror the closed deep-link grammar and only the thread route', () => {
+  const source = read('ios-widgets/LoomWidgets.swift')
+  const grammar = read('src/loom/deep-link.mjs')
+
+  // Same bound and character classes as `parseLoomDeepLink`.
+  assert.match(grammar, /MAX_THREAD_ID_LENGTH = 128/)
+  assert.match(grammar, /\^\[A-Za-z0-9\]\[A-Za-z0-9\._\-\]\{0,127\}\$/)
+  assert.match(source, /static let maxLength = 128/)
+  assert.doesNotMatch(source, /trimmingCharacters|removingPercentEncoding/)
+  assert.match(source, /case 48\.\.\.57, 65\.\.\.90, 97\.\.\.122: return true/)
+  assert.match(source, /value != 46 && value != 95 && value != 45/)
+
+  // The only constructed non-home route is the existing `thread/<id>` route.
+  assert.match(source, /static func thread\(_ rawId: String\?\) -> URL\?/)
+  assert.match(source, /URL\(string: scheme \+ "thread\/" \+ id\)/)
+  assert.match(source, /threadURL \?\? LoomWidgetLink\.open/)
+  const literals = [...source.matchAll(/URL\(string: "([^"]*)"\)/g)].map((match) => match[1])
+  assert.deepEqual([...new Set(literals)], ['loom://'])
+})
+
 test('app.config.ts: transport security stays as restricted as it was', () => {
   const source = read('app.config.ts')
   assert.match(source, /NSAllowsArbitraryLoads:\s*false/)

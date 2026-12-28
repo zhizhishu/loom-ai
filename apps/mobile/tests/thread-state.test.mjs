@@ -19,3 +19,17 @@ test('decoded message frames merge; bad rows cannot replace valid data', () => {
   assert.deepEqual(apply(existing, { event: 'message', data }), [{ id: 'b', sequence: 1 }, ...existing]);
   for (const frame of [null, { event: 'message', data: '{' }, { event: 'invalidate', data }, { event: 'resync', data }, { event: 'other', data }, { messages: [{ id: ' ', sequence: 2 }, { id: 'b', createdAt: 'invalid' }] }]) assert.equal(apply(existing, frame), existing);
 });
+
+test('merge ignores unusable rows and accepts an already parsed payload object', () => {
+  const existing = Object.freeze([{ id: 'a', sequence: 2 }, Object.freeze({ id: 'bad' })]);
+  const merged = merge(existing, [{ id: 'a', sequence: 2, text: 'new' }, { id: 'c', createdAt: '2026-03-01T00:00:00Z' }]);
+  assert.deepEqual(merged.map(row => row.id), ['a', 'c']);
+  assert.equal(merged[0].text, 'new');
+  assert.equal(existing.length, 2, 'input array is not mutated');
+
+  // A parsed payload (no SSE text) with messages is the same frame the decoder yields.
+  assert.deepEqual(apply(existing, { messages: [{ id: 'b', sequence: 1 }] }).map(row => row.id), ['b', 'a']);
+  // Empty or non-array inputs never throw and never invent rows.
+  assert.deepEqual(merge(null, undefined), []);
+  assert.deepEqual(apply(undefined, { messages: [] }), []);
+});
