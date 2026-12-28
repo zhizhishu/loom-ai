@@ -642,6 +642,48 @@ describe('pending outbox transport boundary',()=>{
     expect(retryAttachments).toHaveLength(1)
     expect(retryAttachments[0]!.id).toBe(attachment.id)
   })
+  it('clears an unrecoverable reloaded attempt with no outbox so unrelated new sends proceed', async () => {
+    const threadId = 'stale-attempt-reload'
+    const recovery = new Map<string, unknown>()
+    const editing = { get: (key: string) => recovery.get(key), set: (key: string, value: unknown) => recovery.set(key, value) }
+    const file = new File(['abc'], 'note.txt', { type: 'text/plain' })
+    const attachment = { id: '22222222-2222-4222-8222-222222222222', sourcePath: '/controlled/note.txt', displayName: 'note.txt', kind: 'file', fileCount: null, mediaType: 'text/plain', byteSize: 3, previewKind: 'none', availability: 'available' }
+    const first = { request: vi.fn().mockRejectedValue(new TypeError('Failed to fetch')), editingRecovery: editing,
+      composerAttachments: { prepare: vi.fn().mockResolvedValue(attachment) } } as unknown as ThreadClient
+    await expect(sendThreadMessage(first, { threadId, text: '带附件', files: [file], freshDraft: true })).rejects.toThrow('附件不能')
+    expect(readOutbox(threadId)).toEqual([])
+    expect((recovery.get(`loom-native-send:${threadId}`) as { commandId?: string })?.commandId).toBeTruthy()
+    const request = vi.fn().mockResolvedValue({ commandResult: applied })
+    const reloaded = { request, editingRecovery: editing } as unknown as ThreadClient
+    await expect(sendThreadMessage(reloaded, { threadId, text: '新消息', files: [], distinctAttempt: true, freshDraft: true })).resolves.toEqual({ threadMessageId: 'msg1' })
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(JSON.stringify(request.mock.calls[0]![1].content)).toContain('新消息')
+    expect(recovery.get(`loom-native-send:${threadId}`)).toBeNull()
+  })
+  it('returns the accepted receipt even when outbox storage fails after Core accepted', async () => {
+    const threadId = 'accepted-storage-failure'
+    const request = vi.fn(async (_method: string, params: unknown) => {
+      notifyUnconfirmedThreadSend(params)
+      ;(window.localStorage as Storage).setItem = () => { throw new Error('quota') }
+      return { commandResult: applied }
+    })
+    const client = mockClient(request)
+    await expect(sendThreadMessage(client, { threadId, text: '稍后', files: [] })).resolves.toEqual({ threadMessageId: 'msg1' })
+    expect(request).toHaveBeenCalledTimes(1)
+  })
+  it('preserves explicit retry identity and route when a restored outbox cannot be read', async () => {
+    const threadId = 'recovered-offline'
+    const request = vi.fn().mockRejectedValueOnce(new TypeError('offline')).mockResolvedValueOnce({ commandResult: applied })
+    const client = mockClient(request)
+    const input = { threadId, text: '补充', files: [], freshDraft: true }
+    await expect(sendThreadMessage(client, { ...input, steerTargets: [{ agentRunId: 'r', executionEpoch: 2 }] })).rejects.toThrow('offline')
+    const resumed = { ...client }
+    window.localStorage.getItem = () => { throw new Error('storage blocked') }
+    await expect(sendThreadMessage(resumed, { ...input, distinctAttempt: true })).rejects.toThrow('上一条消息')
+    await expect(sendThreadMessage(resumed, input)).resolves.toEqual({ threadMessageId: 'msg1' })
+    expect(request).toHaveBeenCalledTimes(2)
+    expect(request.mock.calls[1]![1]).toEqual(request.mock.calls[0]![1])
+  })
   it('never turns a queued identical message into a replay of an unconfirmed earlier send', async () => {
     const request = vi.fn().mockRejectedValueOnce(Object.assign(new Error('disconnected'), { code: 'transport.unavailable' }))
     const client = mockClient(request)

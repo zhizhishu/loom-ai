@@ -7,6 +7,7 @@ import {
   createSendQueue,
   enqueueSendQueue,
   hasInFlightOutgoing,
+  hasVisibleOutgoing,
   mergeRecoveredDraft,
   reconcileOutgoing,
   removeOutgoing,
@@ -137,6 +138,26 @@ describe('optimistic outgoing sends', () => {
     expect(hasInFlightOutgoing(sends, item(), snapshot())).toBe(true)
     expect(hasInFlightOutgoing(sends, item({ id: 'th-2', threadId: 'th-2' }), snapshot({ thread: { ...snapshot().thread, id: 'th-2' } }))).toBe(false)
     expect(removeOutgoing(sends, 'out-1')).toEqual([])
+  })
+
+  it('remembers an early echo across a thread switch or a later snapshot omitting it', () => {
+    const sending = startOutgoing(addOutgoing([], send()), 'out-1', ['old'])
+    const seen = reconcileOutgoing(sending, 'th-1', new Set(['old', 'early']))
+    const later = reconcileOutgoing(seen, 'th-1', new Set(['old']))
+    expect(confirmOutgoing(later, 'out-1', 'early')).toEqual([])
+    expect(confirmOutgoing(later, 'out-1', 'different')).toHaveLength(1)
+    const other = reconcileOutgoing(sending, 'th-other', new Set(['early']))
+    expect(confirmOutgoing(other, 'out-1', 'early')).toHaveLength(1)
+  })
+
+  it('keeps a confirmed row visible for echo but out of the in-flight gate', () => {
+    let sends = addOutgoing([], send())
+    sends = startOutgoing(sends, 'out-1', ['m-old'])
+    sends = confirmOutgoing(sends, 'out-1', 'm-new')
+    const beforeEcho = snapshot({ messages: [message('m-old')] })
+    expect(visibleOutgoingForItem(sends, item(), beforeEcho)).toHaveLength(1)
+    expect(hasVisibleOutgoing(sends, item(), beforeEcho)).toBe(true)
+    expect(hasInFlightOutgoing(sends, item(), beforeEcho)).toBe(false)
   })
 
   it('restores failed text into an empty draft and appends without overwriting a later draft', () => {

@@ -57,6 +57,7 @@ import {
   createSendQueue,
   enqueueSendQueue,
   hasInFlightOutgoing,
+  hasVisibleOutgoing,
   mergeRecoveredDraft,
   reconcileOutgoing,
   removeOutgoing,
@@ -117,6 +118,7 @@ type ComposerEvent =
   | { type: 'fail'; key: string; failure: SendFailure; recovery?: FailedOriginal }
   | { type: 'recover'; key: string }
   | { type: 'consume-recovery'; key: string; original: FailedOriginal }
+  | { type: 'consume-command'; threadId: string; commandId: string }
 
 export function emptyComposer(): ComposerState {
   return { drafts: new Map(), errors: new Map() }
@@ -202,18 +204,18 @@ export function transitionComposer(state: ComposerState, event: ComposerEvent): 
     if (rest.length) { nextFailure.recovery = rest[0]; nextFailure.recoveries = rest }
     return { ...state, drafts: new Map(state.drafts).set(event.key, nextDraft), errors: new Map(state.errors).set(event.key, nextFailure) }
   }
-  if (event.type === 'consume-recovery') {
-    const failure = state.errors.get(event.key)
+  if (event.type === 'consume-recovery' || event.type === 'consume-command') {
+    const key = event.type === 'consume-command' ? event.threadId : event.key
+    const failure = state.errors.get(key)
     if (!failure) return state
     const parked = failure.recoveries ?? (failure.recovery ? [failure.recovery] : [])
-    // Object identity, never body text: consume only the exact failed original that
-    // produced the affirmative receipt; other failures and drafts stay untouched.
-    const index = parked.indexOf(event.original)
-    if (index < 0) return state
-    const remaining = parked.filter((_, itemIndex) => itemIndex !== index)
+    // A retry owns its captured draft; an inbox receipt owns only this thread's command.
+    const remaining = parked.filter(item => event.type === 'consume-command'
+      ? item.commandId !== event.commandId : item !== event.original)
+    if (remaining.length === parked.length) return state
     const errors = new Map(state.errors)
-    if (!remaining.length) errors.delete(event.key)
-    else errors.set(event.key, { message: failure.message, diagnostic: failure.diagnostic, recovery: remaining[0], recoveries: remaining })
+    if (!remaining.length) errors.delete(key)
+    else errors.set(key, { ...failure, recovery: remaining[0], recoveries: remaining })
     return { ...state, errors }
   }
   return state
@@ -591,9 +593,9 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
   latestSnapshotRef.current = data.snapshot
   const visibleOutgoing = useMemo(() => visibleOutgoingForItem(outgoing, active, data.snapshot), [outgoing, active, data.snapshot])
   const pendingConfirmationIds = useMemo(() => unconfirmedInFlightIds(outgoing, data.snapshot), [outgoing, data.snapshot])
-  // A send in flight for the selected conversation. The composer stays usable while
-  // this is true; only quick retries (which must not double-deliver) are held back.
-  const sending = visibleOutgoing.length > 0
+  // Only queued/sending rows are in flight; confirmed rows awaiting their snapshot
+  // echo stay visible but do not disable attachments, quotes or retries.
+  const sending = visibleOutgoing.some(entry => entry.status !== 'confirmed')
   const work = useMemo(() => flattenWork(data.bundles, piQuestions.questions), [data.bundles, piQuestions.questions])
   // 顶栏「等待你」计数走注意力预算（attention.ts）：只数预算内、真正需要你处理
   // 的条目——已交回结论待验收的工作、等回答的提问，以及当前会话待确认的授权
@@ -727,21 +729,22 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
   const localSendId = useRef(0)
   useEffect(() => {
     const snapshot = data.snapshot
-    if (!snapshot) return
+    if (!snapshot || !outgoingRef.current.length) return
     const ids = new Set(snapshot.messages.map(message => message.id))
     updateOutgoing(reconcileOutgoing(outgoingRef.current, snapshot.thread.id, ids))
   }, [data.snapshot])
 
-  const failRecovery = (entry: OutgoingSend): FailedOriginal | undefined => entry.consume
+  const failRecovery = (entry: OutgoingSend, commandId?: string): FailedOriginal | undefined => entry.consume
     ? { ...entry.draft, ...(entry.recipients ? { recipients: entry.recipients } : {}),
-        ...(entry.steerTargets?.length ? { steerTargets: entry.steerTargets } : {}) } : undefined
+        ...(entry.steerTargets?.length ? { steerTargets: entry.steerTargets } : {}),
+        ...(commandId ? { commandId } : {}) } : undefined
 
   const stopQueuedSend = (entry: OutgoingSend, queue: SendQueue): void => {
     updateOutgoing(removeOutgoing(outgoingRef.current, entry.localId))
     const key = entry.threadId ?? queue.threadId ?? entry.originKey
     const base = failRecovery(entry)
     const recovery = base ? { ...base, distinctAttempt: true } : undefined
-    updateComposer({ type: 'fail', key, failure: { message: '前一条消息未成功发送，本条未发送。请先处理前一条消息。', diagnostic: null }, ...(recovery ? { recovery } : {}) })
+    updateComposer({ type: 'fail', key, failure: { message: t('前一条消息未成功发送，本条未发送。请先处理前一条消息。'), diagnostic: null }, ...(recovery ? { recovery } : {}) })
   }
 
   const executeSend = async (
@@ -777,14 +780,23 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
           }
         }
       )
-      if (result.threadMessageId) updateOutgoing(confirmOutgoing(outgoingRef.current, entry.localId, result.threadMessageId))
-      else updateOutgoing(removeOutgoing(outgoingRef.current, entry.localId))
+      if (result.threadMessageId) {
+        let next = confirmOutgoing(outgoingRef.current, entry.localId, result.threadMessageId)
+        // Echo may already be in the snapshot before the receipt: close this row by
+        // exact id immediately so a later snapshot missing the id cannot revive it.
+        const latest = latestSnapshotRef.current
+        if (latest && latest.thread.id === result.threadId) {
+          next = reconcileOutgoing(next, result.threadId, new Set(latest.messages.map(message => message.id)))
+        }
+        updateOutgoing(next)
+      } else updateOutgoing(removeOutgoing(outgoingRef.current, entry.localId))
       if (consumeRecovery) updateComposer({ type: 'consume-recovery', key: result.threadId, original: consumeRecovery.original })
       return true
     } catch (error) {
       updateOutgoing(removeOutgoing(outgoingRef.current, entry.localId))
       const key = entry.threadId ?? queue.threadId ?? entry.originKey
-      const recovery = failRecovery(entry)
+      const commandId = typeof (error as { commandId?: unknown })?.commandId === 'string' ? (error as { commandId: string }).commandId : undefined
+      const recovery = failRecovery(entry, commandId)
       updateComposer({ type: 'fail', key, failure: sendFailure(error), ...(recovery ? { recovery } : {}) })
       return false
     }
@@ -820,10 +832,10 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
         activeQueue.keys.add(threadKey)
       }
     }
-    const queuedBehind = activeQueue.count > 0 || hasInFlightOutgoing(outgoingRef.current, item, latestSnapshotRef.current)
+    const queuedBehind = activeQueue.count > 0 || hasVisibleOutgoing(outgoingRef.current, item, latestSnapshotRef.current)
     // Ordinary editor sends are new intent even when the body repeats an earlier
     // unknown command; only explicit user retries may reuse that commandId.
-    const distinct = options?.distinctAttempt === true || queuedBehind || options?.explicitRetry !== true
+    const distinct = options?.distinctAttempt === true || options?.explicitRetry !== true
     const baseRecipients: SendRecipients | undefined = hasAddressing ? {
       ...(recipients?.memberAgentIds !== undefined ? { memberAgentIds: recipients.memberAgentIds } : {}),
       ...(recipients?.allMembers !== undefined ? { allMembers: recipients.allMembers } : {}),
@@ -1046,7 +1058,8 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
       setBoardOpen(false)
       if(card.threadId) openConversationById(card.threadId, card.taskId)
     }}/>
-    <PendingInbox open={pendingOpen} client={environment.client} threadIds={Array.from(new Set(data.conversations.flatMap(c=>c.threadId?[c.threadId]:[])))} theme={theme} onClose={()=>setPendingOpen(false)}/>
+    <PendingInbox open={pendingOpen} client={environment.client} threadIds={Array.from(new Set(data.conversations.flatMap(c=>c.threadId?[c.threadId]:[])))} theme={theme} onClose={()=>setPendingOpen(false)}
+      onAccepted={(threadId, commandId) => updateComposer({ type: 'consume-command', threadId, commandId })}/>
     <header className="ln-topbar" aria-label="LOOM 窗口栏">
       <div className="ln-window-left"><div className="ln-traffic-lights" aria-hidden="true"><i/><i/><i/></div><IconButton icon="left" label={t('后退')} disabled={historyIndex.current <= 0} onClick={() => navigate(-1)}/><IconButton icon="right" label={t('前进')} disabled={historyIndex.current >= selectionHistory.current.length - 1} onClick={() => navigate(1)}/></div>
       <button type="button" className="ln-search-trigger" onClick={() => { setQuery(''); setModal('search') }}><Icon name="search" size={14}/><span>{t('搜索工作空间')}</span><kbd>{shortcutKey} K</kbd></button>

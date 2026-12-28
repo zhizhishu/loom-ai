@@ -6,7 +6,7 @@ import type { ConversationItem, ThreadSnapshot } from './types'
  * delivery identity, confirmation and retry stay with `sendThreadMessage`'s commandId
  * and the threadMessageId Core returns. */
 export type OutgoingDraft = { text: string; files: File[]; quote?: ArtifactQuote | null }
-export type FailedOriginal = OutgoingDraft & { recipients?: SendRecipients; steerTargets?: readonly SteerTarget[]; distinctAttempt?: boolean }
+export type FailedOriginal = OutgoingDraft & { recipients?: SendRecipients; steerTargets?: readonly SteerTarget[]; distinctAttempt?: boolean; commandId?: string }
 
 export type OutgoingStatus = 'queued' | 'sending' | 'confirmed'
 
@@ -32,6 +32,8 @@ export type OutgoingSend = {
   threadMessageId: string | null
   /** Message ids already present in this thread before the request was sent. */
   baselineIds: readonly string[]
+  /** Same-thread IDs seen before the receipt, even if a later snapshot drops them. */
+  earlyEchoIds?: readonly string[]
   createdAt: string
 }
 
@@ -72,10 +74,11 @@ export function confirmOutgoing(
   sends: readonly OutgoingSend[], localId: string, threadMessageId: string
 ): readonly OutgoingSend[] {
   let changed = false
-  const next = sends.map(item => {
-    if (item.localId !== localId) return item
+  const next = sends.flatMap(item => {
+    if (item.localId !== localId) return [item]
     changed = true
-    return { ...item, status: 'confirmed' as const, threadMessageId }
+    if (item.earlyEchoIds?.includes(threadMessageId)) return []
+    return [{ ...item, status: 'confirmed' as const, threadMessageId, baselineIds: [], earlyEchoIds: undefined }]
   })
   return changed ? next : sends
 }
@@ -90,12 +93,18 @@ export function reconcileOutgoing(
   sends: readonly OutgoingSend[], threadId: string, messageIds: ReadonlySet<string>
 ): readonly OutgoingSend[] {
   let changed = false
-  const next = sends.filter(entry => {
-    if (entry.threadId === threadId && entry.threadMessageId !== null && messageIds.has(entry.threadMessageId)) {
+  const next = sends.flatMap(entry => {
+    if (entry.threadId !== threadId || entry.status === 'queued') return [entry]
+    if (entry.threadMessageId !== null) {
+      if (!messageIds.has(entry.threadMessageId)) return [entry]
       changed = true
-      return false
+      return []
     }
-    return true
+    const seen = new Set([...entry.baselineIds, ...entry.earlyEchoIds ?? []])
+    const added = [...messageIds].filter(id => !seen.has(id))
+    if (!added.length) return [entry]
+    changed = true
+    return [{ ...entry, earlyEchoIds: [...entry.earlyEchoIds ?? [], ...added] }]
   })
   return changed ? next : sends
 }
@@ -124,7 +133,19 @@ export function visibleOutgoingForItem(
     && !(entry.threadMessageId !== null && echoIds?.has(entry.threadMessageId)))
 }
 
+/** Only queued/sending rows are in flight; a confirmed row awaiting its snapshot
+ * echo stays visible but never blocks attachments, quotes or retries. */
 export function hasInFlightOutgoing(
+  sends: readonly OutgoingSend[],
+  item: Pick<ConversationItem, 'id' | 'threadId'> | null,
+  snapshot: ThreadSnapshot | null | undefined
+): boolean {
+  return visibleOutgoingForItem(sends, item, snapshot).some(entry => entry.status !== 'confirmed')
+}
+
+/** Any visible optimistic row, including a confirmed one still waiting for echo;
+ * used only to reuse the same-thread reload snapshot for a follow-up supplement. */
+export function hasVisibleOutgoing(
   sends: readonly OutgoingSend[],
   item: Pick<ConversationItem, 'id' | 'threadId'> | null,
   snapshot: ThreadSnapshot | null | undefined

@@ -672,40 +672,62 @@ function outboxFingerprint(commandId: string, unsigned: unknown): string {
   return `${commandId}:${JSON.stringify(unsigned)}`
 }
 
-function outboxHasCommand(threadId: string, commandId: string): boolean {
+function outboxRecord(threadId: string, commandId: string): PendingRecord | undefined | null {
   try {
-    return readOutbox(threadId).some(record => record.id === commandId || record.commandId === commandId)
+    return readOutbox(threadId).find(record => record.commandId === commandId)
   } catch {
-    return false
+    // Unknown is not absent. A read failure must not discard retry identity.
+    return null
   }
 }
 
-function unconfirmedSendAttempt(client: ThreadClient, threadId: string): SendAttempt | undefined {
+function outboxHasCommand(threadId: string, commandId: string): boolean {
+  return Boolean(outboxRecord(threadId, commandId))
+}
+
+function commandFailure<T extends Error>(error: T, commandId: string): T {
+  return Object.isExtensible(error) ? Object.assign(error, { commandId }) : error
+}
+
+function unconfirmedSendAttempt(client: ThreadClient, threadId: string, distinct: boolean): SendAttempt | undefined {
   const entries = sendAttempts.get(client)
-  const recovered = client.editingRecovery?.get(`loom-native-send:${threadId}`)
+  const inMemory = entries?.get(threadId)
+  if (inMemory) return inMemory
+  const key = `loom-native-send:${threadId}`
+  const recovered = client.editingRecovery?.get(key)
   const saved = recovered && typeof recovered === 'object' ? recovered as Partial<SendAttempt> : null
-  return entries?.get(threadId) ?? (saved && typeof saved.fingerprint === 'string' && typeof saved.commandId === 'string'
-    ? { fingerprint: saved.fingerprint, commandId: saved.commandId, steerTargets: saved.steerTargets } : undefined)
+  if (!saved || typeof saved.fingerprint !== 'string' || typeof saved.commandId !== 'string') return undefined
+  // A restored attempt with no outbox payload (e.g. an attachment) cannot own a
+  // different new draft. An explicit retry still keeps its original ID and route.
+  const record = outboxRecord(threadId, saved.commandId)
+  if ((distinct && record === undefined) || record?.state === 'accepted' || record?.state === 'rejected') {
+    settleSendAttempt(client, threadId, saved.commandId)
+    return undefined
+  }
+  return { fingerprint: saved.fingerprint, commandId: saved.commandId, steerTargets: saved.steerTargets }
 }
 
 function sendAttempt(
   client: ThreadClient, threadId: string, fingerprint: string, prior: SendAttempt | undefined,
-  steerTargets?: readonly SteerTarget[], distinctAttempt = false
+  steerTargets?: readonly SteerTarget[]
 ): SendAttempt {
-  // A message queued while an earlier one was in flight is a new send, even when the
-  // text matches: never turn it into a replay of that unconfirmed command.
-  if (prior && distinctAttempt) throw new Error('上一条消息的提交结果还未确认。请先用原内容重试，避免重复发送。')
-  if (prior && prior.fingerprint !== fingerprint) throw new Error('上一条消息的提交结果还未确认。请先用原内容重试，避免重复发送。')
+  if (prior && prior.fingerprint !== fingerprint) throw new Error(uiAttribute('上一条消息的提交结果还未确认。请先用原内容重试，避免重复发送。'))
   // An unknown send keeps its first route, including across reload. Old saved attempts were always start.
   const entries = sendAttempts.get(client) ?? new Map<string, SendAttempt>()
   const attempt = prior ?? { fingerprint, commandId: newCommandId(), ...(steerTargets?.length ? { steerTargets: [...steerTargets] } : {}) }
   entries.set(threadId, attempt); sendAttempts.set(client, entries)
-  client.editingRecovery?.set(`loom-native-send:${threadId}`, attempt)
+  try { client.editingRecovery?.set(`loom-native-send:${threadId}`, attempt) }
+  catch { /* Keep the in-memory identity even if tab storage is unavailable. */ }
   return attempt
 }
-function settleSendAttempt(client: ThreadClient, threadId: string): void {
-  sendAttempts.get(client)?.delete(threadId)
-  client.editingRecovery?.set(`loom-native-send:${threadId}`, null)
+function settleSendAttempt(client: ThreadClient, threadId: string, commandId: string): void {
+  const entries = sendAttempts.get(client)
+  if (entries?.get(threadId)?.commandId === commandId) entries.delete(threadId)
+  const key = `loom-native-send:${threadId}`
+  try {
+    const saved = client.editingRecovery?.get(key) as { commandId?: string } | null
+    if (saved?.commandId === commandId) client.editingRecovery?.set(key, null)
+  } catch { /* Local cleanup cannot turn a definitive Core receipt into failure. */ }
 }
 
 /** A quote is a frozen capture: copy every nested snapshot field so a later draft edit
@@ -778,11 +800,11 @@ export async function sendThreadMessage(
   input: SendThreadMessageInput,
   enqueue: (record: PendingRecord) => void = enqueueOutbox
 ): Promise<SendOutcome> {
-  const priorAttempt = unconfirmedSendAttempt(client, input.threadId)
+  const priorAttempt = unconfirmedSendAttempt(client, input.threadId, input.distinctAttempt === true)
   // Check before staging/preparing anything: a queued new message must never mutate
   // the failed earlier draft's staged attachments or local draft revision.
   if (input.distinctAttempt === true && priorAttempt) {
-    throw new Error('上一条消息的提交结果还未确认。请先用原内容重试，避免重复发送。')
+    throw new Error(uiAttribute('上一条消息的提交结果还未确认。请先用原内容重试，避免重复发送。'))
   }
   const freshDraft = input.freshDraft === true || input.distinctAttempt === true
   const prepared = prepareSendDraft(input.threadId, input.text, input.recipients ?? input.recipientAgentId, { fresh: freshDraft })
@@ -794,7 +816,7 @@ export async function sendThreadMessage(
     throw new Error(uiAttribute('请输入内容或添加附件。'))
   }
   const unsigned = threadMessageSendParams('', staged)
-  const attempt = sendAttempt(client, input.threadId, JSON.stringify(unsigned), priorAttempt, input.steerTargets ?? input.recipients?.steerTargets, input.distinctAttempt === true)
+  const attempt = sendAttempt(client, input.threadId, JSON.stringify(unsigned), priorAttempt, input.steerTargets ?? input.recipients?.steerTargets)
   const params = { ...unsigned, commandId: attempt.commandId }
   // Persist first for native-draft callers; fresh independent sends never rewrite
   // or clear an earlier failed native draft.
@@ -821,35 +843,35 @@ export async function sendThreadMessage(
     // Only transport failures are eligible; Core and validation failures never become queued work.
     const code = cause instanceof Error ? String((cause as Error & {code?:string}).code) : ''
     if (!(cause instanceof LoomCommandRejected) && (cause instanceof TypeError || /^(transport\.unavailable|ECONNREFUSED|ECONNRESET|ENETUNREACH|ETIMEDOUT)$/.test(code))) {
-      if (staged.attachments.length) throw new Error('附件不能稍后自动重发，请重新选择文件。')
+      if (staged.attachments.length) throw commandFailure(new Error('附件不能稍后自动重发，请重新选择文件。'), params.commandId)
       enqueueOnce(code === 'transport.unavailable' && !steerTargets.length ? 'pending' : 'unconfirmed')
     }
-    throw cause
+    throw cause instanceof Error ? commandFailure(cause, params.commandId) : cause
   } finally {
     stopObserving()
   }
   const command = result?.commandResult ?? null
-  if (!command) throw new Error(uiAttribute('消息提交结果暂时不可用，消息与附件已保留。'))
-  if (command.status === 'rejected') { settleSendAttempt(client, input.threadId); throw new LoomCommandRejected(command) }
-  if (command.status !== 'applied' && command.status !== 'accepted') throw new Error('消息提交状态未知，草稿已保留。')
+  if (!command) throw commandFailure(new Error(uiAttribute('消息提交结果暂时不可用，消息与附件已保留。')), params.commandId)
+  if (command.status === 'rejected') { settleSendAttempt(client, input.threadId, params.commandId); throw commandFailure(new LoomCommandRejected(command), params.commandId) }
+  if (command.status !== 'applied' && command.status !== 'accepted') throw commandFailure(new Error('消息提交状态未知，草稿已保留。'), params.commandId)
   if (queued) {
-    let existing: PendingRecord | undefined
-    try {
-      existing = readOutbox(input.threadId).find(record => record.id === params.commandId || record.commandId === params.commandId)
-    } catch {
-      existing = undefined
-    }
+    const existing = outboxRecord(input.threadId, params.commandId)
     // Only advance a real existing row through legal ledger transitions. A missing
     // row (injected enqueue, deleted pending item) must not turn an affirmative
-    // Core receipt into a failure or recreate/resend anything.
+    // Core receipt into a failure or recreate/resend anything. Storage failure after
+    // Core accepted the command must not report the accepted send as failed.
     if (existing && existing.state !== 'accepted') {
-      const target = { id: existing.id, threadId: input.threadId } as PendingRecord
-      if (existing.state === 'pending') updateOutbox(target, 'sending')
-      updateOutbox(target, 'accepted')
+      try {
+        if (existing.state === 'pending') updateOutbox(existing, 'sending')
+        updateOutbox(existing, 'accepted')
+      } catch { /* Core receipt is authoritative; outbox can be reconciled later. */ }
     }
   }
-  settleSendAttempt(client, input.threadId)
-  if (!freshDraft) clearLocalThreadComposerDraft(input.threadId)
+  settleSendAttempt(client, input.threadId, params.commandId)
+  if (!freshDraft) {
+    try { clearLocalThreadComposerDraft(input.threadId) }
+    catch { /* A confirmed message must never become a retry because storage failed. */ }
+  }
   return { threadMessageId: stringField(command.payload, 'threadMessageId') }
 }
 
@@ -875,7 +897,5 @@ export async function createThreadForAgent(client: Reader, agentId: string): Pro
 }
 
 export function settleOutboxAttempt(client: ThreadClient, threadId: string, commandId: string): void {
-  const saved = client.editingRecovery?.get(`loom-native-send:${threadId}`) as {commandId?:string}|null
-  if (sendAttempts.get(client)?.get(threadId)?.commandId === commandId || saved?.commandId === commandId)
-    settleSendAttempt(client,threadId)
+  settleSendAttempt(client, threadId, commandId)
 }

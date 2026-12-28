@@ -163,7 +163,9 @@ describe('send receipts own their drafts and diagnostics', () => {
             touched.add(active); present.add(active)
             const current = entries.get(active)
             const empty = !current || !current.text.trim()
-            entries.set(active, { text: empty ? first.text : current!.text ? `${current!.text}\n\n${first.text}` : first.text, revision: ++revision })
+            // Recovering an empty test entry cannot append a pair of blank lines to a later draft.
+            const text = empty ? first.text : [current!.text, first.text].filter(Boolean).join('\n\n')
+            entries.set(active, { text, revision: ++revision })
             err.parked.shift()
             break
           }
