@@ -29,6 +29,13 @@ export type QuickAskProps = {
   connection?: unknown
   /** Opener captured before the modal mounts; Esc/close returns focus here. */
   returnFocus?: HTMLElement | null
+  /** Opt-in system shortcut state; omitted when the desktop bridge is unavailable. */
+  systemShortcut?: {
+    enabled: boolean
+    busy?: boolean
+    refusal?: 'conflict' | 'rejected' | null
+    onSetEnabled(enabled: boolean): void
+  }
 }
 
 /** Lightweight in-app quick ask. It only creates a new thread and fills its
@@ -48,23 +55,33 @@ export function QuickAsk({
   busy = false,
   error = null,
   connection,
-  returnFocus = null
+  returnFocus = null,
+  systemShortcut
 }: QuickAskProps) {
   const t = useUiText()
   const available = useMemo(() => quickAskAgents(agents), [agents])
   const [selectedId, setSelectedId] = useState('')
   const [pickerOpen, setPickerOpen] = useState(false)
-  const [capture, setCapture] = useState<{ agentId: string; connection: unknown; open: boolean; file: File } | null>(null)
+  const [capture, setCapture] = useState<{ agentId: string; scopeGeneration: number; open: boolean; file: File } | null>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
   const openerRef = useRef<HTMLElement | null>(null)
   const composingRef = useRef(false)
+  // Monotonic connection generation: A -> B -> A still invalidates captures from the first A,
+  // even when the connection object identity returns to the earlier value.
+  const connectionValueRef = useRef(connection)
+  const scopeGenerationRef = useRef(0)
+  if (!Object.is(connectionValueRef.current, connection)) {
+    connectionValueRef.current = connection
+    scopeGenerationRef.current += 1
+  }
+  const scopeGeneration = scopeGenerationRef.current
 
   const fallbackId = defaultQuickAskAgentId(available, initialAgentId)
   const activeId = available.some(agent => agent.agentId === selectedId) ? selectedId : fallbackId
   const selected = available.find(agent => agent.agentId === activeId) ?? null
   const draft = readQuickAskDraft(drafts, activeId)
-  const confirmedFile = capture && capture.open && capture.agentId === activeId && capture.connection === connection ? capture.file : null
+  const confirmedFile = capture && open && capture.open && capture.agentId === activeId && capture.scopeGeneration === scopeGeneration ? capture.file : null
 
   useEffect(() => {
     if (!open) return
@@ -81,9 +98,7 @@ export function QuickAsk({
   useEffect(() => {
     setCapture(null)
     if (!open) setSelectedId('')
-  }, [activeId, open, initialAgentId])
-
-  useEffect(() => { setCapture(null) }, [connection])
+  }, [activeId, open, initialAgentId, scopeGeneration])
 
   const handleOpenAutoFocus = (event: Event) => {
     const active = document.activeElement
@@ -201,10 +216,32 @@ export function QuickAsk({
               onCompositionStart={() => { composingRef.current = true }}
               onCompositionEnd={() => { composingRef.current = false }}/>
           </label>
-          <QuickCapture key={activeId} disabled={!open || busy || !selected} file={confirmedFile}
-            onFile={file => { setCapture(current => file && open && !busy ? { agentId: activeId, connection, open, file } : (current?.agentId === activeId ? null : current)) }}/>
+          <QuickCapture key={`${activeId}:${scopeGeneration}`} scope={connection} disabled={!open || busy || !selected} file={confirmedFile}
+            onFile={file => { setCapture(current => {
+              if (file && open && !busy && activeId) {
+                return { agentId: activeId, scopeGeneration, open: true, file }
+              }
+              // A late clear from an older connection/assistant scope must not erase a newer file.
+              return current && current.agentId === activeId && current.scopeGeneration === scopeGeneration ? null : current
+            }) }}/>
           <p className="ln-computer-target-hint">{t('Tab 切助手，Shift+Tab 离开输入框，Esc 收起。')}</p>
           <p className="ln-computer-target-hint">{t('会新开独立对话并填入草稿，原对话、草稿和附件不受影响；不会自动发送消息或消耗模型额度。')}</p>
+          {systemShortcut && <div className="ln-computer-target">
+            <button type="button" className="ln-action" data-testid="quick-ask-system-shortcut"
+              aria-pressed={systemShortcut.enabled} disabled={Boolean(systemShortcut.busy)}
+              onClick={() => systemShortcut.onSetEnabled(!systemShortcut.enabled)}>
+              {systemShortcut.enabled ? t('关闭系统级快捷键') : t('开启系统级快捷键')}
+            </button>
+            <span className="ln-computer-target-hint">
+              {systemShortcut.refusal === 'conflict'
+                ? t('该快捷键已被占用，应用内 Ctrl/Cmd+Shift+K 仍可使用。')
+                : systemShortcut.refusal === 'rejected'
+                  ? t('系统拒绝注册，应用内 Ctrl/Cmd+Shift+K 仍可使用。')
+                  : systemShortcut.enabled
+                    ? t('在其他应用中按 Ctrl/Cmd+Alt+Shift+J 唤起快问。')
+                    : t('默认关闭；开启后可在应用外唤起快问。')}
+            </span>
+          </div>}
           {error && <FormMessage error>{error}</FormMessage>}
           <div className="ln-form-actions">
             <button type="button" className="ln-action" onClick={onClose}>{t('取消')}</button>

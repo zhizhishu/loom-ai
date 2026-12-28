@@ -12,7 +12,7 @@ import { LoomApp } from './LoomApp'
 
 const serviceMock = vi.hoisted(() => ({ createThreadForAgent: vi.fn(), readThreadSnapshot: vi.fn() }))
 const conversationMock = vi.hoisted(() => ({ onStartNewTask: null as ((text: string) => void) | null }))
-const captureMock = vi.hoisted(() => ({ props: null as null | { file: File | null; disabled?: boolean; onFile(file: File | null): void } }))
+const captureMock = vi.hoisted(() => ({ props: null as null | { file: File | null; disabled?: boolean; scope?: unknown; onFile(file: File | null): void } }))
 vi.mock('./service', async importOriginal => {
   const actual = await importOriginal<typeof import('./service')>()
   return { ...actual, createThreadForAgent: serviceMock.createThreadForAgent, readThreadSnapshot: serviceMock.readThreadSnapshot }
@@ -20,7 +20,7 @@ vi.mock('./service', async importOriginal => {
 vi.mock('./Avatar', () => ({ Avatar: () => null, LoomMark: () => null }))
 vi.mock('./pi-questions', () => ({ usePiQuestions: () => ({ questions: [], error: null, answer: vi.fn() }) }))
 vi.mock('./QuickCapture', () => ({
-  QuickCapture: (props: { file: File | null; disabled?: boolean; onFile(file: File | null): void }) => {
+  QuickCapture: (props: { file: File | null; disabled?: boolean; scope?: unknown; onFile(file: File | null): void }) => {
     captureMock.props = props
     return null
   }
@@ -95,6 +95,7 @@ beforeEach(() => {
   shellData.send.mockReset()
   sessionStorage.clear()
   localStorage.clear()
+  delete (window as unknown as { loom?: unknown }).loom
 })
 afterEach(async () => {
   await act(async () => { root.unmount() })
@@ -494,5 +495,186 @@ describe('LoomApp quick ask wiring', () => {
     await act(async () => { window.dispatchEvent(quick) })
     expect(quick.defaultPrevented).toBe(false)
     expect(document.querySelector('[data-testid="quick-ask-dialog"]')).toBeNull()
+  })
+
+  it('captures connection A -> B -> A by scope and never revives an unconfirmed or confirmed old file', async () => {
+    const fileA1 = new File(['a'], 'first-a.png', { type: 'image/png' })
+    const fileA2 = new File(['a2'], 'second-a.png', { type: 'image/png' })
+    const fileB = new File(['b'], 'b.png', { type: 'image/png' })
+    const onSubmit = vi.fn()
+    const connectionA = { id: 'same-a' }
+    const connectionB = { id: 'b' }
+    function ScopeHarness() {
+      const [open, setOpen] = useState(true)
+      const [drafts, setDrafts] = useState<QuickAskDrafts>({})
+      const [connection, setConnection] = useState<unknown>(connectionA)
+      return <>
+        <button type="button" data-testid="scope-a" onClick={() => setConnection(connectionA)}>a</button>
+        <button type="button" data-testid="scope-b" onClick={() => setConnection(connectionB)}>b</button>
+        <QuickAsk open={open} agents={agents} initialAgentId="a1" connection={connection}
+          drafts={drafts} onDraft={(agentId, text) => setDrafts(current => writeQuickAskDraft(current, agentId, text))}
+          onClose={() => setOpen(false)} onSubmit={onSubmit}/>
+      </>
+    }
+    await act(async () => { root.render(<ScopeHarness/>) })
+    const switchScope = async (id: 'scope-a' | 'scope-b') => { await act(async () => { document.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`)!.click() }) }
+    expect(captureMock.props?.scope).toBe(connectionA)
+    await act(async () => { captureMock.props!.onFile(fileA1) })
+    expect(captureMock.props?.file).toBe(fileA1)
+
+    // Unconfirmed A then B: B cannot inherit A's file, and switching back to A cannot revive it.
+    await switchScope('scope-b')
+    expect(captureMock.props?.scope).toBe(connectionB)
+    expect(captureMock.props?.file).toBeNull()
+    await switchScope('scope-a')
+    expect(captureMock.props?.scope).toBe(connectionA)
+    expect(captureMock.props?.file).toBeNull()
+
+    // A delayed clear from the old A scope must not erase a newer file or cross into B.
+    await act(async () => { captureMock.props!.onFile(fileA2) })
+    expect(captureMock.props?.file).toBe(fileA2)
+    await switchScope('scope-b')
+    expect(captureMock.props?.file).toBeNull()
+    await act(async () => { captureMock.props!.onFile(fileB) })
+    expect(captureMock.props?.file).toBe(fileB)
+    await switchScope('scope-a')
+    expect(captureMock.props?.file).toBeNull()
+    await act(async () => { captureMock.props!.onFile(fileA2) })
+    await type(textarea(), 'only current A')
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-testid="quick-ask-submit"]')!.click() })
+    expect(onSubmit).toHaveBeenCalledExactlyOnceWith({ agentId: 'a1', text: 'only current A', files: [fileA2] })
+  })
+
+  it('retires drafts, captures and pending handoffs on a client switch, including A → B → A', async () => {
+    const makeClient = () => ({ request: vi.fn(async (method: string) => method === 'mcp.config.get'
+      ? { servers: [], configDigest: '0' } : Promise.reject(new Error('unused'))) })
+    const a = makeClient(), b = makeClient()
+    const show = async (client: typeof a) => {
+      await act(async () => { root.render(<LoomApp environment={{ client } as unknown as BusinessEnvironment}/>) })
+      expect(dialog()).toBeNull()
+      await act(async () => { document.querySelector<HTMLButtonElement>('[data-testid="quick-ask-trigger"]')!.click() })
+      expect(textarea().value).toBe('')
+      expect(textarea().disabled).toBe(false)
+      expect(captureMock.props?.file).toBeNull()
+    }
+    let finish!: (id: string) => void
+    serviceMock.createThreadForAgent.mockImplementationOnce(() => new Promise<string>(resolve => { finish = resolve }))
+    await show(a)
+    await type(textarea(), 'first client')
+    await act(async () => { captureMock.props!.onFile(new File(['a'], 'a.png', { type: 'image/png' })) })
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-testid="quick-ask-submit"]')!.click() })
+    expect(textarea().disabled).toBe(true)
+    await show(b)
+    await type(textarea(), 'second client')
+    await show(a)
+    await type(textarea(), 'new draft')
+    await act(async () => { finish('retired-thread') })
+    expect(textarea().value).toBe('new draft')
+    expect(shellData.openConversation).not.toHaveBeenCalled()
+    expect(shellData.send).not.toHaveBeenCalled()
+  })
+
+  it('keeps the system shortcut off by default and only opts in from the real QuickAsk button', async () => {
+    const listeners = new Set<() => void>()
+    const unsubscribe = vi.fn(() => {})
+    const setEnabled = vi.fn(async (enabled: boolean) => ({ supported: true, enabled, accelerator: 'CommandOrControl+Alt+Shift+J' }))
+    const bridge = {
+      get: vi.fn(async () => ({ supported: true, enabled: false, accelerator: 'CommandOrControl+Alt+Shift+J' })),
+      setEnabled,
+      onRequested: vi.fn((listener: () => void) => {
+        listeners.add(listener)
+        return () => { listeners.delete(listener); unsubscribe() }
+      })
+    }
+    const client = { request: vi.fn(async (method: string) => method === 'mcp.config.get' ? { servers: [], configDigest: '0' } : Promise.reject(new Error('unused'))) }
+    const environment = { client, desktop: { quickAskShortcut: bridge } } as unknown as BusinessEnvironment
+    await act(async () => { root.render(<LoomApp environment={environment}/>) })
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+    expect(listeners.size).toBe(1)
+    expect(setEnabled).not.toHaveBeenCalled()
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-testid="quick-ask-trigger"]')!.click() })
+    const toggle = () => document.querySelector<HTMLButtonElement>('[data-testid="quick-ask-system-shortcut"]')!
+    expect(toggle().getAttribute('aria-pressed')).toBe('false')
+    expect(toggle().textContent).toContain('开启系统级快捷键')
+
+    await act(async () => { toggle().click() })
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+    expect(setEnabled).toHaveBeenCalledExactlyOnceWith(true)
+    expect(toggle().getAttribute('aria-pressed')).toBe('true')
+    expect(toggle().textContent).toContain('关闭系统级快捷键')
+    expect(toggle().parentElement?.textContent).toContain('Ctrl/Cmd+Alt+Shift+J')
+
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-testid="quick-ask-close"]')!.click() })
+    expect(dialog()).toBeNull()
+    const returnTarget = document.querySelector<HTMLButtonElement>('[data-testid="quick-ask-trigger"]')!
+    returnTarget.focus()
+    await act(async () => { for (const listener of listeners) listener() })
+    expect(dialog()).not.toBeNull()
+    expect(document.activeElement).toBe(textarea())
+
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-testid="quick-ask-close"]')!.click() })
+    await act(async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true })) })
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull()
+    await act(async () => { for (const listener of listeners) listener() })
+    expect(dialog()).toBeNull()
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull()
+
+    // Connection switch releases the previous opt-in instead of waking the new client.
+    const nextClient = { request: vi.fn(async (method: string) => method === 'mcp.config.get' ? { servers: [], configDigest: '0' } : Promise.reject(new Error('unused'))) }
+    await act(async () => { root.render(<LoomApp environment={{ client: nextClient, desktop: { quickAskShortcut: bridge } } as unknown as BusinessEnvironment}/>) })
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+    expect(setEnabled).toHaveBeenLastCalledWith(false)
+
+    await act(async () => { root.unmount() })
+    expect(listeners.size).toBe(0)
+    // The old client and the replacement each own exactly one subscription.
+    expect(unsubscribe).toHaveBeenCalledTimes(2)
+    root = createRoot(host)
+  })
+
+  it('does not render the system opt-in on Web environments or unsupported desktops', async () => {
+    const client = { request: vi.fn(async (method: string) => method === 'mcp.config.get' ? { servers: [], configDigest: '0' } : Promise.reject(new Error('unused'))) }
+    const unsupported = { get: vi.fn(async () => ({ supported: false, enabled: false, accelerator: null })), setEnabled: vi.fn(), onRequested: vi.fn(() => () => {}) }
+    await act(async () => { root.render(<LoomApp environment={{ client } as unknown as BusinessEnvironment}/>) })
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-testid="quick-ask-trigger"]')!.click() })
+    expect(document.querySelector('[data-testid="quick-ask-system-shortcut"]')).toBeNull()
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-testid="quick-ask-close"]')!.click() })
+    await act(async () => { root.render(<LoomApp environment={{ client, desktop: { quickAskShortcut: unsupported } } as unknown as BusinessEnvironment}/>) })
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-testid="quick-ask-trigger"]')!.click() })
+    expect(document.querySelector('[data-testid="quick-ask-system-shortcut"]')).toBeNull()
+  })
+
+  it('keeps the in-app shortcut and shows a refusal notice once when system registration conflicts', async () => {
+    const bridge = {
+      get: vi.fn(async () => ({ supported: true, enabled: false, accelerator: 'CommandOrControl+Alt+Shift+J' })),
+      setEnabled: vi.fn(async () => ({ supported: true, enabled: false, accelerator: 'CommandOrControl+Alt+Shift+J', reason: 'conflict' as const })),
+      onRequested: vi.fn(() => () => {})
+    }
+    const client = { request: vi.fn(async (method: string) => method === 'mcp.config.get' ? { servers: [], configDigest: '0' } : Promise.reject(new Error('unused'))) }
+    await act(async () => { root.render(<LoomApp environment={{ client, desktop: { quickAskShortcut: bridge } } as unknown as BusinessEnvironment}/>) })
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-testid="quick-ask-trigger"]')!.click() })
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-testid="quick-ask-system-shortcut"]')!.click() })
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+    const toggle = document.querySelector<HTMLButtonElement>('[data-testid="quick-ask-system-shortcut"]')!
+    expect(toggle.getAttribute('aria-pressed')).toBe('false')
+    expect(toggle.parentElement?.textContent).toContain('该快捷键已被占用')
+    expect(document.querySelectorAll('[role="alertdialog"], [role="dialog"][data-slot="dialog"]').length).toBe(1)
+
+    await press(document, 'Escape')
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+    expect(dialog()).toBeNull()
+    const mac = /Mac|iPhone|iPad|iPod/i.test(navigator.platform)
+    const quick = new KeyboardEvent('keydown', { key: 'k', shiftKey: true, [mac ? 'metaKey' : 'ctrlKey']: true, bubbles: true, cancelable: true })
+    await act(async () => { window.dispatchEvent(quick) })
+    expect(quick.defaultPrevented).toBe(true)
+    expect(dialog()).not.toBeNull()
+
+    // The UI request surfaces the refusal once, within the real dialog only.
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-testid="quick-ask-system-shortcut"]')!.click() })
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+    expect(bridge.setEnabled).toHaveBeenCalledTimes(2)
+    expect(document.querySelectorAll('[data-testid="quick-ask-dialog"]')).toHaveLength(1)
   })
 })

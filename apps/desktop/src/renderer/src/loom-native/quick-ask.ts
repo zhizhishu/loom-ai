@@ -137,6 +137,7 @@ export function createQuickAskHandoff() {
           try {
             threadId = await port.createThread(agentId)
           } catch {
+            if (mine !== ticket || (current && !current())) return { status: 'stale' }
             return { status: 'create-failed', message: uiAttribute('会话创建结果暂时不可用，请重试。') }
           }
           if (mine !== ticket || (current && !current())) return { status: 'stale' }
@@ -155,9 +156,8 @@ export function createQuickAskHandoff() {
           recoverable = null
           return { status: 'done', threadId }
         } catch {
-          // The new thread already owns its filled draft; keep it recoverable
-          // and reopen the same thread next time instead of creating another.
-          recoverable = { agentId, text, files, threadId, scopeKey: options.scopeKey }
+          // Already retained before opening; a dismissed surface must not show a late failure.
+          if (mine !== ticket) return { status: 'stale' }
           return {
             status: 'open-failed',
             threadId,

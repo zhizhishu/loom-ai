@@ -250,6 +250,27 @@ describe('quick ask handoff', () => {
     expect(port.clearDraft).not.toHaveBeenCalled()
   })
 
+  it('discards failures arriving after closing during creation or navigation', async () => {
+    for (const phase of ['create', 'open']) {
+      const started = deferred<void>()
+      const failure = deferred<never>()
+      const failLater = () => { started.resolve(); return failure.promise }
+      const port: QuickAskHandoffPort = {
+        createThread: phase === 'create' ? failLater : async () => 'thread-new',
+        openConversation: phase === 'open' ? failLater : vi.fn(async () => {}),
+        fillDraft: vi.fn(), clearDraft: vi.fn()
+      }
+      const controller = createQuickAskHandoff()
+      const pending = controller.handoff({ agentId: 'a', text: 'keep' }, agents, port)
+      await started.promise
+      controller.invalidate()
+      failure.reject(new Error('late failure'))
+      await expect(pending).resolves.toEqual({ status: 'stale' })
+      expect(port.clearDraft).not.toHaveBeenCalled()
+      expect(controller.busy).toBe(false)
+    }
+  })
+
   it('stops a late creation receipt when the account or assistant context changed', async () => {
     const gate = deferred<string>()
     let current = true

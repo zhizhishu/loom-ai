@@ -58,5 +58,7 @@ export interface BusinessEnvironment {
   revealProjectDirectory?: LoomApi['revealProjectDirectory']
   serverUpdates?: LoomApi['appUpdates']
   /** Native startup, updates, lifecycle and notification integration are absent on Web. */
-  desktop?: Pick<LoomApi, 'desktopSession' | 'onboarding' | 'appLifecycle' | 'userAutomation' | 'appUpdates' | 'exportDiagnostics' | 'windowControls' | 'windowClose' | 'hostWeb' | 'remoteHost'>
+  desktop?: Pick<LoomApi, 'desktopSession' | 'onboarding' | 'appLifecycle' | 'userAutomation' | 'appUpdates' | 'exportDiagnostics' | 'windowControls' | 'windowClose' | 'hostWeb' | 'remoteHost'> & {
+    quickAskShortcut?: import('../../main/quick-ask-shortcut').QuickAskShortcutBridge
+  }
 }

@@ -430,7 +430,22 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
   const [quickAskBusy, setQuickAskBusy] = useState(false)
   const [quickAskError, setQuickAskError] = useState<string | null>(null)
   const quickAskOpener = useRef<HTMLElement | null>(null)
-  const [quickAskHandoff] = useState(createQuickAskHandoff)
+  const [quickAskSystemShortcut, setQuickAskSystemShortcut] = useState<{ supported: boolean; enabled: boolean; busy: boolean; refusal: 'conflict' | 'rejected' | 'unsupported' | null }>({ supported: false, enabled: false, busy: false, refusal: null })
+  const quickAskSystemEnabledRef = useRef(false)
+  // A pending creation and its recoverable files belong to one connection only.
+  const quickAskHandoff = useMemo(createQuickAskHandoff, [environment.client])
+  const handoffOwner = useRef(quickAskHandoff)
+  useLayoutEffect(() => {
+    if (handoffOwner.current !== quickAskHandoff) {
+      handoffOwner.current = quickAskHandoff
+      quickAskOpener.current = null
+      setQuickAskOpen(false)
+      setQuickAskDrafts(emptyQuickAskDrafts())
+      setQuickAskBusy(false)
+      setQuickAskError(null)
+    }
+    return () => quickAskHandoff.invalidate()
+  }, [quickAskHandoff])
   const [newRoom, setNewRoom] = useState(false)
   const [settingsSection, setSettingsSection] = useState<SettingsSectionId | null>(initialSettingsSection)
   // Re-read the passive catalogue when leaving settings (probe/provider changes), not for every draft or render.
@@ -936,7 +951,7 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
     input: { agentId: string; text: string; files?: readonly File[] },
     options: { clearQuickAskDraft?: boolean; context?: { client: BusinessEnvironment['client']; threadId?: string | null; agentId: string } } = {}
   ) => {
-    if (quickAskHandoff.busy) return
+    if (handoffOwner.current !== quickAskHandoff || quickAskHandoff.busy) return
     const client = options.context?.client ?? environment.client
     const expectedThreadId = options.context?.threadId ?? null
     const expectedAgentId = options.context?.agentId ?? input.agentId
@@ -966,6 +981,7 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
           return true
         }
       })
+      if (handoffOwner.current !== quickAskHandoff) return
       if (result.status === 'done') {
         setQuickAskOpen(false)
         return
@@ -985,11 +1001,12 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
       setNotice(result.message)
       void Promise.resolve().then(() => data.refresh?.()).catch(() => undefined)
     } catch {
+      if (handoffOwner.current !== quickAskHandoff) return
       const message = t('会话创建结果暂时不可用，请重试。')
       setNotice(message)
       if (fromQuickAsk) setQuickAskError(message)
     } finally {
-      setQuickAskBusy(false)
+      if (handoffOwner.current === quickAskHandoff) setQuickAskBusy(false)
     }
   }
   const startNewTaskFromDraft = (text: string) => {
@@ -1030,7 +1047,49 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
   }
   const quickAskActionRef = useRef({ open: quickAskOpen, openQuickAsk })
   quickAskActionRef.current = { open: quickAskOpen, openQuickAsk }
-  useEffect(() => () => { quickAskHandoff.invalidate() }, [quickAskHandoff])
+  const quickAskShortcutBridge = environment.desktop?.quickAskShortcut
+  const quickAskShortcutEpoch = useRef(0)
+  const quickAskSystemBusyRef = useRef(false)
+  useEffect(() => {
+    const bridge = quickAskShortcutBridge
+    setQuickAskSystemShortcut({ supported: false, enabled: false, busy: false, refusal: null })
+    if (!bridge) return
+    const epoch = ++quickAskShortcutEpoch.current
+    const unsubscribe = bridge.onRequested(() => {
+      if (epoch === quickAskShortcutEpoch.current && quickAskSystemEnabledRef.current) quickAskActionRef.current.openQuickAsk()
+    })
+    void bridge.get().then(state => {
+      if (epoch !== quickAskShortcutEpoch.current || quickAskSystemBusyRef.current) return
+      quickAskSystemEnabledRef.current = state.enabled
+      setQuickAskSystemShortcut({ supported: state.supported, enabled: state.enabled, busy: false, refusal: state.reason ?? null })
+    }).catch(() => undefined)
+    return () => {
+      quickAskShortcutEpoch.current++
+      unsubscribe()
+      if (quickAskSystemEnabledRef.current || quickAskSystemBusyRef.current) void bridge.setEnabled(false).catch(() => undefined)
+      quickAskSystemEnabledRef.current = false
+      quickAskSystemBusyRef.current = false
+    }
+  }, [quickAskShortcutBridge, environment.client])
+  const setQuickAskSystemEnabled = async (enabled: boolean) => {
+    const bridge = quickAskShortcutBridge
+    if (!bridge || quickAskSystemBusyRef.current) return
+    const epoch = quickAskShortcutEpoch.current
+    quickAskSystemBusyRef.current = true
+    setQuickAskSystemShortcut(current => ({ ...current, busy: true, refusal: null }))
+    try {
+      const state = await bridge.setEnabled(enabled)
+      if (epoch !== quickAskShortcutEpoch.current) return
+      quickAskSystemEnabledRef.current = state.enabled
+      setQuickAskSystemShortcut({ supported: state.supported, enabled: state.enabled, busy: false, refusal: state.reason ?? null })
+    } catch {
+      if (epoch !== quickAskShortcutEpoch.current) return
+      quickAskSystemEnabledRef.current = false
+      setQuickAskSystemShortcut(current => ({ ...current, enabled: false, busy: false, refusal: 'rejected' }))
+    } finally {
+      if (epoch === quickAskShortcutEpoch.current) quickAskSystemBusyRef.current = false
+    }
+  }
   const closeQuickAsk = () => {
     quickAskHandoff.invalidate()
     setQuickAskOpen(false)
@@ -1262,7 +1321,13 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
       onArtifact={selection => { setRunSurfaceOpen(false); setArtifact(selection) }}/>
     <QuickAsk open={quickAskOpen} theme={theme} agents={data.agents} initialAgentId={activeAgent?.agentId ?? null} connection={environment.client}
       drafts={quickAskDrafts} onDraft={setQuickAskDraft} onClose={closeQuickAsk}
-      onSubmit={input => { void handoffQuickAsk(input) }} busy={quickAskBusy} error={quickAskError} returnFocus={quickAskOpener.current}/>
+      onSubmit={input => { void handoffQuickAsk(input) }} busy={quickAskBusy} error={quickAskError} returnFocus={quickAskOpener.current}
+      systemShortcut={quickAskShortcutBridge && quickAskSystemShortcut.supported ? {
+        enabled: quickAskSystemShortcut.enabled,
+        busy: quickAskSystemShortcut.busy,
+        refusal: quickAskSystemShortcut.refusal === 'unsupported' ? null : quickAskSystemShortcut.refusal,
+        onSetEnabled: enabled => { void setQuickAskSystemEnabled(enabled) }
+      } : undefined}/>
     {artifact && <Suspense fallback={surfaceLoading}><ArtifactView key={`${artifact.bundle.mission.missionId}:${artifact.artifact.artifactId}:${artifact.candidate?.candidateId ?? "none"}`} theme={theme} fallbackFocus={runSurfaceOpener.current} selection={currentArtifact?.selection ?? artifact} contextAvailable={currentArtifact?.contextAvailable ?? false} onQuote={quote => {
       const threadId = artifact.bundle.mission.threadId
       setArtifact(null)
