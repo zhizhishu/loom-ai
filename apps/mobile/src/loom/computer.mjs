@@ -309,6 +309,11 @@ export function tapWithinSlop(start, end, slop = TAP_SLOP_PX) {
   return Math.hypot(dx, dy) <= limit;
 }
 
+// Each additional finger fires another touch start; it is not a new single-finger tap.
+export function startScreenTouch({ pageX, pageY, touches }) {
+  return { x: pageX, y: pageY, swiped: touches.length > 1 };
+}
+
 /**
  * Latches one gesture as a swipe the moment any touch move leaves the slop, and never
  * clears it for that gesture: a finger that goes out and comes back is still a scroll, not
