@@ -931,7 +931,8 @@ human-confirmed capability proposal flow from two local MIT reference snapshots:
   `packages/web-ui/src/components/canvas/CanvasViewerModal.tsx` (versioned image comments),
   `packages/protocol/src/cron-humanize.ts` and `ios/Sources/RokBotCore/RoutineScheduleFormatter.swift` (schedule presets),
   `ios/Sources/RokBotCore/VoiceCallEngine.swift` and `packages/web-ui/src/components/chat/VoiceCallOverlay.tsx`
-  (local dictation and speech lifecycle), `packages/web-ui/src/components/chat/TeachRecorderPanel.tsx` and
+  (local dictation and speech lifecycle), `ios/WidgetExtension/RokBotLiveActivityWidget.swift`
+  (iOS Live Activity layout), `packages/web-ui/src/components/chat/TeachRecorderPanel.tsx` and
   `packages/host/src/kernel/teach.ts` (canvas skill drafts), and `desktop/src/main/cua-driver.ts` (stop vs. handoff).
 - Mikka (`533d43cb7c60857c5602812d553fdfd72975ebe1`, local snapshot `mikka-current`):
   `lib/computer/local-authority.ts` and `lib/computer/store.ts` (device-scoped access),
