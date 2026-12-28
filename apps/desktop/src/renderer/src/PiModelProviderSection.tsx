@@ -81,6 +81,20 @@ export function piProviderModelPlaceholder(api: string): string {
     ?? PI_PROVIDER_API_OPTIONS[0].modelPlaceholder
 }
 
+/** Saved models plus this protocol's known placeholder; the field stays free-form. */
+export function piModelIdSuggestions(settings: PiModelProviderSettings | null, api: string): string[] {
+  const ids: string[] = []
+  const add = (value: string | undefined): void => {
+    const id = value?.trim()
+    if (id && !ids.includes(id)) ids.push(id)
+  }
+  add(settings?.modelId)
+  for (const id of settings?.modelIds ?? []) add(id)
+  for (const model of settings?.modelLimits ?? []) add(model.id)
+  if (isPiProviderApi(api)) add(piProviderModelPlaceholder(api))
+  return ids
+}
+
 export function piProviderStatusText({ busy, errorSource, completed, dirty, saved }: {
   busy: 'load' | 'save' | null; errorSource: 'load' | 'save' | null; completed: boolean; dirty: boolean; saved: boolean
 }): string {
@@ -116,19 +130,81 @@ const PI_PRESETS = [
   { label: '1M / 64K', contextWindow: 1_000_000, maxTokens: 65_536 }
 ] as const
 
-// Mirror PiLimits::resolve for unsaved IDs. Model limits belong to one ID; compaction is shared.
-function piLimits(saved: PiModelProviderSettings | null, modelId: string, edits: PiLimits = {}): Required<PiLimits> {
+const COMPACTION_MIN_RESERVE_TOKENS = 1024
+const COMPACTION_PERCENT_STEP = 0.1
+
+type PiModelEdit = PiLimits & { reservePercent?: number }
+const EMPTY_MODEL_EDITS: PiModelEdit = {}
+
+/** Trigger-ratio bounds from reserve ∈ [1024, floor(window / 2)], rounded inward to 0.1%. */
+export function piCompactionPercentBounds(contextWindow: number): { min: number; max: number; step: number } {
+  const size = Number.isFinite(contextWindow) && contextWindow >= 4096 ? contextWindow : 4096
+  const half = Math.floor(size / 2)
+  const min = Math.ceil(((size - half) * 1000) / size) / 10
+  const max = Math.floor(((size - COMPACTION_MIN_RESERVE_TOKENS) * 1000) / size) / 10
+  return { min, max, step: COMPACTION_PERCENT_STEP }
+}
+
+export function piCompactionReserveForPercent(contextWindow: number, percent: number): number {
+  const size = Number.isFinite(contextWindow) && contextWindow >= 4096 ? contextWindow : 4096
+  const { min, max } = piCompactionPercentBounds(size)
+  const clamped = Math.min(max, Math.max(min, Number.isFinite(percent) ? percent : max))
+  const reserve = Math.round(size * (100 - clamped) / 100)
+  return Math.min(Math.floor(size / 2), Math.max(COMPACTION_MIN_RESERVE_TOKENS, reserve))
+}
+
+export function piCompactionTriggerPercent(contextWindow: number, reserveTokens: number): number | null {
+  if (!Number.isFinite(contextWindow) || contextWindow <= 0 || !Number.isFinite(reserveTokens)) return null
+  return 100 * (contextWindow - reserveTokens) / contextWindow
+}
+
+/** Slider display value clamped into bounds and aligned to the 0.1% step. */
+export function piCompactionSliderValue(contextWindow: number, reserveTokens: number): number {
+  const { min, max } = piCompactionPercentBounds(contextWindow)
+  const percent = piCompactionTriggerPercent(contextWindow, reserveTokens)
+  return Math.round(Math.min(max, Math.max(min, percent ?? min)) * 10) / 10
+}
+
+function piModelPreset(modelId: string) {
+  return /deepseek-v4|gemini/i.test(modelId) ? PI_PRESETS[2] : /claude/i.test(modelId) ? PI_PRESETS[1] : PI_PRESETS[0]
+}
+
+/** Stored limits for any model: modelLimits first, then the current model's own fields, then PiLimits::resolve. */
+export function piModelSuggestedLimits(saved: PiModelProviderSettings | null, modelId: string): { contextWindow: number; maxTokens: number } {
   const id = modelId.trim()
-  const model = saved?.modelId === id ? saved : null
-  const preset = /deepseek-v4|gemini/i.test(id) ? PI_PRESETS[2] : /claude/i.test(id) ? PI_PRESETS[1] : PI_PRESETS[0]
-  const contextWindow = edits.contextWindow ?? model?.contextWindow ?? preset.contextWindow
+  const stored = saved?.modelLimits?.find(model => model.id === id)
+  const current = saved?.modelId === id ? saved : null
+  const contextWindow = stored?.contextWindow ?? current?.contextWindow
+  const maxTokens = stored?.maxTokens ?? current?.maxTokens
+  if (typeof contextWindow === 'number' && typeof maxTokens === 'number') {
+    return { contextWindow, maxTokens: Math.min(contextWindow, maxTokens) }
+  }
+  const preset = piModelPreset(id)
+  return { contextWindow: preset.contextWindow, maxTokens: preset.maxTokens }
+}
+
+function piStoredModelReasoning(saved: PiModelProviderSettings | null, modelId: string): boolean | null {
+  const id = modelId.trim()
+  const stored = saved?.modelLimits?.find(model => model.id === id)
+  if (typeof stored?.reasoning === 'boolean') return stored.reasoning
+  return saved?.modelId === id ? storedPiModelReasoning(saved) : null
+}
+
+// Mirror PiLimits::resolve: model limits belong to one ID; compaction is shared.
+function piLimits(saved: PiModelProviderSettings | null, modelId: string, edits: PiLimits = {}, reservePercent?: number): Required<PiLimits> {
+  const baseline = piModelSuggestedLimits(saved, modelId)
+  const contextWindow = edits.contextWindow ?? baseline.contextWindow
   const half = Math.floor(contextWindow / 2)
+  const inheritedReserve = Math.max(COMPACTION_MIN_RESERVE_TOKENS, Math.min(half, saved?.compactionReserveTokens ?? 16_384))
+  const percentReserve = reservePercent !== undefined && Number.isFinite(contextWindow) && contextWindow >= 4096
+    ? piCompactionReserveForPercent(contextWindow, reservePercent) : undefined
   return {
     contextWindow,
-    maxTokens: edits.maxTokens ?? Math.min(contextWindow, model?.maxTokens ?? preset.maxTokens),
+    maxTokens: edits.maxTokens ?? Math.min(contextWindow, baseline.maxTokens),
     compactionEnabled: edits.compactionEnabled ?? saved?.compactionEnabled ?? true,
-    compactionReserveTokens: edits.compactionReserveTokens ?? Math.min(half, saved?.compactionReserveTokens ?? 16_384),
-    compactionKeepRecentTokens: edits.compactionKeepRecentTokens ?? Math.min(half, saved?.compactionKeepRecentTokens ?? 20_000)
+    compactionReserveTokens: edits.compactionReserveTokens ?? percentReserve ?? inheritedReserve,
+    compactionKeepRecentTokens: edits.compactionKeepRecentTokens
+      ?? Math.max(COMPACTION_MIN_RESERVE_TOKENS, Math.min(half, saved?.compactionKeepRecentTokens ?? 20_000))
   }
 }
 
@@ -187,10 +263,11 @@ export function PiModelProviderSection({ disabled, onDraftState }: { disabled: b
   const id = useId()
   const [saved, setSaved] = useState<PiModelProviderSettings | null>(null)
   const [baseUrl, setBaseUrl] = useState(''), [modelId, setModelId] = useState(''), [api, setApi] = useState<string>(DEFAULT_PI_PROVIDER_API), [apiKey, setApiKey] = useState('')
-  // null = 用户还没点过开关：显示按模型名判断/后端已存的默认值；点过之后一直听用户的。
-  const [reasoningChoice, setReasoningChoice] = useState<boolean | null>(null)
+  // Manual thinking toggle: it wins on its own model, never over another model's declared flag.
+  const [reasoningChoice, setReasoningChoice] = useState<{ modelId: string; value: boolean } | null>(null)
   const [advancedOpen, setAdvancedOpen] = useState(false)
-  const [edits, setEdits] = useState<PiLimits>({})
+  // Edits are kept per model ID so switching models never leaks one model's values into another.
+  const [editsByModel, setEditsByModel] = useState<Record<string, PiModelEdit>>({})
   const [busy, setBusy] = useState<'load' | 'save' | null>('load')
   const [errorState, setErrorState] = useState<{ message: string; source: 'load' | 'save' } | null>(null)
   const error = errorState?.message ?? null
@@ -199,39 +276,61 @@ export function PiModelProviderSection({ disabled, onDraftState }: { disabled: b
   const [retry, setRetry] = useState(0)
   const [checkProblem, setCheckProblem] = useState(false)
   const sequence = useRef(0)
-  // 已存的旗标（true 或 false）就是用户的选择；没存过才按模型名判断。用户点过开关就始终听用户的。
-  const storedReasoning = storedPiModelReasoning(saved)
-  const savedReasoning = saved === null ? false : storedReasoning ?? piModelReasoningSupported(saved.modelId)
-  // 后端已存的旗标只属于它保存的那个模型；用户改了模型 ID 就回到按名字判断（手动改过则保持）。
-  const reasoning = reasoningChoice ?? (saved !== null && modelId === saved.modelId ? savedReasoning : piModelReasoningSupported(modelId))
-  const limits = piLimits(saved, modelId, edits)
+  const modelKey = modelId.trim()
+  const { reservePercent, ...edits } = editsByModel[modelKey] ?? EMPTY_MODEL_EDITS
+  const declaredReasoning = piStoredModelReasoning(saved, modelId)
+  const modelReasoningBaseline = declaredReasoning ?? piModelReasoningSupported(modelId.trim())
+  const manualReasoning = reasoningChoice && reasoningChoice.modelId === modelKey ? reasoningChoice.value : undefined
+  const reasoning = manualReasoning ?? declaredReasoning ?? reasoningChoice?.value ?? modelReasoningBaseline
+  const limits = piLimits(saved, modelId, edits, reservePercent)
+  const suggested = piModelSuggestedLimits(saved, modelId)
   const invalid = limitError(limits)
   // Submit only explicit changes, not preview defaults or hidden inputs. Key-only saves
   // keep the native values even when an older server didn't include them in its snapshot.
-  const changes = { ...edits }
+  const changes: PiLimits = { ...edits }
+  if (reservePercent !== undefined && edits.compactionReserveTokens === undefined) {
+    changes.compactionReserveTokens = limits.compactionReserveTokens
+  }
   if (!limits.compactionEnabled) {
     delete changes.compactionReserveTokens
     delete changes.compactionKeepRecentTokens
   }
   for (const field of Object.keys(changes) as (keyof PiLimits)[]) {
-    const modelLimit = field === 'contextWindow' || field === 'maxTokens'
-    if ((!modelLimit || saved?.modelId === modelId.trim()) && changes[field] === saved?.[field]) delete changes[field]
+    const baseline = field === 'contextWindow' || field === 'maxTokens' ? suggested[field] : saved?.[field]
+    if (changes[field] === baseline) delete changes[field]
   }
   const state = useRef({ saved, baseUrl, modelId, api, apiKey, reasoning, changes, invalid, busy })
   state.current = { saved, baseUrl, modelId, api, apiKey, reasoning, changes, invalid, busy }
-  const accept = (next: PiModelProviderSettings): void => {
+  const applySnapshot = (next: PiModelProviderSettings): void => {
     // A stored protocol the selector does not know is kept verbatim; only a truly absent one
     // falls back to the default, so a Key-only save never rewrites the protocol.
     setSaved(next); setBaseUrl(next.baseUrl); setModelId(next.modelId); setApi(next.api || DEFAULT_PI_PROVIDER_API); setApiKey(''); setErrorState(null)
-    setEdits({}); setShowKey(false); setReasoningChoice(null)
+    setShowKey(false)
+  }
+  const acceptLoaded = (next: PiModelProviderSettings): void => {
+    applySnapshot(next)
+    setEditsByModel({}); setReasoningChoice(null)
+  }
+  const acceptSaved = (next: PiModelProviderSettings, committedId: string): void => {
+    applySnapshot(next)
+    // Only the saved model's draft is committed; other models keep their uncommitted inputs.
+    setEditsByModel(previous => {
+      if (!(committedId in previous)) return previous
+      const remaining = { ...previous }
+      delete remaining[committedId]
+      return remaining
+    })
+    setReasoningChoice(previous => previous?.modelId === committedId ? null : previous)
   }
 
   useEffect(() => {
     let active = true
     const request = ++sequence.current
+    // Loading a snapshot (initial mount, retry, or a new client) never carries another client's draft.
+    setEditsByModel({}); setReasoningChoice(null)
     setBusy('load'); setErrorState(null); setCompleted(false); setCheckProblem(false)
     void client.request<PiModelProviderSettings>('pi.modelProvider.get', {}).then((next) => {
-      if (active && sequence.current === request) accept(next)
+      if (active && sequence.current === request) acceptLoaded(next)
     }).catch((nextError) => {
       if (active && sequence.current === request) setErrorState({ message: readErrorMessage(nextError), source: 'load' })
     }).finally(() => {
@@ -250,7 +349,7 @@ export function PiModelProviderSection({ disabled, onDraftState }: { disabled: b
         baseUrl: current.baseUrl, modelId: current.modelId, api: current.api, apiKey: current.apiKey,
         keyRevision: current.saved.keyRevision, reasoning: current.reasoning, ...current.changes
       }, () => { if (sequence.current === request) setCheckProblem(true) })
-      if (sequence.current === request) { accept(next); setCompleted(true) }
+      if (sequence.current === request) { acceptSaved(next, current.modelId.trim()); setCompleted(true) }
     } catch (nextError) {
       if (sequence.current === request) setErrorState({ message: readErrorMessage(nextError), source: 'save' })
     } finally {
@@ -259,8 +358,7 @@ export function PiModelProviderSection({ disabled, onDraftState }: { disabled: b
   }
 
   const locked = disabled || busy !== null || saved === null
-  // 生效的 reasoning 与已存（或按名字推出）的值不同才算未保存。
-  const reasoningDirty = reasoning !== savedReasoning
+  const reasoningDirty = reasoning !== modelReasoningBaseline
   const dirty = saved !== null && (
     baseUrl !== saved.baseUrl || modelId !== saved.modelId || api !== (saved.api || DEFAULT_PI_PROVIDER_API) || apiKey.trim() !== ''
     || reasoningDirty || Object.keys(changes).length > 0
@@ -274,7 +372,36 @@ export function PiModelProviderSection({ disabled, onDraftState }: { disabled: b
   const radioName = `${id}-api`
   const changeLimits = (next: PiLimits): void => {
     setCompleted(false)
-    setEdits(previous => ({ ...previous, ...next }))
+    setEditsByModel(previous => ({ ...previous, [modelKey]: { ...previous[modelKey], ...next } }))
+  }
+  const clearReservePercent = (): void => {
+    setEditsByModel(previous => {
+      const current = previous[modelKey]
+      if (!current || current.reservePercent === undefined) return previous
+      return { ...previous, [modelKey]: { ...current, reservePercent: undefined } }
+    })
+  }
+  const changeReservePercent = (percent: number): void => {
+    setCompleted(false)
+    setEditsByModel(previous => {
+      const current = { ...previous[modelKey] }
+      delete current.compactionReserveTokens
+      return { ...previous, [modelKey]: { ...current, reservePercent: percent } }
+    })
+  }
+  const changeModelId = (next: string): void => {
+    setCompleted(false)
+    const to = next.trim()
+    const sourcePercent = editsByModel[modelKey]?.reservePercent
+    // A dragged ratio follows the new model unless that model already has its own reserve choice.
+    if (to !== modelKey && sourcePercent !== undefined) {
+      setEditsByModel(previous => {
+        const target = previous[to]
+        if (target && (target.reservePercent !== undefined || target.compactionReserveTokens !== undefined)) return previous
+        return { ...previous, [to]: { ...target, reservePercent: sourcePercent } }
+      })
+    }
+    setModelId(next)
   }
   const tokenInput = (field: Exclude<keyof PiLimits, 'compactionEnabled'>, label: string, min: number, max: number) => {
     const value = limits[field]
@@ -282,11 +409,22 @@ export function PiModelProviderSection({ disabled, onDraftState }: { disabled: b
       <span>{label}</span>
       <input aria-label={label} type="number" inputMode="numeric" step={1} min={min} max={Number.isFinite(max) ? max : undefined}
         value={Number.isFinite(value) ? value : ''} disabled={locked || !advancedOpen}
-        aria-invalid={!inRange(value, min, max)} onChange={event => changeLimits({ [field]: event.target.valueAsNumber })}/>
+        aria-invalid={!inRange(value, min, max)} onChange={event => {
+          if (field === 'compactionReserveTokens') clearReservePercent()
+          changeLimits({ [field]: event.target.valueAsNumber })
+        }}/>
     </label>
   }
   const half = Math.floor(limits.contextWindow / 2)
   const preset = PI_PRESETS.find(option => option.contextWindow === limits.contextWindow && option.maxTokens === limits.maxTokens)
+  const triggerPercent = piCompactionTriggerPercent(limits.contextWindow, limits.compactionReserveTokens)
+  const percentBounds = piCompactionPercentBounds(limits.contextWindow)
+  const windowValid = inRange(limits.contextWindow, 4096, 2_000_000)
+  const percentText = triggerPercent === null ? '—' : `${triggerPercent.toFixed(2)}%`
+  const sliderValue = piCompactionSliderValue(limits.contextWindow, limits.compactionReserveTokens)
+  const sliderText = triggerPercent === null ? uiAttribute('压缩触发比例')
+    : uiAttribute('{0}% 时压缩，预留 {1} tokens', triggerPercent.toFixed(2), limits.compactionReserveTokens.toLocaleString('en-US'))
+  const restoreDisabled = locked || !advancedOpen || (limits.contextWindow === suggested.contextWindow && limits.maxTokens === suggested.maxTokens)
   return <form className="runtime-startup-section pi-provider-panel" aria-label={uiAttribute('Pi 连接')} noValidate
     onSubmit={event => { event.preventDefault(); if (!locked && dirty) void save() }}>
     <h3 className="pi-provider-kicker"><UiText zh={"接口协议"}/></h3>
@@ -322,8 +460,8 @@ export function PiModelProviderSection({ disabled, onDraftState }: { disabled: b
         <label className="pi-provider-field" htmlFor={`${id}-model`}>
           <span><UiText zh={"模型 ID"}/></span>
           <input id={`${id}-model`} value={modelId} disabled={locked} spellCheck={false} autoComplete="off"
-            aria-label={uiAttribute('模型 ID')} placeholder={piProviderModelPlaceholder(api)}
-            onChange={(event) => { setCompleted(false); setModelId(event.target.value) }}/>
+            list={`${id}-model-list`} aria-label={uiAttribute('模型 ID')} placeholder={piProviderModelPlaceholder(api)}
+            onChange={(event) => changeModelId(event.target.value)}/>
         </label>
         <div className="pi-provider-field">
           <label htmlFor={`${id}-key`}><UiText zh={"Key"}/></label>
@@ -340,9 +478,12 @@ export function PiModelProviderSection({ disabled, onDraftState }: { disabled: b
       }>
         <button type="button" className="ln-toggle" role="switch" aria-checked={reasoning} aria-label={uiAttribute('支持思考')}
           aria-describedby={`${id}-reasoning-hint`} disabled={locked}
-          onClick={() => { setCompleted(false); setReasoningChoice(!reasoning) }}><i/></button>
+          onClick={() => { setCompleted(false); setReasoningChoice({ modelId: modelKey, value: !reasoning }) }}><i/></button>
       </SettingRow>
     </div>
+    <datalist id={`${id}-model-list`}>
+      {piModelIdSuggestions(saved, api).map(model => <option key={model} value={model}/>)}
+    </datalist>
 
     <div className="pi-advanced">
       <button className="pi-advanced-trigger" type="button" aria-expanded={advancedOpen} aria-controls={`${id}-advanced`}
@@ -365,6 +506,13 @@ export function PiModelProviderSection({ disabled, onDraftState }: { disabled: b
               {tokenInput('contextWindow', uiAttribute('上下文窗口（tokens）'), 4096, 2_000_000)}
               {tokenInput('maxTokens', uiAttribute('最大输出长度（tokens）'), 256, limits.contextWindow)}
             </div>
+            <div className="pi-provider-key-hint">
+              <button type="button" className="quiet-button" disabled={restoreDisabled}
+                aria-label={uiAttribute('恢复当前模型建议值')}
+                onClick={() => changeLimits({ contextWindow: suggested.contextWindow, maxTokens: suggested.maxTokens })}>
+                <UiText zh={"恢复当前模型建议值"}/>
+              </button>
+            </div>
             <SettingRow title={uiAttribute('自动压缩')} description={
               <span id={`${id}-compaction-hint`} aria-live="polite">{invalid ? null : compactionPreview(limits)}</span>
             }>
@@ -372,10 +520,24 @@ export function PiModelProviderSection({ disabled, onDraftState }: { disabled: b
                 aria-label={uiAttribute('自动压缩')} aria-describedby={`${id}-compaction-hint`} disabled={locked || !advancedOpen}
                 onClick={() => changeLimits({ compactionEnabled: !limits.compactionEnabled })}><i/></button>
             </SettingRow>
-            {limits.compactionEnabled && <div className="pi-provider-secret-grid">
-              {tokenInput('compactionReserveTokens', uiAttribute('预留空间（tokens）'), 1024, half)}
-              {tokenInput('compactionKeepRecentTokens', uiAttribute('保留近期对话（tokens）'), 1024, half)}
-            </div>}
+            {limits.compactionEnabled && <>
+              <label className="pi-provider-field" htmlFor={`${id}-trigger`}>
+                <span><UiText zh={"压缩触发比例"}/> · {percentText}</span>
+                <input id={`${id}-trigger`} type="range" className="pi-provider-range"
+                  aria-label={uiAttribute('压缩触发比例')} aria-valuetext={sliderText} aria-describedby={`${id}-compaction-hint`}
+                  min={percentBounds.min} max={percentBounds.max} step={percentBounds.step}
+                  value={sliderValue} disabled={locked || !advancedOpen || !windowValid}
+                  aria-invalid={!inRange(limits.compactionReserveTokens, COMPACTION_MIN_RESERVE_TOKENS, half)}
+                  onChange={event => {
+                    const percent = Number(event.target.value)
+                    if (Number.isFinite(percent)) changeReservePercent(percent)
+                  }}/>
+              </label>
+              <div className="pi-provider-secret-grid">
+                {tokenInput('compactionReserveTokens', uiAttribute('预留空间（tokens）'), 1024, half)}
+                {tokenInput('compactionKeepRecentTokens', uiAttribute('保留近期对话（tokens）'), 1024, half)}
+              </div>
+            </>}
           </div>
         </div>
       </div>

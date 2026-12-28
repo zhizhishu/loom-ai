@@ -6,8 +6,9 @@ import { describe, expect, it } from 'vitest'
 import type { PiModelProviderSettings } from '@contracts'
 import { ThreadClientProvider, type ThreadClient } from './camp-client'
 import {
-  PI_PROVIDER_API_OPTIONS, PiModelProviderSection, piModelReasoningSupported,
-  piProviderApiChoices, piProviderBaseUrlPlaceholder, piProviderStatusText, savePiModelProvider
+  PI_PROVIDER_API_OPTIONS, PiModelProviderSection, piCompactionPercentBounds, piCompactionReserveForPercent,
+  piCompactionSliderValue, piCompactionTriggerPercent, piModelIdSuggestions, piModelReasoningSupported,
+  piModelSuggestedLimits, piProviderApiChoices, piProviderBaseUrlPlaceholder, piProviderStatusText, savePiModelProvider
 } from './PiModelProviderSection'
 
 // React 19 的 `act` 需要这个全局声明（与其它 happy-dom 测试同一做法）。
@@ -199,6 +200,15 @@ describe('Pi 高级设置', () => {
     ...snapshot, contextWindow: 200_000, maxTokens: 40_000, compactionEnabled: true,
     compactionReserveTokens: 32_768, compactionKeepRecentTokens: 21_001
   }
+  const multiModel = {
+    ...snapshot, modelId: 'deepseek-v4.1-flash', modelIds: ['deepseek-v4.1-flash', 'claude-saved-4096'],
+    modelLimits: [
+      { id: 'deepseek-v4.1-flash', contextWindow: 1_000_000, maxTokens: 65_536 },
+      { id: 'claude-saved-4096', contextWindow: 4096, maxTokens: 2048, reasoning: false }
+    ],
+    contextWindow: 1_000_000, maxTokens: 65_536, compactionEnabled: true,
+    compactionReserveTokens: 32_768, compactionKeepRecentTokens: 20_000
+  }
   const button = (host: HTMLElement, label: string) => [...host.querySelectorAll('button')].find(b => b.textContent === label)!
   const disclosure = (host: HTMLElement) => host.querySelector<HTMLButtonElement>('button[aria-label="高级设置（上下文与压缩）"]')!
   const open = (host: HTMLElement) => act(() => disclosure(host).click())
@@ -276,6 +286,273 @@ describe('Pi 高级设置', () => {
     expect(payload).toMatchObject({ contextWindow: 4097, maxTokens: 256, compactionEnabled: false })
     expect(payload).not.toHaveProperty('compactionReserveTokens')
     expect(switchButton(host, '自动压缩').getAttribute('aria-checked')).toBe('false')
+    unmount()
+  })
+
+  it('按模型给窗口/输出建议：modelLimits 与已保存值优先，其次 PiLimits::resolve 规则', () => {
+    expect(piModelSuggestedLimits(null, 'deepseek-v4.1-flash')).toEqual({ contextWindow: 1_000_000, maxTokens: 65_536 })
+    expect(piModelSuggestedLimits(null, 'gemini-3-pro')).toEqual({ contextWindow: 1_000_000, maxTokens: 65_536 })
+    expect(piModelSuggestedLimits(null, 'claude-sonnet-4-5')).toEqual({ contextWindow: 200_000, maxTokens: 65_536 })
+    expect(piModelSuggestedLimits(null, 'oct-model')).toEqual({ contextWindow: 128_000, maxTokens: 32_768 })
+    const saved = { ...snapshot, modelId: 'oct-model', contextWindow: 300_000, maxTokens: 50_000 }
+    // 已保存模型用保存值，即使模型名本来对应别的预设。
+    expect(piModelSuggestedLimits(saved, ' oct-model ')).toEqual({ contextWindow: 300_000, maxTokens: 50_000 })
+    // 非当前已存模型的真实窗口/输出来自 modelLimits，优先于 claude 名称预设（200K/64K）。
+    const withLimits = {
+      ...snapshot, modelId: 'deepseek-v4.1-flash', modelIds: ['deepseek-v4.1-flash', 'claude-saved-4096'],
+      modelLimits: [
+        { id: 'deepseek-v4.1-flash', contextWindow: 1_000_000, maxTokens: 65_536 },
+        { id: 'claude-saved-4096', contextWindow: 4096, maxTokens: 2048, reasoning: false }
+      ]
+    }
+    expect(piModelSuggestedLimits(withLimits, 'claude-saved-4096')).toEqual({ contextWindow: 4096, maxTokens: 2048 })
+    expect(piModelSuggestedLimits(withLimits, 'claude-sonnet-4-5')).toEqual({ contextWindow: 200_000, maxTokens: 65_536 })
+  })
+
+  it('模型 ID 只补全已存模型和本协议明确型号，自由输入不变', async () => {
+    const initial = {
+      ...snapshot, modelIds: ['oct-model', 'oct-model-2'],
+      modelLimits: [{ id: 'claude-saved-4096', contextWindow: 4096, maxTokens: 2048 }]
+    }
+    const ids = piModelIdSuggestions(initial, 'openai-completions')
+    expect(ids).toEqual(['oct-model', 'oct-model-2', 'claude-saved-4096', 'deepseek-v4.1-flash'])
+    // 真实反例：Chat Completions 不提示其它协议的占位型号。
+    expect(ids).not.toContain('gpt-5.2')
+    expect(ids).not.toContain('gpt-5-codex')
+    expect(ids).not.toContain('claude-sonnet-4-5')
+    expect(ids).not.toContain('gemini-3-pro')
+    const anthropic = piModelIdSuggestions(initial, 'anthropic-messages')
+    expect(anthropic).toContain('claude-sonnet-4-5')
+    expect(anthropic).not.toContain('deepseek-v4.1-flash')
+    expect(anthropic).not.toContain('gpt-5.2')
+    // 未识别的协议只保留已保存模型。
+    expect(piModelIdSuggestions(initial, 'google-vertex')).toEqual(['oct-model', 'oct-model-2', 'claude-saved-4096'])
+    const { host, unmount } = await mountSection(initial)
+    const model = textInput(host, '模型 ID')
+    const list = host.querySelector('datalist')!
+    expect(model.getAttribute('list')).toBe(list.id)
+    expect([...list.querySelectorAll('option')].map(option => option.value)).toEqual(piModelIdSuggestions(initial, snapshot.api))
+    act(() => setValue(model, 'my-private-model'))
+    expect(model.value).toBe('my-private-model')
+    unmount()
+  })
+
+  it('压缩触发比例滑杆的上下界由现有预留契约推导', () => {
+    expect(piCompactionPercentBounds(1_000_000)).toEqual({ min: 50, max: 99.8, step: 0.1 })
+    expect(piCompactionPercentBounds(200_000)).toEqual({ min: 50, max: 99.4, step: 0.1 })
+    expect(piCompactionPercentBounds(128_000)).toEqual({ min: 50, max: 99.2, step: 0.1 })
+    expect(piCompactionPercentBounds(4096)).toEqual({ min: 50, max: 75, step: 0.1 })
+    expect(piCompactionPercentBounds(4097)).toEqual({ min: 50.1, max: 75, step: 0.1 })
+    expect(piCompactionReserveForPercent(1_000_000, 80)).toBe(200_000)
+    expect(piCompactionReserveForPercent(4096, 75)).toBe(1024)
+    expect(piCompactionReserveForPercent(4096, 50)).toBe(2048)
+    // 越界百分比夹回契约范围。
+    expect(piCompactionReserveForPercent(4096, 99)).toBe(1024)
+    expect(piCompactionReserveForPercent(4096, 10)).toBe(2048)
+    for (const window of [4096, 4097, 128_000, 200_000, 1_000_000, 2_000_000]) {
+      const { min, max } = piCompactionPercentBounds(window)
+      const half = Math.floor(window / 2)
+      for (const percent of [min, min + 0.1, (min + max) / 2, max - 0.1, max]) {
+        const reserve = piCompactionReserveForPercent(window, percent)
+        expect(Number.isInteger(reserve)).toBe(true)
+        expect(reserve).toBeGreaterThanOrEqual(1024)
+        expect(reserve).toBeLessThanOrEqual(half)
+      }
+      expect(piCompactionSliderValue(window, half)).toBe(min)
+      expect(piCompactionSliderValue(window, 1024)).toBe(max)
+      expect(piCompactionSliderValue(window, 16_384)).toBeGreaterThanOrEqual(min)
+      expect(piCompactionSliderValue(window, 16_384)).toBeLessThanOrEqual(max)
+    }
+    expect(piCompactionTriggerPercent(1_000_000, 200_000)).toBe(80)
+    expect(piCompactionTriggerPercent(1_000_000, Number.NaN)).toBeNull()
+  })
+
+  it('拖动压缩触发比例滑杆联动预留 tokens 与预览，缩放上下文时比例跟随', async () => {
+    const { host, calls, unmount } = await mountSection(advanced)
+    const slider = host.querySelector<HTMLInputElement>('input[type="range"][aria-label="压缩触发比例"]')!
+    expect(slider).toBeTruthy()
+    expect(slider.disabled).toBe(true)
+    open(host)
+    expect(slider.disabled).toBe(false)
+    expect(slider.min).toBe('50')
+    expect(slider.max).toBe('99.4')
+    expect(slider.getAttribute('aria-valuetext')).toContain('83.62%')
+    expect(slider.getAttribute('aria-valuetext')).toContain('32,768 tokens')
+    expect(host.textContent).toContain('167,232 / 200,000（83.62%）')
+    act(() => setValue(slider, '80'))
+    expect(textInput(host, '预留空间（tokens）').value).toBe('40000')
+    expect(slider.getAttribute('aria-valuetext')).toContain('80.00%')
+    expect(host.textContent).toContain('160,000 / 200,000（80.00%）')
+    // 用户拖过比例后缩放上下文：预留按同一比例跟随。
+    act(() => button(host, '1M / 64K').click())
+    expect(textInput(host, '上下文窗口（tokens）').value).toBe('1000000')
+    expect(textInput(host, '预留空间（tokens）').value).toBe('200000')
+    expect(host.textContent).toContain('800,000 / 1,000,000（80.00%）')
+    // 精确改预留 tokens 后回到绝对 token 语义，缩放上下文不再改它。
+    act(() => setValue(textInput(host, '预留空间（tokens）'), '30000'))
+    act(() => setValue(textInput(host, '上下文窗口（tokens）'), '500000'))
+    expect(textInput(host, '预留空间（tokens）').value).toBe('30000')
+    expect(host.textContent).toContain('470,000 / 500,000（94.00%）')
+    expect(button(host, '保存连接').disabled).toBe(false)
+    await act(async () => button(host, '保存连接').click())
+    const payload = calls.find(([method]) => method === 'pi.modelProvider.save')?.[1]
+    expect(payload).toMatchObject({ contextWindow: 500_000, maxTokens: 65_536, compactionReserveTokens: 30_000 })
+    expect(payload).not.toHaveProperty('compactionKeepRecentTokens')
+    unmount()
+  })
+
+  it('未拖滑杆时保存不会因四舍五入重写预留或保留值', async () => {
+    const { host, calls, unmount } = await mountSection(advanced)
+    open(host)
+    const slider = host.querySelector<HTMLInputElement>('input[type="range"]')!
+    expect(slider.getAttribute('aria-valuetext')).toContain('32,768 tokens')
+    // 只改窗口/输出预设，不碰压缩：已保存的 32768 / 21001 原样保留，不发给后端。
+    act(() => button(host, '1M / 64K').click())
+    await act(async () => button(host, '保存连接').click())
+    const payload = calls.find(([method]) => method === 'pi.modelProvider.save')?.[1] as Record<string, unknown>
+    expect(payload).toMatchObject({ contextWindow: 1_000_000, maxTokens: 65_536 })
+    expect(payload).not.toHaveProperty('compactionReserveTokens')
+    expect(payload).not.toHaveProperty('compactionKeepRecentTokens')
+    expect(payload).not.toHaveProperty('compactionEnabled')
+    unmount()
+  })
+
+  it('一键恢复当前模型建议值，收起面板不提交', async () => {
+    const saved = { ...advanced, contextWindow: 300_000, maxTokens: 50_000 }
+    const { host, calls, unmount } = await mountSection(saved)
+    open(host)
+    const restore = [...host.querySelectorAll('button')].find(item => item.getAttribute('aria-label') === '恢复当前模型建议值')!
+    expect(restore.textContent).toBe('恢复当前模型建议值')
+    expect(restore.disabled).toBe(true)
+    act(() => button(host, '128K / 32K').click())
+    expect(textInput(host, '上下文窗口（tokens）').value).toBe('128000')
+    expect(restore.disabled).toBe(false)
+    act(() => restore.click())
+    expect(textInput(host, '上下文窗口（tokens）').value).toBe('300000')
+    expect(textInput(host, '最大输出长度（tokens）').value).toBe('50000')
+    expect(restore.disabled).toBe(true)
+    expect(host.textContent).not.toContain('有未保存更改')
+    // 换成未保存模型 ID 后，恢复的是该模型按 PiLimits::resolve 推出的建议值。
+    act(() => setValue(textInput(host, '模型 ID'), 'claude-sonnet-4-5'))
+    expect(textInput(host, '上下文窗口（tokens）').value).toBe('200000')
+    expect(textInput(host, '最大输出长度（tokens）').value).toBe('65536')
+    expect(restore.disabled).toBe(true)
+    act(() => setValue(textInput(host, '上下文窗口（tokens）'), '150000'))
+    expect(restore.disabled).toBe(false)
+    act(() => restore.click())
+    expect(textInput(host, '上下文窗口（tokens）').value).toBe('200000')
+    expect(restore.disabled).toBe(true)
+    // 收起高级设置不提交。
+    act(() => disclosure(host).click())
+    expect(disclosure(host).getAttribute('aria-expanded')).toBe('false')
+    expect(calls.some(([method]) => method === 'pi.modelProvider.save')).toBe(false)
+    unmount()
+  })
+
+  it('关闭自动压缩不提交滑杆或隐藏的压缩值', async () => {
+    const { host, calls, unmount } = await mountSection(advanced)
+    open(host)
+    const slider = host.querySelector<HTMLInputElement>('input[type="range"]')!
+    act(() => setValue(slider, '80'))
+    expect(textInput(host, '预留空间（tokens）').value).toBe('40000')
+    act(() => switchButton(host, '自动压缩').click())
+    expect(host.querySelector('input[type="range"]')).toBeNull()
+    await act(async () => button(host, '保存连接').click())
+    const payload = calls.find(([method]) => method === 'pi.modelProvider.save')?.[1] as Record<string, unknown>
+    expect(payload).toMatchObject({ compactionEnabled: false })
+    expect(payload).not.toHaveProperty('compactionReserveTokens')
+    expect(payload).not.toHaveProperty('compactionKeepRecentTokens')
+    unmount()
+  })
+
+  it('1M 拖 80% 切到已存 4096 模型按真实窗口夹预留，切回不丢该模型配置', async () => {
+    const { host, calls, unmount } = await mountSection(multiModel)
+    open(host)
+    // A：精确改上下文/输出并拖到 80%。
+    act(() => setValue(textInput(host, '上下文窗口（tokens）'), '1100000'))
+    act(() => setValue(textInput(host, '最大输出长度（tokens）'), '70000'))
+    const slider = host.querySelector<HTMLInputElement>('input[type="range"]')!
+    act(() => setValue(slider, '80'))
+    expect(textInput(host, '预留空间（tokens）').value).toBe('220000')
+    expect(host.textContent).toContain('880,000 / 1,100,000（80.00%）')
+    // 切到已存 4096 模型：用 B 真实窗口/输出，80% 夹到合法预留 1024，不能写 200000。
+    act(() => setValue(textInput(host, '模型 ID'), 'claude-saved-4096'))
+    expect(textInput(host, '上下文窗口（tokens）').value).toBe('4096')
+    expect(textInput(host, '最大输出长度（tokens）').value).toBe('2048')
+    expect(textInput(host, '预留空间（tokens）').value).toBe('1024')
+    expect(slider.max).toBe('75')
+    expect(host.textContent).toContain('3,072 / 4,096（75.00%）')
+    // 切回 A：上下文/输出/80% 都保留。
+    act(() => setValue(textInput(host, '模型 ID'), 'deepseek-v4.1-flash'))
+    expect(textInput(host, '上下文窗口（tokens）').value).toBe('1100000')
+    expect(textInput(host, '最大输出长度（tokens）').value).toBe('70000')
+    expect(textInput(host, '预留空间（tokens）').value).toBe('220000')
+    expect(host.textContent).toContain('880,000 / 1,100,000（80.00%）')
+    // A 精确改预留后，切到 B 不被 A 的 30000 污染；切回 A 恢复 30000。
+    act(() => setValue(textInput(host, '预留空间（tokens）'), '30000'))
+    act(() => setValue(textInput(host, '模型 ID'), 'claude-saved-4096'))
+    expect(textInput(host, '预留空间（tokens）').value).toBe('1024')
+    act(() => setValue(textInput(host, '模型 ID'), 'deepseek-v4.1-flash'))
+    expect(textInput(host, '预留空间（tokens）').value).toBe('30000')
+    // 再切回 B 保存：只提交 B 的合法预留 1024，不写 A 的值，也不回写 B 的窗口/输出。
+    act(() => setValue(textInput(host, '模型 ID'), 'claude-saved-4096'))
+    await act(async () => button(host, '保存连接').click())
+    const payload = calls.find(([method]) => method === 'pi.modelProvider.save')?.[1] as Record<string, unknown>
+    expect(payload).toMatchObject({ modelId: 'claude-saved-4096', reasoning: false, compactionReserveTokens: 1024 })
+    expect(payload).not.toHaveProperty('contextWindow')
+    expect(payload).not.toHaveProperty('maxTokens')
+    expect(payload).not.toHaveProperty('compactionKeepRecentTokens')
+    // 保存 B 只清 B 的草稿；切回 A 仍保留 A 未提交的精确编辑，再切 B 读回已保存值。
+    act(() => setValue(textInput(host, '模型 ID'), 'deepseek-v4.1-flash'))
+    expect(textInput(host, '上下文窗口（tokens）').value).toBe('1100000')
+    expect(textInput(host, '最大输出长度（tokens）').value).toBe('70000')
+    expect(textInput(host, '预留空间（tokens）').value).toBe('30000')
+    act(() => setValue(textInput(host, '模型 ID'), 'claude-saved-4096'))
+    expect(textInput(host, '上下文窗口（tokens）').value).toBe('4096')
+    expect(textInput(host, '预留空间（tokens）').value).toBe('1024')
+    unmount()
+  })
+
+  it('80% 拖动后保存提交真实预留 tokens 而非百分比，未改模型字段不回写', async () => {
+    const { host, calls, unmount } = await mountSection(multiModel)
+    open(host)
+    const labels = [...host.querySelectorAll('.pi-provider-field input')].map(input => input.getAttribute('aria-label'))
+    expect(labels.indexOf('压缩触发比例')).toBeGreaterThan(-1)
+    expect(labels.indexOf('压缩触发比例')).toBeLessThan(labels.indexOf('预留空间（tokens）'))
+    const slider = host.querySelector<HTMLInputElement>('input[type="range"]')!
+    act(() => setValue(slider, '80'))
+    expect(textInput(host, '预留空间（tokens）').value).toBe('200000')
+    expect(host.textContent).toContain('800,000 / 1,000,000（80.00%）')
+    await act(async () => button(host, '保存连接').click())
+    const payload = calls.find(([method]) => method === 'pi.modelProvider.save')?.[1] as Record<string, unknown>
+    expect(payload).toMatchObject({ modelId: 'deepseek-v4.1-flash', compactionReserveTokens: 200_000 })
+    expect(payload).not.toHaveProperty('reservePercent')
+    expect(payload).not.toHaveProperty('contextWindow')
+    expect(payload).not.toHaveProperty('maxTokens')
+    unmount()
+  })
+
+  it('切到已存模型未动字段不写回，声明推理能力优先于名称判断', async () => {
+    const { host, calls, unmount } = await mountSection(multiModel)
+    open(host)
+    // A 手动把思考开关切到 true，切到已声明 reasoning:false 的 B 仍以声明为准。
+    act(() => switchButton(host, '支持思考').click())
+    act(() => switchButton(host, '支持思考').click())
+    expect(switchButton(host, '支持思考').getAttribute('aria-checked')).toBe('true')
+    act(() => setValue(textInput(host, '模型 ID'), 'claude-saved-4096'))
+    expect(textInput(host, '上下文窗口（tokens）').value).toBe('4096')
+    expect(textInput(host, '最大输出长度（tokens）').value).toBe('2048')
+    expect(textInput(host, '预留空间（tokens）').value).toBe('2048')
+    // 名称是 claude（按名会默认支持思考），但 modelLimits 声明 false，优先声明值。
+    expect(switchButton(host, '支持思考').getAttribute('aria-checked')).toBe('false')
+    await act(async () => button(host, '保存连接').click())
+    const payload = calls.find(([method]) => method === 'pi.modelProvider.save')?.[1] as Record<string, unknown>
+    expect(payload).toMatchObject({ modelId: 'claude-saved-4096', reasoning: false })
+    expect(payload).not.toHaveProperty('contextWindow')
+    expect(payload).not.toHaveProperty('maxTokens')
+    expect(payload).not.toHaveProperty('compactionEnabled')
+    expect(payload).not.toHaveProperty('compactionReserveTokens')
+    expect(payload).not.toHaveProperty('compactionKeepRecentTokens')
     unmount()
   })
 })
