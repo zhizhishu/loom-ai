@@ -6,6 +6,7 @@ import type { ActionApprovalView, DomainEventView, LoomArtifact, LoomCandidate, 
 import { ApprovalRequestCard, ConversationView } from './ConversationView'
 import { ArtifactQuoteChip } from './ArtifactQuote'
 import type { WorkBundle } from './types'
+import type { OutgoingSend } from './outgoing-sends'
 
 vi.mock('../MemberAvatar', async () => {
   const { createElement: h } = await import('react')
@@ -53,12 +54,13 @@ const item = (over: Partial<ConversationItem> = {}): ConversationItem => ({
   missionId: null, unread: false, updatedAt: null, ...over
 })
 
-const view = (thread: ThreadSnapshot, row: ConversationItem = item(), quote: import('./artifact-quote').ArtifactQuote | null = null): string =>
+const view = (thread: ThreadSnapshot, row: ConversationItem = item(), quote: import('./artifact-quote').ArtifactQuote | null = null, over: Partial<Parameters<typeof ConversationView>[0]> = {}): string =>
   renderToStaticMarkup(createElement(ConversationView, {
     item: row, snapshot: thread, agents: [nova, iris], bundles: [], loading: false, sending: false,
     draft: '', files: [], error: null, quote, onRemoveQuote: quote ? () => {} : undefined, onDraft: () => {}, onFiles: () => {}, onSend: () => {}, onProfile: () => {},
     onArtifact: () => {}, onShowSidebar: () => {}, sidebarHidden: false, onShowWork: () => {}, inspectorHidden: false,
-    onAttachment: () => {}, onResolveApproval: () => {}, approvalBusy: false, onMembers: () => {}, onWorkspaceManager: () => {}
+    onAttachment: () => {}, onResolveApproval: () => {}, approvalBusy: false, onMembers: () => {}, onWorkspaceManager: () => {},
+    ...over
   }))
 
 // 占位文案照抄 Mikka：群里写群名（`group-chat-view.tsx:271` 传 group.title，
@@ -1000,5 +1002,81 @@ describe('tool activity host: 不画空的工具折叠行', () => {
     expect(html.split('data-slot="run-tools-shell"').length - 1).toBe(1)
     expect(html.indexOf('data-slot="run-tools-shell"')).toBeGreaterThan(html.indexOf('data-message-id="m-agent-1"'))
     expect(html).not.toContain('thinking-shell')
+  })
+})
+
+describe('optimistic sending and queued steer supplements', () => {
+  const queuedRun = (over: Record<string, unknown> = {}) => ({
+    id: 'run-queued', threadTurnId: null, conversationId: 'th-1', agentId: 'a1', taskId: null,
+    responsibilityKey: 'k', responsibilityGeneration: 0, purpose: '', completionRole: 'required',
+    status: 'queued', waitReason: null, cancelRequestedAt: null, cancelReasonCode: null, cancelAcknowledgedAt: null,
+    terminalResolutionSource: null, terminalReasonCode: null, failure: null, runtimeModel: null,
+    executionEpoch: 0, permissionSemantics: 'core_enforced_v1', invocationKind: 'direct',
+    triggerDeliveryGeneration: 0, a2aParentAgentRunId: null, a2aRootAgentRunId: null, a2aDepth: 0,
+    executionEvidenceCount: 0, executionEvidenceChangeSequence: 0, hasUnsettledExternalEffects: false,
+    workspace: null, startingGitObservation: null, endingGitObservation: null, version: 1,
+    createdAt: '2026-12-27T00:00:00.000Z', startedAt: null, endedAt: null, canSteer: true, ...over
+  })
+
+  it('offers steer for a queued run with Core epoch 0 and withholds it when Core says no', () => {
+    const base = snapshot('与 Nova 的对话', [member('a1', 'Nova')])
+    const ready = view({ ...base, agentRuns: [queuedRun()] } as unknown as ThreadSnapshot, item({ title: '与 Nova 的对话' }), null, { draft: '补充一句' })
+    expect(ready).toContain('aria-label="追加到当前执行"')
+    const withheld = view({ ...base, agentRuns: [queuedRun({ canSteer: false })] } as unknown as ThreadSnapshot, item({ title: '与 Nova 的对话' }), null, { draft: '补充一句' })
+    expect(withheld).toContain('aria-label="发送消息"')
+  })
+
+  it('shows the optimistic user bubble immediately before any echo arrives', () => {
+    const base = snapshot('与 Nova 的对话', [member('a1', 'Nova')])
+    const outgoing: OutgoingSend[] = [{ localId: 'out-1', originKey: 'th-1', itemId: 'th-1', threadId: 'th-1', agentId: 'a1', draft: { text: '第二条', files: [] }, consume: true, status: 'sending', threadMessageId: null, baselineIds: [], createdAt: '2026-12-27T00:00:00.000Z' }]
+    const html = view(base, item({ title: '与 Nova 的对话' }), null, { outgoing, draft: '' })
+    expect(html.match(/data-optimistic="out-1"/g)).toHaveLength(1)
+    expect(html).toContain('第二条')
+    expect(html).not.toContain('待确认')
+  })
+
+  it('keeps the server echo row and shows the unmatched local row as pending instead of duplicating its body', () => {
+    const base = snapshot('与 Nova 的对话', [member('a1', 'Nova')])
+    const echo = { id: 'm-echo', sequence: 1, timelineGlobalSequence: null, authorType: 'user', authorId: 'local_user', authorDisplayName: null, sourceAgentRunId: null, body: '第二条', content: { version: 2, segments: [] }, attachments: [], addressMode: 'default', addressedAgentIds: [], replyToThreadMessageId: null, threadTurnId: null, presentation: null, createdAt: '2026-12-27T00:00:00.000Z', withdrawn: false, canWithdraw: false, version: 1 }
+    const outgoing: OutgoingSend[] = [{ localId: 'out-1', originKey: 'th-1', itemId: 'th-1', threadId: 'th-1', agentId: 'a1', draft: { text: '第二条', files: [] }, consume: true, status: 'sending', threadMessageId: null, baselineIds: [], createdAt: '2026-12-27T00:00:00.000Z' }]
+    const html = view({ ...base, messages: [echo] } as unknown as ThreadSnapshot, item({ title: '与 Nova 的对话' }), null, { outgoing, pendingConfirmationIds: ['out-1'], draft: '' })
+    expect(html).toContain('data-message-id="m-echo"')
+    expect(html).toContain('data-optimistic="out-1"')
+    expect(html).toContain('data-state="confirming"')
+    expect(html).toContain('待确认')
+    expect(html.match(/第二条/g)).toHaveLength(1)
+  })
+
+  it('keeps an earlier echo ahead of later optimistic rows even when the echo timestamp is newer', () => {
+    const base = snapshot('与 Nova 的对话', [member('a1', 'Nova')])
+    const echo = { id: 'm-1', sequence: 1, timelineGlobalSequence: null, authorType: 'user', authorId: 'local_user', authorDisplayName: null, sourceAgentRunId: null, body: '第一条', content: { version: 2, segments: [] }, attachments: [], addressMode: 'default', addressedAgentIds: [], replyToThreadMessageId: null, threadTurnId: null, presentation: null, createdAt: '2026-12-27T00:00:05.000Z', withdrawn: false, canWithdraw: false, version: 1 }
+    const outgoing: OutgoingSend[] = [{ localId: 'out-2', originKey: 'th-1', itemId: 'th-1', threadId: 'th-1', agentId: 'a1', draft: { text: '第二条', files: [] }, consume: true, status: 'sending', threadMessageId: null, baselineIds: ['m-1'], createdAt: '2026-12-27T00:00:01.000Z' }]
+    const html = view({ ...base, messages: [echo] } as unknown as ThreadSnapshot, item({ title: '与 Nova 的对话' }), null, { outgoing, draft: '' })
+    expect(html.indexOf('第一条')).toBeGreaterThanOrEqual(0)
+    expect(html.indexOf('第一条')).toBeLessThan(html.indexOf('第二条'))
+  })
+
+  it('keeps the send button usable for the next message while an earlier send is in flight', () => {
+    const base = snapshot('与 Nova 的对话', [member('a1', 'Nova')])
+    const next = view(base, item({ title: '与 Nova 的对话' }), null, { sending: true, draft: '第二条' })
+    expect(next).toContain('aria-label="发送消息"')
+    expect(next).not.toMatch(/<button class="ln-send-button"[^>]*disabled=""/u)
+    const empty = view(base, item({ title: '与 Nova 的对话' }), null, { sending: true, draft: '' })
+    expect(empty).toMatch(/<button class="ln-send-button"[^>]*disabled=""/u)
+    expect(empty).toContain('aria-label="正在发送"')
+  })
+
+  it('shows recoverable failed text beside a later draft and retries the failed original, not the later draft', () => {
+    const base = snapshot('与 Nova 的对话', [member('a1', 'Nova')])
+    const html = view(base, item({ title: '与 Nova 的对话' }), null, { error: '连接中断', draft: '后续草稿', errorRecovery: { text: '失败原文', files: [] }, onRecoverFailed: () => {}, onRetryFailed: () => {} })
+    expect(html).toContain('未发出的原文')
+    expect(html).toContain('失败原文')
+    expect(html).toContain('找回原文')
+    expect(html).toContain('后续草稿')
+    expect(html).toContain('重试失败消息')
+    expect(html).not.toMatch(/<button[^>]*disabled=""[^>]*>重试失败消息<\/button>/u)
+    const blocked = view(base, item({ title: '与 Nova 的对话' }), null, { error: '连接中断', draft: '后续草稿', errorRecovery: { text: '失败原文', files: [] }, onRetryFailed: () => {} })
+    expect(blocked).not.toContain('找回原文')
+    expect(blocked).toContain('重试失败消息')
   })
 })

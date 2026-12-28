@@ -28,7 +28,8 @@ const service = vi.hoisted(() => ({
   readNavigation: vi.fn(),
   readThreadSnapshot: vi.fn(),
   readWorkBundle: vi.fn(),
-  sendThreadMessage: vi.fn()
+  sendThreadMessage: vi.fn(),
+  steerTargetsFor: vi.fn()
 }))
 const rooms = vi.hoisted(() => ({ readHiddenRooms: vi.fn(), roomPort: vi.fn(), setRoomHidden: vi.fn() }))
 
@@ -154,6 +155,10 @@ beforeEach(() => {
   service.readWorkBundle.mockResolvedValue(null)
   service.createThreadForAgent.mockResolvedValue('thread-a')
   service.sendThreadMessage.mockResolvedValue(undefined)
+  service.steerTargetsFor.mockImplementation((snapshot: ThreadSnapshot | null) => {
+    const run = snapshot?.agentRuns.find(candidate => candidate.canSteer === true && candidate.status === 'queued' && candidate.executionEpoch === 0)
+    return run ? [{ agentRunId: run.id, executionEpoch: run.executionEpoch }] : []
+  })
   rooms.readHiddenRooms.mockResolvedValue([])
   rooms.roomPort.mockReturnValue({})
   rooms.setRoomHidden.mockResolvedValue(undefined)
@@ -299,6 +304,83 @@ describe('useLoomData lifecycle', () => {
     // Stale select never writes, and loading still finishes.
     expect(mounted.data().snapshot?.throughGlobalSequence).toBe(9)
     expect(mounted.data().loading).toBe(false)
+    await mounted.unmount()
+  })
+
+  it('keeps the created thread row and coherent selection when navigation omits it', async () => {
+    const { h, mounted } = await boot()
+    let opening!: Promise<void>
+    await act(async () => { opening = mounted.data().openConversation('thread-c') })
+    await settle()
+    const open = h.opens.at(-1)
+    expect(open?.threadId).toBe('thread-c')
+    await resolveOpen(open, projectionPayload('thread-c', { thread: { id: 'thread-c', title: '新会话', defaultLeadAgentId: 'a1' } }))
+    await act(async () => { await opening })
+    expect(mounted.data().selectedId).toBe('thread-c')
+    expect(mounted.data().snapshot?.thread.id).toBe('thread-c')
+    expect(mounted.data().conversations.some(item => item.threadId === 'thread-c')).toBe(true)
+    await mounted.unmount()
+  })
+
+  it('never falls back to the selected room agent for an explicit target', async () => {
+    const { mounted } = await boot()
+    await expect(mounted.data().send('x', [], undefined, undefined, {
+      itemId: 'missing-row', threadId: null, agentId: null
+    })).rejects.toThrow('请选择一位助手')
+    expect(service.createThreadForAgent).not.toHaveBeenCalled()
+    await mounted.unmount()
+  })
+
+  it('reuses the loaded/reloading same-thread snapshot instead of forcing another threads.open', async () => {
+    const { h, mounted } = await boot()
+    service.sendThreadMessage.mockResolvedValue({ threadMessageId: 'msg-2' })
+    service.readThreadSnapshot.mockImplementation(async (
+      reader: { request(method: CoreMethod, params?: unknown): Promise<unknown> },
+      threadId: string
+    ) => {
+      const projection = await reader.request('threads.open', { threadId, traceId: 'trace' }) as Projection
+      return { ...baseSnapshot(threadId, projection), members: projection.members, agentRuns: projection.agentRuns }
+    })
+    const queuedRun = {
+      id: 'run-queued', agentId: 'a1', status: 'queued', canSteer: true, executionEpoch: 0, cancelRequestedAt: null
+    }
+    let selecting!: Promise<void>
+    await act(async () => { selecting = mounted.data().select(threadA) })
+    await settle()
+    const selectRead = h.opens.at(-1)
+    expect(selectRead?.threadId).toBe('thread-a')
+    await resolveOpen(selectRead, projectionPayload('thread-a', { agentRuns: [queuedRun] }))
+    await act(async () => { await selecting })
+    const opensBeforeSend = h.opens.length
+    let first!: Promise<unknown>
+    await act(async () => {
+      first = mounted.data().send('补充', [], undefined, undefined, {
+        itemId: 'thread-a', threadId: 'thread-a', agentId: 'a1'
+      })
+    })
+    await act(async () => { await first })
+    expect(service.sendThreadMessage).toHaveBeenCalledWith(h.client, expect.objectContaining({
+      threadId: 'thread-a', text: '补充',
+      recipients: expect.objectContaining({ steerTargets: [{ agentRunId: 'run-queued', executionEpoch: 0 }] })
+    }))
+    // Only the post-receipt reload read exists; the send itself used the loaded snapshot.
+    expect(h.opens.length).toBe(opensBeforeSend + 1)
+    const reloadOpen = h.opens.at(-1)
+    expect(reloadOpen?.settled).toBe(false)
+    // A queued supplement reuses that in-flight reload snapshot without another read.
+    let second!: Promise<unknown>
+    await act(async () => {
+      second = mounted.data().send('再补充', [], undefined, undefined, {
+        itemId: 'thread-a', threadId: 'thread-a', agentId: 'a1', freshSteer: true
+      })
+    })
+    await settle()
+    expect(h.opens.length).toBe(opensBeforeSend + 1)
+    await resolveOpen(reloadOpen, projectionPayload('thread-a', { agentRuns: [queuedRun] }))
+    await act(async () => { await second })
+    expect(service.sendThreadMessage).toHaveBeenCalledTimes(2)
+    const after = h.opens.at(-1)
+    if (after && !after.settled) await resolveOpen(after, projectionPayload('thread-a'))
     await mounted.unmount()
   })
 })

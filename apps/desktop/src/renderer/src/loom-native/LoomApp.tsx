@@ -45,11 +45,28 @@ import { formatThreadTitle } from '../camp-title'
 import { displayAgentCopy } from '../seed-copy'
 import { useAppUpdates } from '../useAppUpdates'
 import { UpdateRailBadge, updateApiForShell } from './UpdateRailBadge'
-import { readThreadSnapshot, type SendRecipients } from './service'
+import { readThreadSnapshot, type SendRecipients, type SteerTarget } from './service'
 import { readRuntimeSetup, type RuntimeSetupRead } from './runtime-setup-service'
 import type { RuntimeSaved } from './ComposerModelPicker'
-import type { MemberRuntimeConfiguration } from '@contracts'
+import type { MemberRuntimeConfiguration, ThreadSnapshot } from '@contracts'
 import { composerRecipients } from './group-mentions'
+import {
+  addOutgoing,
+  bindOutgoingThread,
+  confirmOutgoing,
+  createSendQueue,
+  enqueueSendQueue,
+  hasInFlightOutgoing,
+  mergeRecoveredDraft,
+  reconcileOutgoing,
+  removeOutgoing,
+  startOutgoing,
+  unconfirmedInFlightIds,
+  visibleOutgoingForItem,
+  type FailedOriginal,
+  type OutgoingSend,
+  type SendQueue
+} from './outgoing-sends'
 
 // Keep a chunk-load failure inside its own surface. A retry imports only code;
 // it neither reloads the shell (and its drafts) nor repeats a workspace action.
@@ -76,34 +93,33 @@ const ArtifactView = lazySurface<Parameters<typeof import('./ArtifactView').Arti
 const AutomationWorkspace = lazySurface<Parameters<typeof import('./AutomationWorkspace').AutomationWorkspace>[0]>(() => import('./AutomationWorkspace').then(module => ({ default: module.AutomationWorkspace })))
 
 // Load optional editors only when opened; keep them mounted after first use so
-// transport-unknown drafts cannot be discarded by closing a modal.
-const AssistantStudio = lazy(() => import('./AssistantStudio').then(v => ({default:v.AssistantStudio})))
-const CapabilityLibrary = lazy(() => import('./CapabilityLibrary').then(v => ({default:v.CapabilityLibrary})))
-const RoomDialog = lazy(() => import('./RoomDialog').then(v => ({default:v.RoomDialog})))
-const RoomMembersDialog = lazy(() => import('./RoomDialog').then(v => ({default:v.RoomMembersDialog})))
+// transport-unknown drafts cannot be discarded by closing a modal. A failed chunk
+// still surfaces its own retry surface; ordinary loading never pushes the page.
+const AssistantStudio = lazySurface<Parameters<typeof import('./AssistantStudio').AssistantStudio>[0]>(() => import('./AssistantStudio').then(v => ({default:v.AssistantStudio})))
+const CapabilityLibrary = lazySurface<Parameters<typeof import('./CapabilityLibrary').CapabilityLibrary>[0]>(() => import('./CapabilityLibrary').then(v => ({default:v.CapabilityLibrary})))
+const RoomDialog = lazySurface<Parameters<typeof import('./RoomDialog').RoomDialog>[0]>(() => import('./RoomDialog').then(v => ({default:v.RoomDialog})))
+const RoomMembersDialog = lazySurface<Parameters<typeof import('./RoomDialog').RoomMembersDialog>[0]>(() => import('./RoomDialog').then(v => ({default:v.RoomMembersDialog})))
 
 type Props = { environment: BusinessEnvironment; remoteConnection?: ReactNode; onLogout?(): void; initialStartupSnapshot?: unknown; startupStartedAtMs?: number;
   /** Web only: the linked section and the hook that keeps `?section=` in step; Desktop passes neither. */
   initialSettingsSection?: SettingsSectionId | null; onSettingsSectionChange?(section: SettingsSectionId | null): void }
 type Draft = { text: string; files: File[]; quote?: ArtifactQuote | null }
-type SendFailure = { message: string; diagnostic: string | null }
-type PendingSend = { origin: string; submitted: Draft; consume: boolean; created: string | null; copied: boolean }
+type SendFailure = { message: string; diagnostic: string | null; recovery?: FailedOriginal; recoveries?: FailedOriginal[] }
 export type ComposerState = {
   drafts: ReadonlyMap<string, Draft>
   errors: ReadonlyMap<string, SendFailure>
-  pending: PendingSend | null
 }
 type ComposerEvent =
   | { type: 'edit'; key: string; patch: Partial<Draft> }
   | { type: 'hydrate'; key: string; text: string }
-  | { type: 'dismiss'; key: string }
-  | { type: 'submit'; key: string; draft: Draft; consume: boolean }
-  | { type: 'created'; threadId: string }
-  | { type: 'resolve' }
-  | { type: 'reject'; failure: SendFailure }
+  | { type: 'clear-error'; key: string }
+  | { type: 'adopt'; threadId: string; from: string }
+  | { type: 'fail'; key: string; failure: SendFailure; recovery?: FailedOriginal }
+  | { type: 'recover'; key: string }
+  | { type: 'consume-recovery'; key: string; original: FailedOriginal }
 
 export function emptyComposer(): ComposerState {
-  return { drafts: new Map(), errors: new Map(), pending: null }
+  return { drafts: new Map(), errors: new Map() }
 }
 
 /** Selection is deliberately not an input. A send owns only its submit key and a
@@ -116,38 +132,91 @@ export function transitionComposer(state: ComposerState, event: ComposerEvent): 
       : { ...(entry ?? { text: '', files: [] }), ...event.patch }
     return { ...state, drafts: new Map(state.drafts).set(event.key, draft) }
   }
-  if (event.type === 'submit' || event.type === 'dismiss') {
-    if (event.type === 'submit' && state.pending) return state
+  if (event.type === 'clear-error') {
+    const current = state.errors.get(event.key)
+    // Failed originals parked beside a later draft must survive until recovered.
+    if (!current || current.recovery || current.recoveries?.length) return state
     const errors = new Map(state.errors)
     errors.delete(event.key)
-    return { ...state, errors, pending: event.type === 'dismiss' ? state.pending
-      : { origin: event.key, submitted: event.draft, consume: event.consume, created: null, copied: false } }
+    return { ...state, errors }
   }
-  const pending = state.pending
-  if (!pending) return state
-  if (event.type === 'created') {
-    if (pending.created !== null || !event.threadId.trim()) return state
-    const origin = state.drafts.get(pending.origin)
+  if (event.type === 'adopt') {
+    const origin = state.drafts.get(event.from)
+    const drafts = new Map(state.drafts)
+    const errors = new Map(state.errors)
+    let changed = false
     // Even an explicitly emptied destination draft belongs to its editor.
-    const copy = state.drafts.has(event.threadId) ? undefined : origin
-    return { ...state, drafts: copy ? new Map(state.drafts).set(event.threadId, copy) : state.drafts,
-      pending: { ...pending, created: event.threadId, copied: !!copy } }
+    if (origin && !state.drafts.has(event.threadId)) {
+      drafts.set(event.threadId, origin)
+      drafts.set(event.from, { text: '', files: [], quote: null })
+      changed = true
+    }
+    const originError = errors.get(event.from)
+    if (originError) {
+      const targetError = errors.get(event.threadId)
+      if (!targetError) {
+        errors.set(event.threadId, originError)
+      } else {
+        const originParked = originError.recoveries ?? (originError.recovery ? [originError.recovery] : [])
+        const targetParked = targetError.recoveries ?? (targetError.recovery ? [targetError.recovery] : [])
+        const parked = [...originParked, ...targetParked]
+        errors.set(event.threadId, parked.length
+          ? { message: originError.message, diagnostic: originError.diagnostic, recovery: parked[0], recoveries: parked }
+          : originError)
+      }
+      errors.delete(event.from)
+      changed = true
+    }
+    return changed ? { ...state, drafts, errors } : state
   }
-  if (event.type === 'reject') {
-    const key = pending.created ?? pending.origin
-    return { ...state, pending: null, errors: new Map(state.errors).set(key, event.failure) }
+  if (event.type === 'fail') {
+    const previous = state.errors.get(event.key)
+    const parked = [...(previous?.recoveries ?? (previous?.recovery ? [previous.recovery] : []))]
+    if (event.recovery) parked.push(event.recovery)
+    // Failed originals keep their exact files/quotes/@/frozen targets and stay parked;
+    // the editor draft is never overwritten or silently merged here.
+    const failure: SendFailure = parked.length
+      ? { ...event.failure, recovery: parked[0], recoveries: parked }
+      : event.failure
+    return { ...state, errors: new Map(state.errors).set(event.key, failure) }
   }
-  if (!pending.consume) return { ...state, pending: null }
-  const drafts = new Map(state.drafts)
-  const clearSent = (key: string) => {
-    const entry = drafts.get(key)
-    // Object identity also protects a user who edited away and back to identical text.
-    if (entry === pending.submitted) drafts.set(key, { text: '', files: [], quote: null })
-    else if (entry?.quote && entry.quote === pending.submitted.quote) drafts.set(key, { ...entry, quote: null })
+  if (event.type === 'recover') {
+    const failure = state.errors.get(event.key)
+    const parked = failure?.recoveries ?? (failure?.recovery ? [failure.recovery] : [])
+    if (!failure || !parked.length) return state
+    const [first, ...rest] = parked
+    const current = state.drafts.get(event.key)
+    const empty = !current || (!current.text.trim() && current.files.length === 0 && !current.quote)
+    let nextDraft: Draft
+    if (empty) {
+      nextDraft = { text: first!.text, files: [...first!.files], quote: first!.quote ?? null }
+    } else {
+      const pureCurrent = current.files.length === 0 && !current.quote
+      const pureOriginal = first!.files.length === 0 && !first!.quote && !first!.recipients && !first!.steerTargets?.length
+      // Only explicit pure-text local merging is allowed; complex failed content
+      // never silently mixes into a later draft.
+      if (!pureCurrent || !pureOriginal) return state
+      nextDraft = mergeRecoveredDraft(current, first!)
+    }
+    const nextFailure: SendFailure = { message: failure.message, diagnostic: failure.diagnostic }
+    if (rest.length) { nextFailure.recovery = rest[0]; nextFailure.recoveries = rest }
+    return { ...state, drafts: new Map(state.drafts).set(event.key, nextDraft), errors: new Map(state.errors).set(event.key, nextFailure) }
   }
-  clearSent(pending.origin)
-  if (pending.copied && pending.created !== null) clearSent(pending.created)
-  return { ...state, drafts, pending: null }
+  if (event.type === 'consume-recovery') {
+    const failure = state.errors.get(event.key)
+    if (!failure) return state
+    const parked = failure.recoveries ?? (failure.recovery ? [failure.recovery] : [])
+    // Object identity, never body text: consume only the exact failed original that
+    // produced the affirmative receipt; other failures and drafts stay untouched.
+    const index = parked.indexOf(event.original)
+    if (index < 0) return state
+    const remaining = parked.filter((_, itemIndex) => itemIndex !== index)
+    const errors = new Map(state.errors)
+    if (!remaining.length) errors.delete(event.key)
+    else errors.set(event.key, { message: failure.message, diagnostic: failure.diagnostic, recovery: remaining[0], recoveries: remaining })
+    return { ...state, errors }
+  }
+  return state
 }
 
 function sendFailure(error: unknown): SendFailure {
@@ -450,7 +519,13 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
   const [stoppingRunIds, setStoppingRunIds] = useState<readonly string[]>([])
   const [composer, setComposer] = useState(emptyComposer)
   const composerRef = useRef(composer)
-  const sending = composer.pending !== null
+  const [outgoing, setOutgoing] = useState<readonly OutgoingSend[]>([])
+  const outgoingRef = useRef<readonly OutgoingSend[]>([])
+  const updateOutgoing = (next: readonly OutgoingSend[]) => {
+    if (next === outgoingRef.current) return
+    outgoingRef.current = next
+    setOutgoing(next)
+  }
   const selectionHistory = useRef<ConversationItem[]>([])
   const historyIndex = useRef(-1)
   const [, updateHistory] = useState(0)
@@ -505,6 +580,20 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
   const draftKey = data.selectedId || 'new'
   const draft: Draft = composer.drafts.get(draftKey) ?? { text: '', files: [] }
   const composerError = composer.errors.get(draftKey)
+  const recoverBlocked = Boolean(composerError?.recovery && (() => {
+    const recovery = composerError.recovery!
+    const empty = !draft.text.trim() && draft.files.length === 0 && !draft.quote
+    const pureCurrent = draft.files.length === 0 && !draft.quote
+    const pureOriginal = recovery.files.length === 0 && !recovery.quote && !recovery.recipients && !recovery.steerTargets?.length
+    return !empty && !(pureCurrent && pureOriginal)
+  })())
+  const latestSnapshotRef = useRef<ThreadSnapshot | null>(data.snapshot)
+  latestSnapshotRef.current = data.snapshot
+  const visibleOutgoing = useMemo(() => visibleOutgoingForItem(outgoing, active, data.snapshot), [outgoing, active, data.snapshot])
+  const pendingConfirmationIds = useMemo(() => unconfirmedInFlightIds(outgoing, data.snapshot), [outgoing, data.snapshot])
+  // A send in flight for the selected conversation. The composer stays usable while
+  // this is true; only quick retries (which must not double-deliver) are held back.
+  const sending = visibleOutgoing.length > 0
   const work = useMemo(() => flattenWork(data.bundles, piQuestions.questions), [data.bundles, piQuestions.questions])
   // 顶栏「等待你」计数走注意力预算（attention.ts）：只数预算内、真正需要你处理
   // 的条目——已交回结论待验收的工作、等回答的提问，以及当前会话待确认的授权
@@ -579,7 +668,6 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
   const deleteConversation = async (threadId: string, expectedVersion: number) => {
     await data.deleteThread(threadId, expectedVersion)
     setDockSelection(previous => previous?.threadId === threadId ? null : previous)
-    updateComposer({ type: 'dismiss', key: threadId })
     // 前进、后退不能重新打开已删对话。
     const history = selectionHistory.current
     historyIndex.current -= history.slice(0, historyIndex.current + 1).filter(item => item.threadId === threadId).length
@@ -635,22 +723,143 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
   }
   useEffect(() => { hydrateDraft(draftKey) }, [draftKey, environment.client])
   const patchDraft = (patch: Partial<Draft>) => updateComposer({ type: 'edit', key: draftKey, patch })
-  const submit = async (key: string, submitted: Draft, recipients?: SendRecipients, consume = true) => {
-    if (composerRef.current.pending) return false
-    updateComposer({ type: 'submit', key, draft: submitted, consume })
+  const sendQueues = useRef(new Map<string, SendQueue>())
+  const localSendId = useRef(0)
+  useEffect(() => {
+    const snapshot = data.snapshot
+    if (!snapshot) return
+    const ids = new Set(snapshot.messages.map(message => message.id))
+    updateOutgoing(reconcileOutgoing(outgoingRef.current, snapshot.thread.id, ids))
+  }, [data.snapshot])
+
+  const failRecovery = (entry: OutgoingSend): FailedOriginal | undefined => entry.consume
+    ? { ...entry.draft, ...(entry.recipients ? { recipients: entry.recipients } : {}),
+        ...(entry.steerTargets?.length ? { steerTargets: entry.steerTargets } : {}) } : undefined
+
+  const stopQueuedSend = (entry: OutgoingSend, queue: SendQueue): void => {
+    updateOutgoing(removeOutgoing(outgoingRef.current, entry.localId))
+    const key = entry.threadId ?? queue.threadId ?? entry.originKey
+    const base = failRecovery(entry)
+    const recovery = base ? { ...base, distinctAttempt: true } : undefined
+    updateComposer({ type: 'fail', key, failure: { message: '前一条消息未成功发送，本条未发送。请先处理前一条消息。', diagnostic: null }, ...(recovery ? { recovery } : {}) })
+  }
+
+  const executeSend = async (
+    entry: OutgoingSend, queue: SendQueue, queuedBehind: boolean, distinct: boolean,
+    consumeRecovery?: { original: FailedOriginal }
+  ): Promise<boolean> => {
     try {
-      await data.send(withQuote(submitted.text, submitted.quote), submitted.files, recipients, threadId => {
-        hydrateDraft(threadId)
-        updateComposer({ type: 'created', threadId })
-      })
-      updateComposer({ type: 'resolve' })
+      const result = await data.send(
+        withQuote(entry.draft.text, entry.draft.quote ?? null),
+        entry.draft.files,
+        entry.recipients,
+        createdThreadId => {
+          queue.threadId = createdThreadId
+          const threadKey = `thread:${createdThreadId}`
+          if (sendQueues.current.get(threadKey) !== queue) {
+            sendQueues.current.set(threadKey, queue)
+            queue.keys.add(threadKey)
+          }
+          updateOutgoing(bindOutgoingThread(outgoingRef.current, entry.originKey, createdThreadId))
+          updateComposer({ type: 'adopt', threadId: createdThreadId, from: entry.originKey })
+        },
+        {
+          itemId: entry.itemId,
+          threadId: entry.threadId ?? queue.threadId,
+          agentId: entry.agentId,
+          freshSteer: queuedBehind,
+          distinctAttempt: distinct,
+          freshDraft: true,
+          steerTargets: entry.steerTargets,
+          onPrepared: snapshot => {
+            const ids = snapshot ? snapshot.messages.map(message => message.id) : []
+            updateOutgoing(startOutgoing(outgoingRef.current, entry.localId, ids))
+          }
+        }
+      )
+      if (result.threadMessageId) updateOutgoing(confirmOutgoing(outgoingRef.current, entry.localId, result.threadMessageId))
+      else updateOutgoing(removeOutgoing(outgoingRef.current, entry.localId))
+      if (consumeRecovery) updateComposer({ type: 'consume-recovery', key: result.threadId, original: consumeRecovery.original })
       return true
     } catch (error) {
-      updateComposer({ type: 'reject', failure: sendFailure(error) })
+      updateOutgoing(removeOutgoing(outgoingRef.current, entry.localId))
+      const key = entry.threadId ?? queue.threadId ?? entry.originKey
+      const recovery = failRecovery(entry)
+      updateComposer({ type: 'fail', key, failure: sendFailure(error), ...(recovery ? { recovery } : {}) })
       return false
     }
   }
-  const send = (recipients?: SendRecipients) => { void submit(draftKey, draft, recipients) }
+
+  // Runs synchronously up to enqueue so a double Enter/click cannot consume the draft
+  // twice; the returned promise reports the real receipt outcome to callers that await it.
+  const submit = async (key: string, submitted: Draft, recipients?: SendRecipients, consume = true, options?: { distinctAttempt?: boolean; explicitRetry?: boolean; steerTargets?: readonly SteerTarget[]; consumeRecovery?: { original: FailedOriginal } }): Promise<boolean> => {
+    // A stale render or a second Enter/click must not consume the same draft twice.
+    // Object identity also keeps two identical texts as two distinct sends.
+    if (consume && composerRef.current.drafts.get(key) !== submitted) return false
+    if (!submitted.text.trim() && submitted.files.length === 0) return false
+    const item = data.conversations.find(entry => entry.id === key) ?? (active?.id === key ? active : null)
+    if (!consume && hasInFlightOutgoing(outgoingRef.current, item, latestSnapshotRef.current)) return false
+    const threadId = item?.threadId ?? null
+    const targetKey = threadId ? `thread:${threadId}` : `item:${item?.id ?? key}`
+    const hasAddressing = Boolean(recipients && (recipients.memberAgentIds !== undefined || recipients.allMembers !== undefined || recipients.mentions !== undefined))
+    const plainText = !hasAddressing && submitted.files.length === 0 && !submitted.quote
+    let queue = sendQueues.current.get(targetKey)
+    // Complex sends (attachments/quotes/mentions/groups) keep the single-send contract;
+    // only plain single-chat text may queue behind an earlier send.
+    if (!plainText && ((queue?.count ?? 0) > 0 || hasInFlightOutgoing(outgoingRef.current, item, latestSnapshotRef.current))) return false
+    if (!queue) {
+      queue = createSendQueue(threadId)
+      sendQueues.current.set(targetKey, queue)
+    }
+    const activeQueue: SendQueue = queue
+    activeQueue.keys.add(targetKey)
+    if (activeQueue.threadId) {
+      const threadKey = `thread:${activeQueue.threadId}`
+      if (sendQueues.current.get(threadKey) !== activeQueue) {
+        sendQueues.current.set(threadKey, activeQueue)
+        activeQueue.keys.add(threadKey)
+      }
+    }
+    const queuedBehind = activeQueue.count > 0 || hasInFlightOutgoing(outgoingRef.current, item, latestSnapshotRef.current)
+    // Ordinary editor sends are new intent even when the body repeats an earlier
+    // unknown command; only explicit user retries may reuse that commandId.
+    const distinct = options?.distinctAttempt === true || queuedBehind || options?.explicitRetry !== true
+    const baseRecipients: SendRecipients | undefined = hasAddressing ? {
+      ...(recipients?.memberAgentIds !== undefined ? { memberAgentIds: recipients.memberAgentIds } : {}),
+      ...(recipients?.allMembers !== undefined ? { allMembers: recipients.allMembers } : {}),
+      ...(recipients?.mentions !== undefined ? { mentions: recipients.mentions } : {})
+    } : undefined
+    const recipientTargets = (recipients as { steerTargets?: unknown } | undefined)?.steerTargets
+    const capturedSteerTargets = options?.steerTargets
+      ?? (Array.isArray(recipientTargets) ? recipientTargets as readonly SteerTarget[] : undefined)
+    const entry: OutgoingSend = {
+      localId: `out-${++localSendId.current}`,
+      originKey: key,
+      itemId: item?.id ?? null,
+      threadId,
+      agentId: baseRecipients?.memberAgentIds?.[0] ?? item?.agentId ?? (data.snapshot?.thread.id === threadId ? data.snapshot.thread.defaultLeadAgentId : null) ?? null,
+      draft: { text: submitted.text, files: [...submitted.files], quote: submitted.quote ?? null },
+      recipients: baseRecipients,
+      steerTargets: capturedSteerTargets,
+      consume,
+      status: 'queued',
+      threadMessageId: null,
+      baselineIds: [],
+      createdAt: new Date().toISOString()
+    }
+    if (consume) updateComposer({ type: 'edit', key, patch: { text: '', files: [], quote: null } })
+    updateComposer({ type: 'clear-error', key })
+    updateOutgoing(addOutgoing(outgoingRef.current, entry))
+    return enqueueSendQueue(activeQueue, () => executeSend(entry, activeQueue, queuedBehind, distinct, options?.consumeRecovery), {
+      onStopped: () => stopQueuedSend(entry, activeQueue),
+      onIdle: () => {
+        for (const queueKey of activeQueue.keys) {
+          if (sendQueues.current.get(queueKey) === activeQueue) sendQueues.current.delete(queueKey)
+        }
+      }
+    })
+  }
+  const send = (recipients?: SendRecipients, explicitRetry = false) => { void submit(draftKey, draft, recipients, true, { explicitRetry }) }
   /** 失败块里的「重试」：把上一条用户消息再发一次（Mikka 失败块同样是重新发起这一轮，不是只换个按钮）。
    *  输入框里的草稿不属于这次重试，因此不清空。 */
   /** 重试的收件人从**当前**这条正文与**当前**成员名册重算：不带跨线程 ref，刷新/切会话都不会拿别的群收件人。 */
@@ -663,17 +872,31 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
     return roster.length > 1 ? composerRecipients(body, roster) : undefined
   }
   const retryLastRun = () => {
-    if (sending) return
+    if (sending || hasInFlightOutgoing(outgoingRef.current, active, latestSnapshotRef.current)) return
     const last = data.snapshot?.messages.filter(message => (message.authorType === 'user' || message.authorType === 'external_principal') && !message.withdrawn).at(-1)
     if (!last?.body.trim()) return
     const notice = '【重试】先检查已有成果，不重复外部操作。'
     const text = last.body.startsWith(notice) ? last.body : `${notice}\n\n${last.body}`
-    void submit(draftKey, { text, files: [] }, retryRecipients(last.body), false)
+    void submit(draftKey, { text, files: [] }, retryRecipients(last.body), false, { explicitRetry: true })
   }
   // An OpenUI card's button continues the conversation with its own words instead of the composer's draft.
   const sendPrompt = async (text: string) => {
     if (!text.trim()) return false
     return submit(draftKey, { text, files: [] }, undefined, false)
+  }
+  const retryingFailed = useRef(new Set<string>())
+  const retryFailed = (key: string) => {
+    if (retryingFailed.current.has(key)) return
+    const failure = composerRef.current.errors.get(key)
+    const failed = failure?.recovery ?? failure?.recoveries?.[0]
+    if (!failed) return
+    retryingFailed.current.add(key)
+    void submit(key, { text: failed.text, files: failed.files, quote: failed.quote ?? null }, failed.recipients, false, {
+      explicitRetry: true,
+      distinctAttempt: failed.distinctAttempt === true,
+      steerTargets: failed.steerTargets,
+      consumeRecovery: { original: failed }
+    }).finally(() => { retryingFailed.current.delete(key) })
   }
   const openWork = (mode: InspectorMode = 'work', item?: WorkItem) => leaveSettings(() => safeInspectorAction(() => { setSettingsSection(null)
     leaveAutomations(() => {
@@ -851,7 +1074,7 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
           automationsOpen={automationsOpen} onOpenAutomations={openAutomations}/>}{sidebarOpen && <PanelResizeHandle side="sidebar" frame={frameRef} widths={panelWidths} sidebarOpen={sidebarOpen} inspectorOpen={inspectorOpen} onResize={resizePanel}/> }
         {!automationsOpen && <SetupChecklist agents={data.agents} hasWorkspaceDefault={typeof localStorage !== 'undefined' && readWorkspaceDefault(localStorage) !== null} hasMcpConnection={hasMcpConnection} onOpenSettings={openSettings} onCreateAssistant={() => manageAssistant(undefined, true)}/>}
         {automationsOpen ? <Suspense fallback={surfaceLoading}><AutomationWorkspace theme={theme} environment={environment} agents={data.agents} onDirtyChange={setAutomationDirty} onOpenThread={id => openConversationById(id)}/></Suspense> : <>
-        <ConversationView reviewExpanded={Boolean(inspectorOpen && detail && !detail.file)} onToggleReview={toggleReview} onBatchApprove={()=>void decidePending('approve')} onBatchReject={()=>void decidePending('reject')} onOpenDelivery={showDetail} client={environment.client} runtimeCatalog={runtimeCatalog?.client === environment.client ? runtimeCatalog.value : null} onModelCatalogRetry={() => setModelCatalogEpoch(value => value + 1)} onRuntimeSaved={onRuntimeSaved} onCapabilitiesChanged={onCapabilitiesChanged} firstRunThreadId={data.firstRunThreadId} item={active} agents={runtimeAgents} snapshot={data.snapshot} bundles={data.bundles} loading={data.loading} sending={sending} draft={draft.text} files={draft.files} quote={draft.quote ?? null} onRemoveQuote={() => patchDraft({ quote: null })} error={composerError?.message ?? piQuestions.error} errorDiagnostic={composerError?.diagnostic ?? null} questions={piQuestions.questions} onAnswerQuestion={piQuestions.answer} onDraft={text => patchDraft({ text })} onFiles={files => patchDraft({ files })} onSend={recipients => { void send(recipients) }} onPrompt={sendPrompt} onRetryRun={retryLastRun} onStopRun={run => { void stopRun(run) }} stoppingRunIds={stoppingRunIds} onConfigureRuntime={() => manageAssistant(activeAgent?.agentId)} onOpenRuntimeSetup={() => openSettings('runtime')} onProfile={() => manageAssistant(activeAgent?.agentId)} onWorkspaceManager={() => openSettings('workspace')} theme={theme} onEditAssistant={manageAssistant} onManageMembers={showMembers} onArtifact={setArtifact} onShowSidebar={() => setSidebarOpen(true)} sidebarHidden={!sidebarOpen} onShowWork={() => openWork()} inspectorHidden={!inspectorOpen} onAttachment={(messageId,attachmentId) => { void openAttachment(messageId,attachmentId) }} onPreviewAttachment={previewAttachment} approvalBusy={approvalBusy} onResolveApproval={(approvalId,optionId) => { void resolveApproval(approvalId,optionId) }} onOpenTaskCitation={openTaskCitation} computerAgents={environment.workbench?.computer.agents ?? null}/>
+        <ConversationView reviewExpanded={Boolean(inspectorOpen && detail && !detail.file)} onToggleReview={toggleReview} onBatchApprove={()=>void decidePending('approve')} onBatchReject={()=>void decidePending('reject')} onOpenDelivery={showDetail} client={environment.client} runtimeCatalog={runtimeCatalog?.client === environment.client ? runtimeCatalog.value : null} onModelCatalogRetry={() => setModelCatalogEpoch(value => value + 1)} onRuntimeSaved={onRuntimeSaved} onCapabilitiesChanged={onCapabilitiesChanged} firstRunThreadId={data.firstRunThreadId} item={active} agents={runtimeAgents} snapshot={data.snapshot} bundles={data.bundles} loading={data.loading} sending={sending} draft={draft.text} files={draft.files} quote={draft.quote ?? null} onRemoveQuote={() => patchDraft({ quote: null })} error={composerError?.message ?? piQuestions.error} errorDiagnostic={composerError?.diagnostic ?? null} questions={piQuestions.questions} onAnswerQuestion={piQuestions.answer} onDraft={text => patchDraft({ text })} onFiles={files => patchDraft({ files })} outgoing={visibleOutgoing} pendingConfirmationIds={pendingConfirmationIds} errorRecovery={composerError?.recovery ?? null} onRecoverFailed={recoverBlocked ? undefined : () => updateComposer({ type: 'recover', key: draftKey })} onRetryFailed={() => retryFailed(draftKey)} onSend={(recipients, explicitRetry) => { void send(recipients, explicitRetry) }} onPrompt={sendPrompt} onRetryRun={retryLastRun} onStopRun={run => { void stopRun(run) }} stoppingRunIds={stoppingRunIds} onConfigureRuntime={() => manageAssistant(activeAgent?.agentId)} onOpenRuntimeSetup={() => openSettings('runtime')} onProfile={() => manageAssistant(activeAgent?.agentId)} onWorkspaceManager={() => openSettings('workspace')} theme={theme} onEditAssistant={manageAssistant} onManageMembers={showMembers} onArtifact={setArtifact} onShowSidebar={() => setSidebarOpen(true)} sidebarHidden={!sidebarOpen} onShowWork={() => openWork()} inspectorHidden={!inspectorOpen} onAttachment={(messageId,attachmentId) => { void openAttachment(messageId,attachmentId) }} onPreviewAttachment={previewAttachment} approvalBusy={approvalBusy} onResolveApproval={(approvalId,optionId) => { void resolveApproval(approvalId,optionId) }} onOpenTaskCitation={openTaskCitation} computerAgents={environment.workbench?.computer.agents ?? null}/>
         {inspectorOpen && <PanelResizeHandle side="inspector" frame={frameRef} widths={panelWidths} sidebarOpen={sidebarOpen} inspectorOpen={inspectorOpen} onResize={resizePanel}/>}
         {inspectorOpen && <Inspector key={capabilityEpoch} detail={detail}
           allowNodeModeChange={Boolean(selectedThreadId && data.snapshot?.members.filter(m => m.membershipStatus === 'active').length === 1 &&
@@ -860,14 +1083,14 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
           onRevoke={revokeGrant} grantsError={roomGrants?.error} onReloadGrants={() => reloadGrants(v => v + 1)} onBack={()=>setRightDetail(null)} questions={piQuestions.questions} selectedTaskId={dockSelection?.threadId === (active?.threadId ?? null) ? dockSelection?.taskId ?? null : null} onTaskSelect={taskId => setDockSelection({ threadId: active?.threadId ?? null, taskId })} threadId={active?.threadId} conversationTitle={activeTitle} onCreateWork={beginWork} onConnectDevice={() => openSettings('devices')} workbench={environment.workbench} client={environment.client} theme={theme} onManageAssistant={manageAssistant} onCapabilityDirty={setCapabilityDirty} onLibrary={() => safeInspectorAction(() => { setCapabilityDirty(false); setLibraryOpen(true) })} agents={inspectorAgents} bundles={data.bundles} agent={activeAgent ? displayAgentCopy(activeAgent) : null} mode={inspectorMode} tab={tab} onTab={value => safeInspectorAction(() => { setTab(value); setCapabilityDirty(false) })} onMode={value => safeInspectorAction(() => { setInspectorMode(value); setCapabilityDirty(false) })} onClose={() => safeInspectorAction(() => { setRightDetail(null); setInspectorOpen(false); setExpanded(false); setCapabilityDirty(false) })} onExpand={() => setExpanded(value => !value)} expanded={expanded} onArtifact={setArtifact} loading={data.loading} onOpenConversation={threadId => openConversationById(threadId)}/>}</>}</>}</section>
     </div>
     {(notice || data.error) && <div className="ln-notice" role="alert"><span>{notice || data.error}</span><IconButton icon="refresh" label="重试读取" onClick={() => { setNotice(null); void data.refresh().catch(report) }}/><IconButton icon="close" label="关闭提示" onClick={() => setNotice(null)}/></div>}
-    {visitedPanels.studio&&<Suspense fallback={<span role="status" className="ln-loading">正在打开助手编辑…</span>}><AssistantStudio threadId={active?.threadId ?? undefined} onCreatedConversation={openCreatedConversation} catalogEpoch={capabilityEpoch} open={studioOpen} environment={environment} agents={runtimeAgents} onRuntimeSaved={onRuntimeSaved} initialAgentId={studioAgent} initialCreate={studioCreate} theme={theme} onClose={closeStudio} onRefresh={data.refresh} onLibrary={() => setLibraryOpen(true)} onCreateRoom={() => { setStudioOpen(false); setRoomMode('group'); setNewRoom(true) }}/></Suspense>}
-    {visitedPanels.room&&<Suspense fallback={<span role="status" className="ln-loading">正在打开新工作…</span>}><RoomDialog open={newRoom} initialMode={roomMode} initialWorkspace={roomInitialWorkspace} environment={environment} agents={data.agents} initialAgentId={activeAgent?.agentId} theme={theme} onClose={() => setNewRoom(false)} onCreated={openCreatedConversation}/></Suspense>}
+    {visitedPanels.studio&&<Suspense fallback={null}><AssistantStudio threadId={active?.threadId ?? undefined} onCreatedConversation={openCreatedConversation} catalogEpoch={capabilityEpoch} open={studioOpen} environment={environment} agents={runtimeAgents} onRuntimeSaved={onRuntimeSaved} initialAgentId={studioAgent} initialCreate={studioCreate} theme={theme} onClose={closeStudio} onRefresh={data.refresh} onLibrary={() => setLibraryOpen(true)} onCreateRoom={() => { setStudioOpen(false); setRoomMode('group'); setNewRoom(true) }}/></Suspense>}
+    {visitedPanels.room&&<Suspense fallback={null}><RoomDialog open={newRoom} initialMode={roomMode} initialWorkspace={roomInitialWorkspace} environment={environment} agents={data.agents} initialAgentId={activeAgent?.agentId} theme={theme} onClose={() => setNewRoom(false)} onCreated={openCreatedConversation}/></Suspense>}
     {visitedPanels.members && <Suspense fallback={null}><RoomMembersDialog open={membersOpen} environment={environment} agents={runtimeAgents}
       snapshot={data.snapshot} theme={theme} onClose={() => setMembersThreadId(null)} onRefresh={data.refresh}
       onEditAssistant={agentId => { setMembersThreadId(null); manageAssistant(agentId) }}
       onQuickCreateAssistant={() => { setMembersThreadId(null); manageAssistant(undefined, true) }}
       onDeleteRoom={deleteConversation}/></Suspense>}
-    {visitedPanels.library&&<Suspense fallback={<span role="status" className="ln-loading">正在打开能力库…</span>}><CapabilityLibrary open={libraryOpen} environment={environment} theme={theme} onClose={() => setLibraryOpen(false)} onChanged={onCapabilitiesChanged}/></Suspense>}
+    {visitedPanels.library&&<Suspense fallback={null}><CapabilityLibrary open={libraryOpen} environment={environment} theme={theme} onClose={() => setLibraryOpen(false)} onChanged={onCapabilitiesChanged}/></Suspense>}
     {pendingInspectorAction && <ConfirmDialog open theme={theme} danger title={t('改动还没保存')} cancelLabel={t('继续编辑')} confirmLabel={t('放弃修改并关闭')} onCancel={() => setPendingInspectorAction(null)}
       onConfirm={() => { setPendingInspectorAction(null); setCapabilityDirty(false); pendingInspectorAction() }}/>}
     {pendingAutomationLeave && <ConfirmDialog open theme={theme} danger title={t('改动还没保存')} cancelLabel={t('继续编辑')} confirmLabel={t('放弃修改并关闭')} onCancel={() => setPendingAutomationLeave(null)}

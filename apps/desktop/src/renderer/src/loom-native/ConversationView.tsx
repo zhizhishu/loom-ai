@@ -42,7 +42,7 @@ import { approvalAging, approvalAgingText } from './approval-aging'
 import { AgentCitationContext, type CitationContextValue, type CitationReference } from './AgentCitations'
 import { CollapsibleMessage } from './CollapsibleMessage'
 import { ArtifactQuoteChip, ArtifactQuoteLine } from './ArtifactQuote'
-import { splitQuote, type ArtifactQuote } from './artifact-quote'
+import { splitQuote, withQuote, type ArtifactQuote } from './artifact-quote'
 import { bottomUnreadCount, UnreadPill } from './UnreadPill'
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia } from './EmptyState'
 import { useInterfaceLanguage, useUiText } from '../interface-language'
@@ -58,7 +58,8 @@ import { ThreadFindBar } from './ThreadFindBar'
 import type { ComputerAgentPort } from './host-services'
 import { CURRENT_USER_LABEL, HOST_DEFAULT_ROOT_LABEL, displayAgentCopy } from '../seed-copy'
 import { formatThreadTitle } from '../camp-title'
-import type { SendThreadMessageInput } from './service'
+import { steerTargetsFor, type SendThreadMessageInput } from './service'
+import type { OutgoingSend } from './outgoing-sends'
 import './run-status.css'
 
 /** 群成员系统行（验收 C2）：由 timeline 的群成员变更事件生成，是聊天流条目，不写库、不进「会话记录」。 */
@@ -77,6 +78,10 @@ type ChatFlowEntry =
   | { kind: 'member-line'; key: string; at: string; line: MemberSystemLine }
   | { kind: 'subagent-line'; key: string; at: string; line: SubagentActivityLine }
   | { kind: 'run-event'; key: string; at: string; run: AgentRunView }
+  | { kind: 'outgoing'; key: string; at: string; send: OutgoingSend }
+
+const EMPTY_OUTGOING: readonly OutgoingSend[] = []
+const EMPTY_MESSAGE_IDS: readonly string[] = []
 
 /** run 仍在「可能产出聊天活动」的阶段：工具行自动出现、思考块自动展开。 */
 const CHAT_ACTIVE_RUN_STATUSES = new Set(['queued', 'running', 'waiting'])
@@ -466,15 +471,40 @@ export function ApprovalRequestCard({ approval, agentName, busy, onResolve }: {
   </section>
 }
 
-export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, onRuntimeSaved, onCapabilitiesChanged, item, snapshot, agents, bundles, loading, sending, draft, files, error, errorDiagnostic = null, quote = null, onRemoveQuote, onDraft, onFiles, onSend, onPrompt, onProfile, onArtifact, onShowSidebar, sidebarHidden, onShowWork, inspectorHidden, onAttachment, onPreviewAttachment, onResolveApproval, approvalBusy, reviewExpanded, onToggleReview, onBatchApprove, onBatchReject, onOpenDelivery, onMembers, onEditAssistant, onManageMembers, theme = 'day', onWorkspaceManager, onRetryRun, onConfigureRuntime, onOpenRuntimeSetup, hostPlatform = null, questions = [], onAnswerQuestion, onStopRun, stoppingRunIds = [], onOpenTaskCitation, computerAgents = null, firstRunThreadId = null }: {
+/** The user's own row, shown as soon as send is pressed. Delivery identity stays with
+ * Core's threadMessageId; this row disappears when that id arrives in the snapshot. */
+function OptimisticUserMessage({ send, pending }: { send: OutgoingSend; pending: boolean }) {
+  const quoted = splitQuote(withQuote(send.draft.text, send.draft.quote ?? null))
+  const timeText = new Date(send.createdAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
+  const senderName = uiAttribute(CURRENT_USER_LABEL)
+  return <article className="ln-message is-user" data-optimistic={send.localId} data-state={pending ? 'confirming' : send.status} aria-label={`${senderName}，${timeText}`} aria-busy={send.status === 'confirmed' ? undefined : true}>
+    <span className="ln-message-avatar" aria-hidden="true"><span className="ln-message-user-avatar">{uiAttribute(CURRENT_USER_LABEL)}</span></span>
+    <div className="ln-message-body">
+      <div className="ln-message-header ln-message-author"><span>{senderName}</span><time dateTime={send.createdAt}>{timeText}</time></div>
+      <div className="ln-message-content">
+        {pending ? <p role="status">待确认…</p> : <CollapsibleMessage>{quoted.quote && <ArtifactQuoteLine quote={quoted.quote}/>}<AgentMarkdown text={quoted.text}/></CollapsibleMessage>}
+        {!pending && send.draft.files.length > 0 && <div className="ln-message-files">{send.draft.files.map((file, index) =>
+          <span className="ln-file-card" key={`${send.localId}:${index}:${file.name}`}>{file.name}</span>)}</div>}
+      </div>
+    </div>
+  </article>
+}
+
+export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, onRuntimeSaved, onCapabilitiesChanged, item, snapshot, agents, bundles, loading, sending, draft, files, error, errorDiagnostic = null, quote = null, onRemoveQuote, onDraft, onFiles, onSend, onPrompt, onProfile, onArtifact, onShowSidebar, sidebarHidden, onShowWork, inspectorHidden, onAttachment, onPreviewAttachment, onResolveApproval, approvalBusy, reviewExpanded, onToggleReview, onBatchApprove, onBatchReject, onOpenDelivery, onMembers, onEditAssistant, onManageMembers, theme = 'day', onWorkspaceManager, onRetryRun, onConfigureRuntime, onOpenRuntimeSetup, hostPlatform = null, questions = [], onAnswerQuestion, onStopRun, stoppingRunIds = [], onOpenTaskCitation, computerAgents = null, firstRunThreadId = null, outgoing = EMPTY_OUTGOING, pendingConfirmationIds = EMPTY_MESSAGE_IDS, errorRecovery = null, onRecoverFailed, onRetryFailed }: {
   item: ConversationItem | null; snapshot: ThreadSnapshot | null; agents: AgentProfile[]; bundles: WorkBundle[]; loading: boolean; sending: boolean
   draft: string; files: File[]; error: string | null; errorDiagnostic?: string | null
+  /** Optimistic user rows accepted by the shell; reconciled by threadMessageId, never by body. */
+  outgoing?: readonly OutgoingSend[]
+  /** In-flight local rows that cannot yet be positively matched to a server row. */
+  pendingConfirmationIds?: readonly string[]
+  /** Failed original text kept beside a later draft the user typed after sending. */
+  errorRecovery?: { text: string; files: readonly File[] } | null; onRecoverFailed?(): void; onRetryFailed?(): void
   client?: ThreadClient; runtimeCatalog?: RuntimeSetupRead | null; onModelCatalogRetry?(): void
   onRuntimeSaved?: RuntimeSaved; onCapabilitiesChanged?(): void
   /** 成果里选中的文字：在输入框上方等待随下一条消息发出。 */
   quote?: ArtifactQuote | null; onRemoveQuote?(): void
   onDraft(value: string): void; onFiles(files: File[]): void
-  onSend(recipients?: SendThreadMessageInput['recipients']): void; onPrompt?(text: string): Promise<boolean>; onProfile(): void; onArtifact(selection: ArtifactSelection): void
+  onSend(recipients?: SendThreadMessageInput['recipients'], explicitRetry?: boolean): void; onPrompt?(text: string): Promise<boolean>; onProfile(): void; onArtifact(selection: ArtifactSelection): void
   onShowSidebar(): void; sidebarHidden: boolean; onShowWork(): void; inspectorHidden: boolean
   onAttachment(messageId: string, attachmentId: string): void
   /** Image thumbnails for a sent attachment read back through Core; absent when the connection cannot preview. */
@@ -548,6 +578,7 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
   const pendingCaret = useRef<number | null>(null)
   const displayAgents = useMemo(() => agents.map(displayAgentCopy), [agents, interfaceLanguage])
   const activeAgent = displayAgents.find(agent => agent.agentId === (item?.agentId || snapshot?.thread.defaultLeadAgentId))
+  const pendingConfirmation = useMemo(() => new Set(pendingConfirmationIds), [pendingConfirmationIds])
   const messages = useMemo(() => snapshot?.messages.filter(message => !message.withdrawn) ?? [], [snapshot?.messages])
   const visibleMessages = useMemo(() => messages.filter(message => message.authorType !== 'system'), [messages])
   const systemMessages = useMemo(() => messages.filter(message => message.authorType === 'system'), [messages])
@@ -614,20 +645,20 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
   // stale or ambiguous targets to Core's normal queued delivery.
   const steerTargets = useMemo(() => {
     if (!snapshot || !item?.threadId || snapshot.thread.id !== item.threadId) return []
-    const ids = addressedRecipients?.allMembers ? rawActiveMembers.map(member => member.agentId)
-      : addressedRecipients?.memberAgentIds?.length ? addressedRecipients.memberAgentIds
-      : [snapshot.thread.defaultLeadAgentId ?? activeAgent?.agentId]
-    const result = []
-    for (const agentId of new Set(ids)) {
-      const matches = running.filter(run => run.agentId === agentId && run.canSteer === true
-        && (run.status === 'running' || run.status === 'waiting') && !run.cancelRequestedAt
-        && run.id && Number.isSafeInteger(run.executionEpoch) && run.executionEpoch > 0)
-      if (matches.length === 1) result.push({ agentRunId: matches[0].id, executionEpoch: matches[0].executionEpoch })
-    }
-    return result
-  }, [snapshot, item?.threadId, addressedRecipients, rawActiveMembers, activeAgent?.agentId, running])
-  const sendComposer = () => onSend(steerTargets.length ? { ...addressedRecipients, steerTargets } : addressedRecipients)
-  const sendLabel = sending ? t('正在发送') : steerTargets.length ? t('追加到当前执行') : t('发送消息')
+    return steerTargetsFor(snapshot, addressedRecipients, activeAgent?.agentId,
+      rawActiveMembers.map(member => member.agentId))
+  }, [snapshot, item?.threadId, addressedRecipients, rawActiveMembers, activeAgent?.agentId])
+  // The shell infers the actual steer target again at send time (from fresh same-thread
+  // state for a queued supplement), so the composer passes addressed recipients only.
+  const composerRecipientsForSend = () => steerTargets.length ? { ...addressedRecipients, steerTargets } : addressedRecipients
+  const sendComposer = () => onSend(composerRecipientsForSend())
+  const hasDraftContent = Boolean(draft.trim() || files.length)
+  // Only plain single-chat text queues while a send is in flight; attachments, quotes
+  // and group sends keep the existing single-send contract.
+  const complexBlocked = sending && (files.length > 0 || Boolean(quote) || isGroup)
+  const sendLabel = complexBlocked ? t('正在发送')
+    : hasDraftContent ? (steerTargets.length ? t('追加到当前执行') : t('发送消息'))
+    : sending ? t('正在发送') : t('发送消息')
   // @ 补全只在群聊、且会话条目与快照同步时开：单聊、快照缺失、两者不同步一律没有候选。
   const scope = mentionScope(item, snapshot, isGroup)
   // 草稿在别处被改写（发送后清空、换会话）时上一轮的区间立刻作废，不留悬空候选。
@@ -729,8 +760,13 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
     for (const line of subagentLines) entries.push({ kind: 'subagent-line', key: line.key, at: line.at, line })
     for (const run of terminalRuns) entries.push({ kind: 'run-event', key: `run-event:${run.id}`, at: run.endedAt ?? run.createdAt, run })
     // ISO 时间字符串按字典序即按时间序；等值时 sort 稳定，消息保持原序，系统行排在同刻消息之后。
-    return entries.sort((left, right) => left.at.localeCompare(right.at))
-  }, [visibleMessages, memberLines, subagentLines, terminalRuns])
+    entries.sort((left, right) => left.at.localeCompare(right.at))
+    // Unconfirmed rows are newer than every authoritative row already in the flow.
+    // Appending them in queue order keeps M1,M2,M3 ordered even when M1's echo (Core's
+    // later createdAt) has already arrived while M2/M3 are still optimistic.
+    for (const send of outgoing) entries.push({ kind: 'outgoing', key: `outgoing:${send.localId}`, at: send.createdAt, send })
+    return entries
+  }, [visibleMessages, memberLines, subagentLines, terminalRuns, outgoing])
   const lastId = flowEntries[flowEntries.length - 1]?.key
   const hasFailedRun = (snapshot?.agentRuns ?? []).some(run => run.status === 'failed')
   const showStarterEmpty = !loading && !flowEntries.length && !hasFailedRun
@@ -945,6 +981,7 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
               onJump={id => { if (!jumpToMessage(id)) setChatNotice(t('这条消息不在当前记录中。')) }}/>
           </Fragment>
         }
+        if (entry.kind === 'outgoing') return <OptimisticUserMessage key={entry.key} send={entry.send} pending={pendingConfirmation.has(entry.send.localId)}/>
         const message = entry.message
         const user = message.authorType === 'user' || message.authorType === 'external_principal'
         const author = displayAgents.find(agent => agent.agentId === message.authorId)
@@ -1021,7 +1058,7 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
         ? <UnreadPill count={bottomNewCount} onJump={jump} onDismiss={() => setDismissedLatestKey(lastId ?? null)}/>
         : bottomNewCount === 0 && <button type="button" className="ln-jump-latest" title={t('回到最新消息')} aria-label={t('回到最新消息')} onClick={jump}><Icon name="down" size={18}/></button>)}
       {chatNotice && <div role="status" className="ln-composer-hint">{chatNotice} <button type="button" aria-label={t('关闭')} onClick={() => setChatNotice('')}>×</button></div>}
-      {error && <div className="ln-send-error" role="alert" data-slot="send-error"><strong>请求失败，请稍后重试。</strong>{error.trim() && error.trim() !== '请求失败，请稍后重试。' && <small>{error}</small>}{errorDiagnostic && <details className="ln-send-diagnostics"><summary>{t('诊断详情')}</summary><pre>{errorDiagnostic}</pre></details>}<p>你的输入已保留。</p><button type="button" disabled={sending || (!draft.trim() && !files.length)} onClick={sendComposer}>{sending ? '正在重试…' : '重试此回复'}</button></div>}
+      {error && <div className="ln-send-error" role="alert" data-slot="send-error"><strong>请求失败，请稍后重试。</strong>{error.trim() && error.trim() !== '请求失败，请稍后重试。' && <small>{error}</small>}{errorDiagnostic && <details className="ln-send-diagnostics"><summary>{t('诊断详情')}</summary><pre>{errorDiagnostic}</pre></details>}{errorRecovery && <details className="ln-send-diagnostics" data-slot="send-recovery"><summary>未发出的原文</summary><pre>{errorRecovery.text}{errorRecovery.files.length > 0 ? `${errorRecovery.text ? '\n' : ''}${errorRecovery.files.map(file => file.name).join('\n')}` : ''}</pre></details>}<p>你的输入已保留。</p>{errorRecovery && onRecoverFailed && <button type="button" onClick={onRecoverFailed}>找回原文</button>}<button type="button" disabled={sending || (errorRecovery ? !onRetryFailed : (!draft.trim() && !files.length))} onClick={errorRecovery && onRetryFailed ? onRetryFailed : () => onSend(composerRecipientsForSend(), true)}>{sending ? '正在重试…' : errorRecovery ? '重试失败消息' : '重试此回复'}</button></div>}
       {deliveryThreadId && onToggleReview
         ? <ApprovalDockBar approvals={snapshot?.approvals ?? []} agents={displayAgents} busy={approvalBusy} expanded={Boolean(reviewExpanded)}
             onToggleExpand={onToggleReview} onBatchApprove={onBatchApprove ?? onToggleReview} onBatchReject={onBatchReject}/>
@@ -1042,7 +1079,7 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
           }
           addPickedAttachments(event.dataTransfer.files, files, onFiles); setChatNotice(''); input.current?.focus()
         }}
-        onPaste={event => { if (pasteAttachments(event.clipboardData, files, onFiles)) { event.preventDefault(); event.stopPropagation() } }} onSubmit={event => { event.preventDefault(); if (!sending && !composing.current && (draft.trim() || files.length)) sendComposer() }}>
+        onPaste={event => { if (pasteAttachments(event.clipboardData, files, onFiles)) { event.preventDefault(); event.stopPropagation() } }} onSubmit={event => { event.preventDefault(); if (!complexBlocked && !composing.current && (draft.trim() || files.length)) sendComposer() }}>
         {quote && onRemoveQuote && <ArtifactQuoteChip quote={quote} onRemove={onRemoveQuote}/>}
         <PendingAttachments files={files} onRemove={onFiles}/>
         {mentionOpen && <MentionPopup id="ln-mention-options" options={mentionChoices} activeIndex={mentionActiveIndex} onPick={pickMention} onHover={setMentionIndex}/>}
@@ -1086,7 +1123,7 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
           {client && modelAgent && onRuntimeSaved && onModelCatalogRetry &&
             <ComposerModelPicker key={JSON.stringify([item?.threadId ?? item?.id, modelAgent.agentId])} client={client} agent={modelAgent}
               permissions={computerAgents} catalog={modelCatalog} theme={theme} onSaved={onRuntimeSaved} onRetry={onModelCatalogRetry}/>}
-        </div><button className="ln-send-button" type="submit" aria-label={sendLabel} title={!draft.trim() && !files.length ? t('先输入消息或添加附件') : sendLabel} disabled={sending || (!draft.trim() && !files.length)}>{sending ? <span className="ln-spinner"/> : <Icon name="up" size={17}/>}</button></footer>
+        </div><button className="ln-send-button" type="submit" aria-label={sendLabel} title={!hasDraftContent ? (sending ? t('正在发送') : t('先输入消息或添加附件')) : sendLabel} disabled={!hasDraftContent || complexBlocked}>{(sending && !hasDraftContent) || complexBlocked ? <span className="ln-spinner"/> : <Icon name="up" size={17}/>}</button></footer>
       </form>}
     </div>
     <ContextActionMenu open={!!chatMenu && menuItems.length > 0} anchor={chatMenu?.point ?? null}
