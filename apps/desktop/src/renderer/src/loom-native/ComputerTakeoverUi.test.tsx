@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { ComputerAgentApprovalCards, ComputerAgentModeControls, ComputerShareScopeBadges, computerAgentGrantDeadline, computerAgentGrantMatchesDevice, computerAgentGrantUsable, createDeviceShare, revokeDeviceShare } from './ComputerAgentAccess'
+import { ComputerAgentApprovalCards, ComputerAgentModeControls, ComputerShareScopeBadges, computerAgentGrantDeadline, computerAgentGrantMatchesDevice, computerAgentGrantUsable, createDeviceShare, isBuiltinCloudDesktop, revokeDeviceShare } from './ComputerAgentAccess'
 import type { ComputerAgentGrant, ComputerFrame, ComputerShareGrant, ComputerShareListing, ComputerShareScope, ComputerSharingPort, ComputerSharedNode } from './host-services'
 import { COMPUTER_MIN_FRAME_INTERVAL_MS, ComputerPanel, computerFrameAgeText, computerFrameIntervalMs, createComputerFramePump } from './ComputerPanel'
 import { SharedDeviceList, computerTarget, localComputerGate } from './ComputerWorkspace'
@@ -87,6 +87,11 @@ describe('device-bound assistant permissions', () => {
     expect(panel).toContain('humanControl={control !== null}')
     expect(access).toContain('data-action="revoke-grant"')
     expect(access).toContain('当前电脑不支持后台操作')
+    expect(panel).toContain('data-action="takeover"')
+    expect(panel).toContain('onTarget={setPendingApproval}')
+    expect(isBuiltinCloudDesktop('builtin:desktop', undefined)).toBe(true)
+    expect(isBuiltinCloudDesktop('builtin:desktop', 'node-a')).toBe(false)
+    expect(isBuiltinCloudDesktop('screen', undefined)).toBe(false)
     expect(panel).not.toContain('backgroundMode')
     expect(access).not.toContain('backgroundMode')
   })

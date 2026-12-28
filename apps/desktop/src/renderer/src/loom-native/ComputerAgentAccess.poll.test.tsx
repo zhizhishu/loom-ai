@@ -19,21 +19,28 @@ describe('computer approval polling', () => {
   it('still shows the approval card when each poll response takes longer than the 2s interval', async () => {
     const pending: Array<(value: unknown) => void> = []
     const approvalsList = vi.fn(() => new Promise(resolve => { pending.push(resolve) }))
+    const device = { deviceId: 'screen', platform: 'linux', bounds: { x: 0, y: 0, width: 800, height: 600 } }
+    const expiresAt = Date.now() + 60_000
+    const grant = { assistantId: 'solo', deviceId: 'screen', nodeId: null, grantId: 'g',
+      serverId: null, scope: 'control', state: 'active', expiresAt, validForSeconds: 60 }
     const port = {
-      list: vi.fn().mockResolvedValue({ grants: [], limits: { configured: true, reason: null, maxGrants: 4, maxGrantSeconds: 300, runtimes: ['pi'], piEnabled: true } }),
+      list: vi.fn().mockResolvedValue({ grants: [grant], limits: { configured: true, reason: null, maxGrants: 4, maxGrantSeconds: 300, runtimes: ['pi'], piEnabled: true } }),
       approvalsList
     } as unknown as ComputerAgentPort
+    const onTarget = vi.fn()
     await act(async () => { const client = {} as ThreadClient
-    root.render(<ThreadClientProvider client={client}><ComputerAgentAccess port={port} client={client} agent={agent} device={null} theme="day"/></ThreadClientProvider>) })
+    root.render(<ThreadClientProvider client={client}><ComputerAgentAccess port={port} client={client} agent={agent} device={device} onTarget={onTarget} theme="day"/></ThreadClientProvider>) })
     expect(approvalsList).toHaveBeenCalledTimes(1)
     // Two more 2s ticks pass while the first response is still outstanding (2.5s latency).
     await act(async () => { vi.advanceTimersByTime(2000) })
     await act(async () => { vi.advanceTimersByTime(500) })
     expect(approvalsList).toHaveBeenCalledTimes(1)
-    await act(async () => { pending[0]({ items: [{ approvalId: 'a1', assistantId: 'solo', grantId: 'g', digest: 'd'.repeat(64),
-      tool: 'computer.input', summary: '点击屏幕中央', createdAt: 1, expiresAt: 2, status: 'pending' }] }) })
+    await act(async () => { pending[0]({ items: [{ approvalId: 'a1', assistantId: 'solo', grantId: 'g', nodeId: null, digest: 'd'.repeat(64),
+      tool: 'computer.input', summary: '点击屏幕中央', createdAt: 1, expiresAt, status: 'pending' }] }) })
+    expect(host.querySelectorAll('.ln-approval-request')).toHaveLength(1)
     expect(host.textContent).toContain('助手请求操作电脑')
     expect(host.textContent).toContain('点击屏幕中央')
+    expect(onTarget).toHaveBeenLastCalledWith(expect.objectContaining({ approvalId: 'a1', grantId: 'g' }))
   })
 
   it('shows and revokes only the grant bound to the current node and device', async () => {
@@ -161,50 +168,239 @@ describe('computer approval polling', () => {
     expect((port.agents as ComputerAgentPort).revoke).not.toHaveBeenCalled()
   })
 
-  it('keeps the tenant cards but only marks this screen, and never reopens a decided target from an old poll', async () => {
+  it('shows only cards bound to this screen and never reopens a decided target from an old poll', async () => {
     const client = {} as ThreadClient
     const bounds = { x: 0, y: 0, width: 800, height: 600 }
     const device = { deviceId: 'screen', platform: 'linux', bounds }
     const grant = { assistantId: 'solo', deviceId: 'screen', nodeId: 'node-a', grantId: 'g',
       scope: 'control', state: 'active', expiresAt: Date.now() + 60_000 }
     const here = { approvalId: 'one', assistantId: 'solo', grantId: 'g', nodeId: 'node-a', digest: 'd'.repeat(64),
-      tool: 'computer.input', summary: '本机操作', status: 'pending', x: 12, y: 17 }
+      tool: 'computer.input', summary: '本机操作', status: 'pending', x: 12, y: 17, expiresAt: grant.expiresAt }
     const elsewhere = { ...here, approvalId: 'two', grantId: 'other', nodeId: 'node-b', summary: '其他设备', x: 90 }
     const local = { ...here, approvalId: 'local', grantId: 'desk', nodeId: null, summary: '本地屏幕' }
     const result = { items: [elsewhere, here, here, local, { ...here, approvalId: 'three', assistantId: 'another' }] }
     let finish!: (value: typeof result) => void
-    const approvalsList = vi.fn().mockResolvedValueOnce(result).mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    // Six switches each answer with the current mock answer; only the poll after the final
+    // switch hangs, so late-old-response is tested against the live screen.
+    let call = 0
+    const approvalsList = vi.fn(() => new Promise(resolve => {
+      call += 1
+      if (call === 7) { finish = resolve; return }
+      resolve(result)
+    }))
     const decideApproval = vi.fn().mockResolvedValue({ approvalId: 'one', status: 'denied' })
     const port = { approvalsList, decideApproval, list: async () => ({ grants: [grant, { ...grant, grantId: 'desk', nodeId: null }],
       limits: { configured: true, runtimes: ['pi'], piEnabled: true } }) } as unknown as ComputerAgentPort
     const onTarget = vi.fn()
-    const show = async (deviceId: string, nodeId?: string) => act(async () => {
-      root.render(<ThreadClientProvider client={client}><ComputerAgentAccess port={port} client={client} agent={agent}
-        device={{ ...device, deviceId }} nodeId={nodeId} onTarget={onTarget} theme="day"/></ThreadClientProvider>)
-    })
+    const show = async (deviceId: string, nodeId?: string) => {
+      await act(async () => {
+        root.render(<ThreadClientProvider client={client}><ComputerAgentAccess port={port} client={client} agent={agent}
+          device={{ ...device, deviceId }} nodeId={nodeId} onTarget={onTarget} theme="day"/></ThreadClientProvider>)
+      })
+      await act(async () => { await flushPromises() })
+    }
     await show('screen', 'node-a')
-    expect(host.querySelectorAll('.ln-approval-request')).toHaveLength(3)
+    expect(host.querySelectorAll('.ln-approval-request')).toHaveLength(1)
+    expect(host.querySelector('.ln-approval-request')?.textContent).toContain(here.summary)
+    expect(host.textContent).not.toContain(elsewhere.summary)
+    expect(host.textContent).not.toContain(local.summary)
     expect(onTarget).toHaveBeenLastCalledWith(here)
     await show('screen', 'node-b')
+    expect(host.querySelectorAll('.ln-approval-request')).toHaveLength(0)
     expect(onTarget).toHaveBeenLastCalledWith(null)
     await show('different', 'node-a')
+    expect(host.querySelectorAll('.ln-approval-request')).toHaveLength(0)
     expect(onTarget).toHaveBeenLastCalledWith(null)
     await show('screen')
+    expect(host.querySelectorAll('.ln-approval-request')).toHaveLength(1)
+    expect(host.querySelector('.ln-approval-request')?.textContent).toContain(local.summary)
     expect(onTarget).toHaveBeenLastCalledWith(local)
     await show('builtin:desktop')
+    expect(host.querySelectorAll('.ln-approval-request')).toHaveLength(0)
     expect(onTarget).toHaveBeenLastCalledWith(null)
     await show('screen', 'node-a')
+    expect(host.querySelectorAll('.ln-approval-request')).toHaveLength(1)
+    expect(host.querySelector('.ln-approval-request')?.textContent).toContain(here.summary)
     expect(onTarget).toHaveBeenLastCalledWith(here)
+    expect(approvalsList).toHaveBeenCalledTimes(6)
     await act(async () => { vi.advanceTimersByTime(4000) })
-    expect(approvalsList).toHaveBeenCalledTimes(2)
-    const card = [...host.querySelectorAll('.ln-approval-request')].find(el => el.textContent?.includes(here.summary))!
-    const deny = [...card.querySelectorAll('button')].find(button => button.textContent === '拒绝')!
-    await act(async () => { deny.click() })
+    // One poll started at the first 2s tick and is still outstanding; the next tick is
+    // single-flight and does not start another.
+    expect(approvalsList).toHaveBeenCalledTimes(7)
+    const card = host.querySelector('.ln-approval-request')!
+    const deny = [...card.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === '拒绝')!
+    await act(async () => { deny.click(); await flushPromises() })
+    expect(decideApproval).toHaveBeenCalledTimes(1)
     expect(decideApproval).toHaveBeenCalledWith('one', 'deny', 'once', here.digest)
     expect(onTarget).toHaveBeenLastCalledWith(null)
-    await act(async () => { finish(result) })
+    expect(host.querySelectorAll('.ln-approval-request')).toHaveLength(0)
+    await act(async () => { finish(result); await flushPromises() })
+    expect(host.querySelectorAll('.ln-approval-request')).toHaveLength(0)
     expect(host.textContent).not.toContain(here.summary)
-    expect(host.textContent).toContain(elsewhere.summary)
+    expect(host.textContent).not.toContain(elsewhere.summary)
+    expect(onTarget).toHaveBeenLastCalledWith(null)
+  })
+
+  it('keeps two devices on the same node isolated: different device grants never show or get decided', async () => {
+    const client = {} as ThreadClient
+    const bounds = { x: 0, y: 0, width: 800, height: 600 }
+    const now = Date.now()
+    const grantA = { assistantId: 'solo', deviceId: 'screen-a', nodeId: 'node-a', grantId: 'ga',
+      scope: 'control', state: 'active', expiresAt: now + 60_000 }
+    const grantB = { ...grantA, deviceId: 'screen-b', grantId: 'gb' }
+    const approvalA = { approvalId: 'pa', assistantId: 'solo', grantId: 'ga', nodeId: 'node-a', digest: 'a'.repeat(64),
+      tool: 'computer.input', summary: 'A 屏幕点击', status: 'pending', createdAt: now, expiresAt: now + 60_000 }
+    const approvalB = { ...approvalA, approvalId: 'pb', grantId: 'gb', digest: 'b'.repeat(64), summary: 'B 屏幕点击' }
+    const mismatched = { ...approvalA, approvalId: 'pc', grantId: 'g-other', summary: '别的授权' }
+    const decideApproval = vi.fn(async (approvalId: string) => ({ approvalId, status: 'approved' as const }))
+    const port = { approvalsList: vi.fn(async () => ({ items: [approvalA, approvalB, mismatched] })), decideApproval,
+      list: vi.fn(async () => ({ grants: [grantA, grantB], limits: { configured: true, runtimes: ['pi'], piEnabled: true } })) } as unknown as ComputerAgentPort
+    const onTarget = vi.fn()
+    const show = async (deviceId: string) => act(async () => {
+      root.render(<ThreadClientProvider client={client}><ComputerAgentAccess port={port} client={client} agent={agent}
+        device={{ deviceId, platform: 'linux', bounds }} nodeId="node-a" onTarget={onTarget} theme="day"/></ThreadClientProvider>)
+    })
+    await show('screen-a')
+    await act(async () => { await flushPromises() })
+    expect(host.querySelectorAll('.ln-approval-request')).toHaveLength(1)
+    expect(host.textContent).toContain('A 屏幕点击')
+    expect(host.textContent).not.toContain('B 屏幕点击')
+    expect(host.textContent).not.toContain('别的授权')
+    expect(onTarget).toHaveBeenLastCalledWith(approvalA)
+    const allow = [...host.querySelectorAll<HTMLButtonElement>('.ln-approval-request button')].find(button => button.textContent === '允许这一步')!
+    await act(async () => { allow.click() })
+    expect(decideApproval).toHaveBeenCalledTimes(1)
+    expect(decideApproval).toHaveBeenCalledWith('pa', 'approve', 'once', approvalA.digest)
+    await show('screen-b')
+    await act(async () => { await flushPromises() })
+    expect(host.querySelectorAll('.ln-approval-request')).toHaveLength(1)
+    expect(host.textContent).toContain('B 屏幕点击')
+    expect(host.textContent).not.toContain('A 屏幕点击')
+    expect(onTarget).toHaveBeenLastCalledWith(approvalB)
+  })
+
+  it('revalidates after switching device and ignores a late poll from the previous device', async () => {
+    const client = {} as ThreadClient
+    const bounds = { x: 0, y: 0, width: 800, height: 600 }
+    const now = Date.now()
+    const grantA = { assistantId: 'solo', deviceId: 'screen-a', nodeId: 'node-a', grantId: 'ga',
+      scope: 'control', state: 'active', expiresAt: now + 60_000 }
+    const approvalA = { approvalId: 'pa', assistantId: 'solo', grantId: 'ga', nodeId: 'node-a', digest: 'a'.repeat(64),
+      tool: 'computer.input', summary: 'A 屏幕点击', status: 'pending', createdAt: now, expiresAt: now + 60_000 }
+    let finishOld!: (value: { items: unknown[] }) => void
+    const approvalsList = vi.fn()
+      .mockImplementationOnce(() => new Promise(resolve => { finishOld = resolve }))
+      .mockResolvedValue({ items: [] })
+    const decideApproval = vi.fn()
+    const port = { approvalsList, decideApproval,
+      list: vi.fn(async () => ({ grants: [grantA], limits: { configured: true, runtimes: ['pi'], piEnabled: true } })) } as unknown as ComputerAgentPort
+    const onTarget = vi.fn()
+    const show = async (deviceId: string) => act(async () => {
+      root.render(<ThreadClientProvider client={client}><ComputerAgentAccess port={port} client={client} agent={agent}
+        device={{ deviceId, platform: 'linux', bounds }} nodeId="node-a" onTarget={onTarget} theme="day"/></ThreadClientProvider>)
+    })
+    await show('screen-a')
+    expect(approvalsList).toHaveBeenCalledTimes(1)
+    await show('screen-b')
+    await act(async () => { await flushPromises() })
+    expect(approvalsList).toHaveBeenCalledTimes(2)
+    await act(async () => { finishOld({ items: [approvalA] }); await flushPromises() })
+    expect(host.querySelectorAll('.ln-approval-request')).toHaveLength(0)
+    expect(onTarget).toHaveBeenLastCalledWith(null)
+    expect(host.querySelector('.ln-computer-agent-access > [role="status"]')?.getAttribute('data-state')).toBe('idle')
+  })
+
+  it('explains isolated builtin:desktop separately from the local screen and remote nodes', async () => {
+    const client = {} as ThreadClient
+    const bounds = { x: 0, y: 0, width: 800, height: 600 }
+    const now = Date.now()
+    const port = { list: vi.fn(async () => ({ grants: [], limits: { configured: true, runtimes: ['pi'], piEnabled: true, maxGrantSeconds: 300 } })) } as unknown as ComputerAgentPort
+    const show = async (deviceId: string, nodeId?: string) => act(async () => {
+      root.render(<ThreadClientProvider client={client}><ComputerAgentAccess port={port} client={client} agent={agent}
+        device={{ deviceId, platform: 'linux', bounds }} nodeId={nodeId} theme="day"/></ThreadClientProvider>)
+    })
+    await show('builtin:desktop')
+    await act(async () => { await flushPromises() })
+    expect(host.textContent).toContain('本次授权只操作云桌面，不移动本机鼠标和键盘')
+    expect(host.textContent).toContain('builtin:desktop 云桌面授权分开')
+    expect(host.textContent).not.toContain('当前电脑不支持后台操作')
+    await show('local-screen')
+    await act(async () => { await flushPromises() })
+    expect(host.textContent).toContain('当前电脑不支持后台操作')
+    expect(host.textContent).toContain('本机授权与 builtin:desktop 云桌面授权分开')
+    expect(host.textContent).not.toContain('本次授权只操作云桌面')
+    // A remote node reusing the string is not the isolated built-in desktop.
+    await show('builtin:desktop', 'node-a')
+    await act(async () => { await flushPromises() })
+    expect(host.textContent).not.toContain('不移动本机鼠标')
+    expect(host.textContent).toContain('不同设备与 builtin:desktop 云桌面的授权分开')
+  })
+
+  it('requires both approval and grant deadlines to be live before showing a card', async () => {
+    const client = {} as ThreadClient
+    const bounds = { x: 0, y: 0, width: 800, height: 600 }
+    const now = Date.now()
+    const device = { deviceId: 'screen', platform: 'linux', bounds }
+    const grant = { assistantId: 'solo', deviceId: 'screen', nodeId: 'node-a', grantId: 'g',
+      serverId: null, scope: 'control', state: 'active', expiresAt: now + 60_000, validForSeconds: 60 }
+    const approval = { approvalId: 'pa', assistantId: 'solo', grantId: 'g', nodeId: 'node-a', digest: 'a'.repeat(64),
+      tool: 'computer.input', summary: '有效操作', status: 'pending', createdAt: now, expiresAt: now + 60_000 }
+    const decideApproval = vi.fn()
+    const show = async (grants: unknown[], items: unknown[]) => {
+      const port = { approvalsList: vi.fn(async () => ({ items })), decideApproval,
+        list: vi.fn(async () => ({ grants, limits: { configured: true, runtimes: ['pi'], piEnabled: true } })) } as unknown as ComputerAgentPort
+      await act(async () => {
+        root.render(<ThreadClientProvider client={client}><ComputerAgentAccess port={port} client={client} agent={agent}
+          device={device} nodeId="node-a" theme="day"/></ThreadClientProvider>)
+      })
+      await act(async () => { await flushPromises() })
+    }
+    const onTarget = vi.fn()
+    await show([grant], [approval])
+    expect(host.querySelectorAll('.ln-approval-request')).toHaveLength(1)
+    expect(host.querySelector('.ln-approval-request')?.textContent).toContain('有效操作')
+    // Grant still has 60s, but the approval's own deadline is zero or past: never shown.
+    await show([grant], [{ ...approval, approvalId: 'zero', expiresAt: 0 }, { ...approval, approvalId: 'past', expiresAt: now - 1, summary: '过期操作' }])
+    expect(host.querySelectorAll('.ln-approval-request')).toHaveLength(0)
+    expect(host.textContent).not.toContain('有效操作')
+    expect(host.textContent).not.toContain('过期操作')
+    expect(decideApproval).not.toHaveBeenCalled()
+    // Approval is live, but its grant has expired or been revoked: never shown either.
+    await show([{ ...grant, expiresAt: now - 1 }], [approval])
+    expect(host.querySelectorAll('.ln-approval-request')).toHaveLength(0)
+    await show([{ ...grant, state: 'revoked' }], [approval])
+    expect(host.querySelectorAll('.ln-approval-request')).toHaveLength(0)
+    expect(onTarget).toHaveBeenLastCalledWith(null)
+  })
+
+  it('revalidates approval and grant deadlines at click time, even before the next clock tick', async () => {
+    const client = {} as ThreadClient
+    const bounds = { x: 0, y: 0, width: 800, height: 600 }
+    const now = Date.now()
+    const device = { deviceId: 'screen', platform: 'linux', bounds }
+    const grant = { assistantId: 'solo', deviceId: 'screen', nodeId: 'node-a', grantId: 'g',
+      serverId: null, scope: 'control', state: 'active', expiresAt: now + 60_000, validForSeconds: 60 }
+    const approval = { approvalId: 'pa', assistantId: 'solo', grantId: 'g', nodeId: 'node-a', digest: 'a'.repeat(64),
+      tool: 'computer.input', summary: '即将过期操作', status: 'pending', createdAt: now, expiresAt: now + 500 }
+    const decideApproval = vi.fn().mockResolvedValue({ approvalId: 'pa', status: 'approved' })
+    const port = { approvalsList: vi.fn(async () => ({ items: [approval] })), decideApproval,
+      list: vi.fn(async () => ({ grants: [grant], limits: { configured: true, runtimes: ['pi'], piEnabled: true } })) } as unknown as ComputerAgentPort
+    const onTarget = vi.fn()
+    await act(async () => {
+      root.render(<ThreadClientProvider client={client}><ComputerAgentAccess port={port} client={client} agent={agent}
+        device={device} nodeId="node-a" onTarget={onTarget} theme="day"/></ThreadClientProvider>)
+    })
+    await act(async () => { await flushPromises() })
+    expect(host.querySelectorAll('.ln-approval-request')).toHaveLength(1)
+    expect(onTarget).toHaveBeenLastCalledWith(approval)
+    // 600ms passes: the approval is expired, but the 1s render clock has not ticked yet,
+    // so the card is still on screen. Clicking it must revalidate and send nothing.
+    await act(async () => { vi.advanceTimersByTime(600) })
+    const allow = [...host.querySelectorAll<HTMLButtonElement>('.ln-approval-request button')].find(button => button.textContent === '允许这一步')!
+    await act(async () => { allow.click(); await flushPromises() })
+    expect(decideApproval).not.toHaveBeenCalled()
+    await act(async () => { vi.advanceTimersByTime(400) })
+    expect(host.querySelectorAll('.ln-approval-request')).toHaveLength(0)
     expect(onTarget).toHaveBeenLastCalledWith(null)
   })
 })
