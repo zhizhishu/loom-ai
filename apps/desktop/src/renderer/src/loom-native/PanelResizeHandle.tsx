@@ -58,6 +58,7 @@ export function PanelResizeHandle({ side, frame, widths, sidebarOpen, inspectorO
   const keyboard = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
     event.preventDefault()
+    if (frame.current?.classList.contains('ln-is-resizing')) return
     const value = widths[side] + (side === 'sidebar' ? 1 : -1) * (event.key === 'ArrowRight' ? 24 : -24)
     const next = update(value)
     if (next !== undefined) onResize(side, next)
