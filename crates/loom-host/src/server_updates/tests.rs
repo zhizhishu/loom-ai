@@ -495,6 +495,8 @@ enum AssetReply {
     ChangedObject,
     Tampered,
     Oversize,
+    EofShortNoLength,
+    ResumeThenEof,
 }
 
 #[cfg(unix)]
@@ -587,7 +589,12 @@ async fn spawn_fake_update_server(
                 asset_requests += 1;
                 recorded.lock().unwrap().push(range.clone());
                 if asset_requests == 1 {
-                    let head = test_response_head("200 OK", bytes.len(), VALIDATORS);
+                    let head = match reply {
+                        AssetReply::EofShortNoLength => {
+                            format!("HTTP/1.1 200 OK\r\n{VALIDATORS}Connection: close\r\n\r\n")
+                        }
+                        _ => test_response_head("200 OK", bytes.len(), VALIDATORS),
+                    };
                     socket.write_all(head.as_bytes()).await.unwrap();
                     socket.write_all(&bytes[..break_at]).await.unwrap();
                     let _ = socket.flush().await;
@@ -669,6 +676,20 @@ async fn spawn_fake_update_server(
                             body,
                         )
                     }
+                    AssetReply::EofShortNoLength | AssetReply::ResumeThenEof => (
+                        test_response_head(
+                            "206 Partial Content",
+                            rest.len(),
+                            &format!(
+                                "Content-Range: bytes {break_at}-{last}/{total}\r\n{VALIDATORS}"
+                            ),
+                        ),
+                        if matches!(reply, AssetReply::ResumeThenEof) {
+                            rest[..rest.len() / 2].to_vec()
+                        } else {
+                            rest.to_vec()
+                        },
+                    ),
                 };
                 socket.write_all(head.as_bytes()).await.unwrap();
                 socket.write_all(&body).await.unwrap();
@@ -708,6 +729,46 @@ async fn interrupted_download_resumes_one_bounded_range_and_verifies_full_checks
     let fixture = make_resume_fixture(version);
     let break_at = (fixture.bytes.len() / 2).max(1);
     let server = spawn_fake_update_server(&fixture, break_at, AssetReply::Resume).await;
+    let mut updates = ServerUpdates::new(&fixture.data, vec![]).unwrap();
+    attach_update_server(&mut updates, &fixture, &server.origin);
+    updates.call(UpdateRequest::Check {}).await.unwrap();
+    wait_status(&updates, "available").await;
+    updates
+        .call(UpdateRequest::Download {
+            version: version.into(),
+        })
+        .await
+        .unwrap();
+    wait_status(&updates, "ready_to_install").await;
+    let requests = server.ranges.lock().unwrap().clone();
+    assert_eq!(requests.len(), 2, "only one bounded resume request is made");
+    assert_eq!(requests[0], None);
+    assert_eq!(
+        requests[1],
+        Some(format!("bytes={break_at}-{}", fixture.bytes.len() - 1))
+    );
+    let staged: Vec<_> = fs::read_dir(fixture.data.join("updates"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    assert_eq!(staged.len(), 1);
+    assert_eq!(
+        fs::read(staged[0].join(&fixture.asset)).unwrap(),
+        fixture.bytes
+    );
+    assert_eq!(updates.snapshot()["downloadPercent"], 100.0);
+    server.task.abort();
+    drop(updates);
+    fs::remove_dir_all(&fixture.fixture).unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn no_content_length_eof_short_packet_resumes_and_verifies_full_checksum() {
+    let version = "999.0.0";
+    let fixture = make_resume_fixture(version);
+    let break_at = (fixture.bytes.len() / 2).max(1);
+    let server = spawn_fake_update_server(&fixture, break_at, AssetReply::EofShortNoLength).await;
     let mut updates = ServerUpdates::new(&fixture.data, vec![]).unwrap();
     attach_update_server(&mut updates, &fixture, &server.origin);
     updates.call(UpdateRequest::Check {}).await.unwrap();
@@ -787,6 +848,7 @@ async fn bad_resume_checksum_range_object_and_oversize_never_install_or_retry() 
         ("wrong range", AssetReply::BadRange),
         ("changed object", AssetReply::ChangedObject),
         ("oversize", AssetReply::Oversize),
+        ("second interruption", AssetReply::ResumeThenEof),
     ] {
         let version = "999.0.0";
         let fixture = make_resume_fixture(version);

@@ -132,7 +132,7 @@ impl ServerUpdates {
                 } else {
                     "invalid_release"
                 };
-                tracing::warn!("Server update check failed: {error}");
+                tracing::warn!("Server update check failed: {reason}");
                 service.failure("check", reason);
             }
         });
@@ -272,70 +272,68 @@ impl ServerUpdates {
                         file.write_all(&bytes).await?;
                         hash.update(&bytes);
                         self.record_download_progress(total, release.size, start);
+                        continue;
                     }
-                    Ok(None) => break,
-                    Err(_) => {
-                        tracing::warn!("Server update transfer interrupted");
-                        if total == release.size {
-                            break;
-                        }
+                    Ok(None) => {}
+                    Err(_) => tracing::warn!("Server update transfer interrupted"),
+                }
+                if total == release.size {
+                    break;
+                }
+                ensure!(
+                    total > 0 && total < release.size,
+                    "archive transfer interrupted"
+                );
+                ensure!(!retried, "archive transfer interrupted after resume");
+                retried = true;
+                file.flush().await?;
+                let resumed = client
+                    .get(&url)
+                    .header(
+                        reqwest::header::RANGE,
+                        format!("bytes={}-{}", total, release.size - 1),
+                    )
+                    .send()
+                    .await?;
+                ensure!(
+                    trusted_transport(resumed.url()),
+                    "untrusted archive transport"
+                );
+                if resumed.status() == reqwest::StatusCode::PARTIAL_CONTENT {
+                    let range = resumed
+                        .headers()
+                        .get(reqwest::header::CONTENT_RANGE)
+                        .and_then(|value| value.to_str().ok())
+                        .and_then(parse_content_range)
+                        .context("invalid content range")?;
+                    ensure!(
+                        range == (total, release.size - 1, release.size),
+                        "unexpected content range"
+                    );
+                    if let Some(length) = resumed.content_length() {
                         ensure!(
-                            total > 0 && total < release.size,
-                            "archive transfer interrupted"
+                            length == release.size - total,
+                            "archive range length mismatch"
                         );
-                        ensure!(!retried, "archive transfer interrupted after resume");
-                        retried = true;
-                        file.flush().await?;
-                        let resumed = client
-                            .get(&url)
-                            .header(
-                                reqwest::header::RANGE,
-                                format!("bytes={}-{}", total, release.size - 1),
-                            )
-                            .send()
-                            .await?;
-                        ensure!(
-                            trusted_transport(resumed.url()),
-                            "untrusted archive transport"
-                        );
-                        if resumed.status() == reqwest::StatusCode::PARTIAL_CONTENT {
-                            let range = resumed
-                                .headers()
-                                .get(reqwest::header::CONTENT_RANGE)
-                                .and_then(|value| value.to_str().ok())
-                                .and_then(parse_content_range)
-                                .context("invalid content range")?;
-                            ensure!(
-                                range == (total, release.size - 1, release.size),
-                                "unexpected content range"
-                            );
-                            if let Some(length) = resumed.content_length() {
-                                ensure!(
-                                    length == release.size - total,
-                                    "archive range length mismatch"
-                                );
-                            }
-                            ensure!(
-                                validators.matches(resumed.headers()),
-                                "archive object changed"
-                            );
-                            file.seek(std::io::SeekFrom::Start(total)).await?;
-                            response = resumed;
-                        } else if resumed.status() == reqwest::StatusCode::OK {
-                            if let Some(length) = resumed.content_length() {
-                                ensure!(length == release.size, "archive length mismatch");
-                            }
-                            file.set_len(0).await?;
-                            file.seek(std::io::SeekFrom::Start(0)).await?;
-                            hash = Sha256::new();
-                            total = 0;
-                            start = Instant::now();
-                            self.record_download_progress(0, release.size, start);
-                            response = resumed;
-                        } else {
-                            bail!("unexpected archive resume status {}", resumed.status());
-                        }
                     }
+                    ensure!(
+                        validators.matches(resumed.headers()),
+                        "archive object changed"
+                    );
+                    response = resumed;
+                } else if resumed.status() == reqwest::StatusCode::OK {
+                    if let Some(length) = resumed.content_length() {
+                        ensure!(length == release.size, "archive length mismatch");
+                    }
+                    file.set_len(0).await?;
+                    file.seek(std::io::SeekFrom::Start(0)).await?;
+                    hash = Sha256::new();
+                    total = 0;
+                    start = Instant::now();
+                    self.record_download_progress(0, release.size, start);
+                    response = resumed;
+                } else {
+                    bail!("unexpected archive resume status {}", resumed.status());
                 }
             }
             file.sync_all().await?;
@@ -440,8 +438,8 @@ impl UpdateHost for ServerUpdates {
                     state.snapshot["totalBytes"] = json!(release.size);
                     let service = self.clone();
                     tokio::spawn(async move {
-                        if let Err(error) = service.download(release).await {
-                            tracing::warn!("Server update download failed: {error}");
+                        if service.download(release).await.is_err() {
+                            tracing::warn!("Server update download failed");
                             service.failure("download", "download_failed");
                         }
                     });
