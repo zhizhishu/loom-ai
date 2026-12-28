@@ -5,7 +5,7 @@ export async function run(command, args, cwd) {
   await new Promise((resolveRun, rejectRun) => {
     const child = spawn(command, args, { cwd, stdio: ['ignore', 'ignore', 'pipe'] })
     const stderr = []
-    child.stderr.on('data', (chunk) => stderr.push(String(chunk)))
+    child.stderr.setEncoding('utf8').on('data', (chunk) => stderr.push(chunk))
     child.once('error', rejectRun)
     child.once('close', (code) => code === 0
       ? resolveRun()
@@ -19,8 +19,8 @@ export async function runCapture(command, args, cwd) {
     const child = spawn(command, args, { cwd, stdio: ['ignore', 'pipe', 'pipe'] })
     const stdout = []
     const stderr = []
-    child.stdout.on('data', (chunk) => stdout.push(String(chunk)))
-    child.stderr.on('data', (chunk) => stderr.push(String(chunk)))
+    child.stdout.setEncoding('utf8').on('data', (chunk) => stdout.push(chunk))
+    child.stderr.setEncoding('utf8').on('data', (chunk) => stderr.push(chunk))
     child.once('error', rejectRun)
     child.once('close', (code) => code === 0
       ? resolveRun(stdout.join(''))

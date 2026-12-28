@@ -11,8 +11,8 @@ function runProcess(command, args, { input } = {}) {
     })
     const stdout = []
     const stderr = []
-    child.stdout.on('data', (chunk) => stdout.push(String(chunk)))
-    child.stderr.on('data', (chunk) => stderr.push(String(chunk)))
+    child.stdout.setEncoding('utf8').on('data', (chunk) => stdout.push(chunk))
+    child.stderr.setEncoding('utf8').on('data', (chunk) => stderr.push(chunk))
     child.once('error', rejectRun)
     child.once('close', (code, signal) => {
       if (code === 0) resolveRun(stdout.join(''))
