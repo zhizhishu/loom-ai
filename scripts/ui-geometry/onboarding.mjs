@@ -1,5 +1,5 @@
 // Evaluated in the fixture document. All areas and hit tests use viewport CSS pixels.
-export function measureOnboarding(width, height, theme) {
+export function measureOnboarding(width, height, theme, expanded = false) {
   const q = s => document.querySelector(s)
   const viewport = window.visualViewport
   if (Math.abs(viewport.width-width) > 0.5 || Math.abs(viewport.height-height) > 0.5 || q('.ln-app')?.dataset.theme !== theme)
@@ -20,13 +20,17 @@ export function measureOnboarding(width, height, theme) {
   }
   const shown = el => el?.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}) && area(visibleBox(el)) > 0
   const hits = (el,x,y) => el.contains(document.elementFromPoint(x,y))
-  const guide=q('.ln-setup-checklist'), transcript=q('.ln-transcript')
-  if (!shown(guide) || !shown(transcript)) throw Error('G9: first-visit checklist or transcript not rendered')
+  const guide=q('.ln-setup-checklist'), header=q('.ln-chat-header'), transcript=q('.ln-transcript')
+  if (!shown(guide) || !shown(header) || !shown(transcript)) throw Error('G9: missing checklist, chat header or transcript')
   const guideBox=visibleBox(guide), transcriptBox=visibleBox(transcript)
   const transcriptArea=area(transcriptBox), coveredArea=area(intersect(guideBox,transcriptBox))
   // Phones start with the guide folded into a single compact bar so it never crowds the composer.
   const guideInitialHeight=rect(guide).height, compactHeightLimit=72
-  const initialHeightOk=width>767 || guideInitialHeight<=compactHeightLimit
+  const initialHeightOk=expanded || guideInitialHeight<=compactHeightLimit
+  const toggle=guide.querySelector('.ln-setup-toggle')
+  if (!shown(toggle) || toggle.getAttribute('aria-expanded') !== String(expanded) || !!shown(guide.querySelector('ol')) !== expanded)
+    throw Error('G9: incorrect checklist expansion state')
+  const headerOverlap=area(intersect(guideBox,visibleBox(header)))
 
   const input=q('.ln-composer textarea'), close=guide.querySelector('header button[aria-label="关闭引导"]')
   const inputRect=input && rect(input), closeRect=close && rect(close)
@@ -51,16 +55,18 @@ export function measureOnboarding(width, height, theme) {
   const targetWidth=hitSpan(true), targetHeight=hitSpan(false)
   const pageWidth=document.scrollingElement.scrollWidth, layoutWidth=document.documentElement.clientWidth
   const observations={
+    header:{checklistOverlapPx2:headerOverlap},
     transcript:{visibleAreaPx2:transcriptArea,checklistOverlapPx2:coveredArea,coveredPercent:100*coveredArea/transcriptArea},
     input:{fullyInView:inputFullyInView,checklistOverlapPx2:inputGuideOverlap,hitTestsPassed:inputHits,unobscured:inputUnobscured},
     close:{visible:closeVisible,clickable:closeClickable,boxWidth:closeRect?.width ?? 0,boxHeight:closeRect?.height ?? 0,
       targetWidth,targetHeight,targetAtLeast44:targetWidth>=44 && targetHeight>=44},
-    checklist:{initialHeightPx:guideInitialHeight,compactHeightLimitPx:compactHeightLimit,initialHeightOk},
+    checklist:{expanded,initialHeightPx:guideInitialHeight,compactHeightLimitPx:compactHeightLimit,initialHeightOk},
     page:{scrollWidth:pageWidth,layoutWidth,viewportWidth:viewport.width,viewportHeight:viewport.height,horizontalOverflow:pageWidth>Math.min(width,layoutWidth)}
   }
   const failures=[]
   if (!inputUnobscured) failures.push({rule:'G9',target:'composer-input',actual:observations.input})
-  if (!closeClickable) failures.push({rule:'G9',target:'dismiss-button',actual:observations.close})
+  if (headerOverlap || coveredArea) failures.push({rule:'G9',target:'checklist-over-chat',actual:{headerOverlap,coveredArea}})
+  if (!observations.close.targetAtLeast44) failures.push({rule:'G9',target:'dismiss-button',actual:observations.close})
   if (!initialHeightOk) failures.push({rule:'G9',target:'checklist-initial-height',actual:observations.checklist})
   if (observations.page.horizontalOverflow) failures.push({rule:'G9',target:'document-width',actual:observations.page})
   return {observations,failures}

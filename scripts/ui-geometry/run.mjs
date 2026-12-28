@@ -10,7 +10,7 @@ const root = resolve(import.meta.dirname, '../..'), args = process.argv.slice(2)
 const assertions = { G1:'CJK wrapping (L4)', G2:'clipping / frame width (L4)', G3:'left edges / nested reply (L2,L3)', G4:'avatar top (L3)', G5:'cold overlays (L1,L4)', G6:'mobile overflow / targets (L3,L4)', G7:'navigation-order computed styles (L2)' }
 const liveScene = '1440x900-default-day-cold'
 assertions.G8 = 'live stream failures preserve reads and chat; same-tab reload preserves conversation rows'
-assertions.G9 = 'first-visit phone checklist: composer, dismiss target and page width; transcript coverage is informational'
+assertions.G9 = 'compact checklist clears the chat header, transcript and composer, with a 44px dismiss target'
 assertions.G10 = 'single engine, contextual permissions, fullscreen, zoom and remote pointer mapping'
 const controlScenes = [[1440,900], [390,844]]
 const stages = ['chat','profile','history','inspector','review','back','mcp','settings','devices']
@@ -19,7 +19,11 @@ for (const [width,height] of [[1440,900],[1024,768],[820,1180],[390,844],[360,74
   for (const panel of ['default','min']) for (const theme of ['day','night']) for (const order of ['cold','warm'])
     scenes.push({ id: [width+'x'+height,panel,theme,order].join('-'), width, height, panel, theme, order })
 
-const onboardingScenes = scenes.filter(s => [390,360].includes(s.width) && s.panel === 'default' && s.order === 'cold')
+const onboardingScenes = [
+  ...scenes.filter(s => [390,360].includes(s.width) && s.panel === 'default' && s.order === 'cold'),
+  {id:'667x375-landscape', width:667, height:375, theme:'day'},
+  {id:'768x1024-tablet', width:768, height:1024, theme:'night'}
+]
 
 if (args.some(a => !['--list','--capture'].includes(a))) throw Error('Usage: node scripts/ui-geometry/run.mjs [--list | --capture]')
 if (args.includes('--list')) console.log(JSON.stringify({ assertions, stages, oneOffStages: { G8: liveScene, G9: onboardingScenes.map(s => s.id), G10: controlScenes }, scenes }, null, 2))
@@ -175,13 +179,21 @@ async function run() {
         await browser.send('Page.navigate',{url})
         await browser.wait('location.href === '+JSON.stringify(url)+' && !!document.querySelector(\'[data-message-id="answer"] .ln-thinking-toggle\')')
         await settle(row)
-        Object.assign(row, await browser.evaluate('('+measureOnboarding.toString()+')('+[width,height,JSON.stringify(theme)].join(',')+')'))
+        const inspectGuide = expanded => browser.evaluate('('+measureOnboarding.toString()+')('+[width,height,JSON.stringify(theme),expanded].join(',')+')')
+        Object.assign(row, await inspectGuide(false))
+        await browser.capture(join(out,id+'-G9.png'))
+        await click('.ln-setup-toggle')
+        await browser.wait('!!document.querySelector(".ln-setup-checklist ol")')
+        await settle(row)
+        const expanded = await inspectGuide(true)
+        row.expanded = expanded.observations
+        row.failures.push(...expanded.failures.map(f => ({...f,target:'expanded-'+f.target})))
         for (const f of row.failures) {
           f.key = id+'/G9/'+f.target
           found.add(f.key)
         }
         if (browser.errors.length) throw Error(browser.errors.join('\n'))
-        await browser.capture(join(out,id+'-G9.png'))
+        await browser.capture(join(out,id+'-G9-expanded.png'))
       } catch (err) {
         const error = String(err?.stack ?? err)
         report.errors.push({scene:id,stage:'G9',error}); console.error(id+' / G9: '+error.slice(0,350))

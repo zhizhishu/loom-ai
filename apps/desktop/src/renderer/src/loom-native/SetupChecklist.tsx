@@ -26,7 +26,7 @@ const ITEM_DESCRIPTIONS: Partial<Record<SetupChecklistItem, string>> = {
   workspace: '助手读写文件的默认位置'
 }
 
-const COMPACT_QUERY = '(max-width: 767px)'
+const COMPACT_QUERY = '(max-width: 800px)'
 
 /** Narrow windows start with the guide folded into one bar; desktop keeps the full checklist. */
 function useCompactGuide() {
