@@ -40,6 +40,7 @@ export const CANVAS_TEACHING_MAX_STEP_DETAIL = 1000
 export const CANVAS_TEACHING_MAX_NARRATION = 4000
 export const CANVAS_TEACHING_MAX_STEPS = 80
 export const CANVAS_TEACHING_HISTORY_LIMIT = 60
+export const CANVAS_TEACHING_MAX_FAILURE_NOTE = 600
 
 const REDACTED_SECRET = '[已移除敏感信息]'
 const REDACTED_DATA = '[已移除内嵌数据]'
@@ -86,6 +87,27 @@ export interface TeachPreviewEntry {
   kind: 'step' | 'narration'
   title: string
   detail: string
+}
+
+export type TeachTrialOutcome = 'passed' | 'failed'
+
+export interface TeachTrialRecord {
+  status: TeachTrialOutcome
+  /** User-entered failure explanation; sanitized whenever read or exported. */
+  note: string
+}
+
+/** Manual trial-run confirmations bound to one exact draft and board. */
+export interface TeachTrial {
+  boardId: string
+  draftKey: string
+  records: Record<string, TeachTrialRecord>
+}
+
+export interface TeachTrialStepView {
+  stepId: string
+  status: 'pending' | TeachTrialOutcome
+  note: string
 }
 
 export interface TeachDraftInput {
@@ -413,6 +435,90 @@ export function moveTeachStep(history: TeachHistory, stepId: string, direction: 
   })
 }
 
+// ─── Manual trial run (user-confirmed, never auto-executed) ───
+
+function teachDraftFingerprint(draft: TeachDraft): string {
+  return JSON.stringify([
+    draft.boardId,
+    draft.title,
+    draft.description,
+    draft.narration,
+    draft.steps.map(step => [step.id, step.sourceId, step.kind, step.title, step.detail])
+  ])
+}
+
+export function createTeachTrial(draft: TeachDraft): TeachTrial {
+  return {
+    boardId: draft.boardId,
+    draftKey: teachDraftFingerprint(draft),
+    records: {}
+  }
+}
+
+/** A trial stays valid only for the same board and exactly the same draft content. */
+export function isTeachTrialCurrent(draft: TeachDraft, trial: TeachTrial | null | undefined): trial is TeachTrial {
+  if (!trial) return false
+  return trial.boardId === draft.boardId && trial.draftKey === teachDraftFingerprint(draft)
+}
+
+export function recordTeachTrialStep(
+  draft: TeachDraft,
+  trial: TeachTrial | null | undefined,
+  stepId: string,
+  outcome: TeachTrialOutcome,
+  note = ''
+): TeachTrial | null {
+  if (!draft.steps.some(step => step.id === stepId)) return trial ?? null
+  const base = isTeachTrialCurrent(draft, trial) ? trial : createTeachTrial(draft)
+  const record: TeachTrialRecord = outcome === 'failed'
+    ? { status: 'failed', note: typeof note === 'string' ? note.slice(0, CANVAS_TEACHING_MAX_FAILURE_NOTE) : '' }
+    : { status: 'passed', note: '' }
+  return { ...base, records: { ...base.records, [stepId]: record } }
+}
+
+export function setTeachTrialFailureNote(
+  draft: TeachDraft,
+  trial: TeachTrial | null | undefined,
+  stepId: string,
+  note: string
+): TeachTrial | null {
+  if (!isTeachTrialCurrent(draft, trial)) return null
+  const existing = trial.records[stepId]
+  if (!existing || existing.status !== 'failed') return trial
+  const nextNote = typeof note === 'string' ? note.slice(0, CANVAS_TEACHING_MAX_FAILURE_NOTE) : ''
+  if (nextNote === existing.note) return trial
+  return { ...trial, records: { ...trial.records, [stepId]: { ...existing, note: nextNote } } }
+}
+
+/** Roll a failed (or passed) check back to unconfirmed before verifying again. */
+export function reverifyTeachTrialStep(
+  draft: TeachDraft,
+  trial: TeachTrial | null | undefined,
+  stepId: string
+): TeachTrial | null {
+  if (!isTeachTrialCurrent(draft, trial)) return null
+  if (!trial.records[stepId]) return trial
+  const records = { ...trial.records }
+  delete records[stepId]
+  return { ...trial, records }
+}
+
+/** Only draft steps are ever represented; stale or foreign records are ignored. */
+export function teachTrialStepViews(draft: TeachDraft, trial: TeachTrial | null | undefined): TeachTrialStepView[] {
+  const current = isTeachTrialCurrent(draft, trial) ? trial : null
+  return draft.steps.map(step => {
+    const record = current?.records[step.id]
+    if (!record) return { stepId: step.id, status: 'pending', note: '' }
+    return {
+      stepId: step.id,
+      status: record.status,
+      note: record.status === 'failed'
+        ? sanitizeTeachText(record.note, CANVAS_TEACHING_MAX_FAILURE_NOTE)
+        : ''
+    }
+  })
+}
+
 // ─── Preview and export ───
 
 export function teachPreviewEntries(draft: TeachDraft): TeachPreviewEntry[] {
@@ -439,7 +545,7 @@ export function teachSkillSlug(title: string): string {
   return slug || 'canvas-teaching-draft'
 }
 
-export function renderTeachSkillMarkdown(draft: TeachDraft): string {
+export function renderTeachSkillMarkdown(draft: TeachDraft, trial?: TeachTrial | null): string {
   const title = singleLine(sanitizeTeachText(draft.title, CANVAS_TEACHING_MAX_TITLE)) || defaultTeachTitle()
   const description = singleLine(sanitizeTeachText(draft.description, CANVAS_TEACHING_MAX_DESCRIPTION))
     || '从当前画布明确选择的步骤、箭头和口述整理出的可复用技能草稿。'
@@ -477,13 +583,40 @@ export function renderTeachSkillMarkdown(draft: TeachDraft): string {
       if (line.trim()) lines.push(`- ${line}`)
     }
   }
+  const trialCurrent = isTeachTrialCurrent(draft, trial)
+  const trialStale = Boolean(trial) && !trialCurrent
+  const trialViews = teachTrialStepViews(draft, trial)
+  lines.push('', '## 手动试跑核对记录', '')
+  if (trialStale) {
+    lines.push('> 原试跑记录已失效：草稿已修改或画板已切换，以下步骤均未确认。', '')
+  } else if (!trialCurrent || trialViews.every(view => view.status === 'pending')) {
+    lines.push('> 尚未手动试跑：以下步骤均未确认，不代表已通过。', '')
+  } else {
+    lines.push('> 以下仅记录用户手动核对的真实结果；未确认步骤不代表通过，也不是自动执行结果。', '')
+  }
+  if (trialViews.length === 0) {
+    lines.push('- （没有可核对的步骤）')
+  } else {
+    trialViews.forEach((view, index) => {
+      const stepTitle = singleLine(sanitizeTeachText(draft.steps[index]?.title ?? '', CANVAS_TEACHING_MAX_STEP_TITLE)) || '步骤'
+      if (view.status === 'passed') {
+        lines.push(`- 第 ${index + 1} 步 **${stepTitle}**：通过（手动确认）`)
+      } else if (view.status === 'failed') {
+        lines.push(`- 第 ${index + 1} 步 **${stepTitle}**：失败（手动确认）`)
+        const note = singleLine(sanitizeTeachText(view.note, CANVAS_TEACHING_MAX_FAILURE_NOTE))
+        lines.push(`  - 失败说明：${note || '（未填写失败说明）'}`)
+      } else {
+        lines.push(`- 第 ${index + 1} 步 **${stepTitle}**：未确认`)
+      }
+    })
+  }
   lines.push(
     '',
     '## 导出边界',
     '',
     '- 未保存：仅下载 SKILL.md 草稿，不写入技能库。',
     '- 未授予：不授予工具、文件、网络或屏幕权限。',
-    '- 不自动执行：不会自动运行步骤或调用助手。',
+    '- 不自动执行：不会自动运行步骤、执行命令、操作界面或调用助手；试跑记录只来自用户手动确认。',
     '- 不修改助手指令：不会改写助手的系统提示或人设。',
     '- 不隐式录屏、不读取剪贴板、不上传；内容仅来自本次明确选择与输入。'
   )

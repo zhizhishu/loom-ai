@@ -14,18 +14,24 @@ import {
   canvasTeachCandidates,
   canvasTeachImageCount,
   createTeachDraft,
+  createTeachTrial,
   defaultTeachTitle,
+  isTeachTrialCurrent,
   moveTeachStep,
   redoTeachHistory,
   removeTeachCandidate,
+  recordTeachTrialStep,
   removeTeachStep,
   renderTeachSkillMarkdown,
+  reverifyTeachTrialStep,
   sanitizeTeachText,
   setTeachDescription,
   setTeachTitle,
+  setTeachTrialFailureNote,
   startTeachHistory,
   teachPreviewEntries,
   teachSkillSlug,
+  teachTrialStepViews,
   undoTeachHistory,
   updateTeachStep
 } from './canvas-teaching'
@@ -241,3 +247,86 @@ describe('canvas teaching draft, history and export', () => {
 function teachSlugSafe(): boolean {
   return teachSkillSlug('Export Report! 2026') === 'export-report-2026'
 }
+
+describe('canvas teaching manual trial run', () => {
+  it('records real pass/fail, sanitizes failure notes, reverifies, and never fakes success on export', () => {
+    const { board, first, second } = fixture()
+    const candidates = canvasTeachCandidates(board)
+    const draft = createTeachDraft({
+      boardId: board.id,
+      candidates,
+      selectedIds: [`card:${first.id}`, `card:${second.id}`]
+    })
+    const [stepA, stepB] = draft.steps
+    const initial = createTeachTrial(draft)
+    expect(teachTrialStepViews(draft, initial).map(view => view.status)).toEqual(['pending', 'pending'])
+
+    // Unconfirmed export must not claim any step passed.
+    const untouched = renderTeachSkillMarkdown(draft, initial)
+    expect(untouched).toContain('尚未手动试跑')
+    expect(untouched).toContain('第 1 步 **打开设置**：未确认')
+    expect(untouched).not.toContain('：通过')
+
+    let trial = recordTeachTrialStep(draft, initial, stepA.id, 'passed')
+    trial = recordTeachTrialStep(draft, trial, stepB.id, 'failed', '点了按钮没反应 password: hunter2 https://x.test/a?token=q')
+    expect(teachTrialStepViews(draft, trial).map(view => view.status)).toEqual(['passed', 'failed'])
+    const failedNote = teachTrialStepViews(draft, trial)[1].note
+    expect(failedNote).toContain('点了按钮没反应')
+    expect(failedNote).not.toContain('hunter2')
+    expect(failedNote).not.toContain('token=q')
+
+    // Editing a failure note keeps the failed status but stays sanitized.
+    trial = setTeachTrialFailureNote(draft, trial, stepB.id, '仍失败 apiKey=sk-live1234567890')
+    expect(teachTrialStepViews(draft, trial)[1]).toMatchObject({ status: 'failed' })
+    expect(teachTrialStepViews(draft, trial)[1].note).not.toContain('sk-live')
+    // Assigning a failure note to a passed step does not alter it.
+    const unchanged = setTeachTrialFailureNote(draft, trial, stepA.id, '不应记录')
+    expect(unchanged).toBe(trial)
+
+    const markdown = renderTeachSkillMarkdown(draft, trial)
+    expect(markdown).toContain('## 手动试跑核对记录')
+    expect(markdown).toContain('第 1 步 **打开设置**：通过（手动确认）')
+    expect(markdown).toContain('第 2 步 **打开设置**：失败（手动确认）')
+    expect(markdown).toContain('失败说明：仍失败')
+    expect(markdown).not.toContain('sk-live')
+    expect(markdown).toContain('不自动执行：不会自动运行步骤、执行命令、操作界面或调用助手')
+
+    // Re-verify clears the recorded result back to pending.
+    trial = reverifyTeachTrialStep(draft, trial, stepB.id)
+    expect(teachTrialStepViews(draft, trial).map(view => view.status)).toEqual(['passed', 'pending'])
+    const afterReverify = renderTeachSkillMarkdown(draft, trial)
+    expect(afterReverify).toContain('第 2 步 **打开设置**：未确认')
+    expect(afterReverify).not.toContain('失败说明')
+    // Marking a passed step as failed clears any previous note.
+    trial = recordTeachTrialStep(draft, trial, stepA.id, 'failed')
+    expect(teachTrialStepViews(draft, trial)[0]).toEqual({ stepId: stepA.id, status: 'failed', note: '' })
+  })
+
+  it('invalidates manual trial results after any draft edit or board switch and ignores foreign step ids', () => {
+    const { board, first, second } = fixture()
+    const candidates = canvasTeachCandidates(board)
+    let history = startTeachHistory(createTeachDraft({
+      boardId: board.id,
+      candidates,
+      selectedIds: [`card:${first.id}`, `card:${second.id}`]
+    }))
+    const [stepA, stepB] = history.present.steps
+    let trial = recordTeachTrialStep(history.present, null, stepA.id, 'passed')
+    trial = recordTeachTrialStep(history.present, trial, 'missing-step', 'passed')
+    expect(trial && Object.keys(trial.records)).toEqual([stepA.id])
+    expect(isTeachTrialCurrent(history.present, trial)).toBe(true)
+    expect(reverifyTeachTrialStep(history.present, trial, 'missing-step')).toBe(trial)
+
+    history = updateTeachStep(history, stepB.id, { title: '改稿后的第二步' })
+    expect(isTeachTrialCurrent(history.present, trial)).toBe(false)
+    expect(teachTrialStepViews(history.present, trial).map(view => view.status)).toEqual(['pending', 'pending'])
+    const staleDraft = renderTeachSkillMarkdown(history.present, trial)
+    expect(staleDraft).toContain('原试跑记录已失效')
+    expect(staleDraft).not.toContain('：通过')
+    expect(staleDraft).toContain('第 1 步 **打开设置**：未确认')
+
+    const otherBoardDraft = { ...history.present, boardId: 'other-board' }
+    expect(isTeachTrialCurrent(otherBoardDraft, trial)).toBe(false)
+    expect(teachTrialStepViews(otherBoardDraft, trial).map(view => view.status)).toEqual(['pending', 'pending'])
+  })
+})

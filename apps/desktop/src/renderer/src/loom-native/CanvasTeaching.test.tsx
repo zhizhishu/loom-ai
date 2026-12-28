@@ -286,6 +286,87 @@ describe('CanvasTeaching', () => {
     expect(teachingDialog().textContent).toContain('已导出 SKILL.md 草稿')
   })
 
+  it('guides manual trial verification with pass/fail notes and reverify, and exports only real confirmations', async () => {
+    const { board, a, b } = makeBoard()
+    const fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+    const { blobs, downloads } = stubDownloadCapture()
+    await mountTeaching(board, [`card:${a.id}`, `card:${b.id}`])
+    const trialSection = (): HTMLElement => teachingDialog().querySelector<HTMLElement>('[data-testid="canvas-teach-trial"]')!
+    expect(trialSection().textContent).toContain('不是自动运行')
+    expect(teachingDialog().textContent).toContain('已确认 0 / 2 步')
+    expect(trialSection().querySelector('[data-trial-status="pending"]')).not.toBeNull()
+
+    // Without any confirmation, export records both steps as unconfirmed.
+    await click(buttonByLabel('导出 SKILL.md 草稿', teachingDialog()))
+    await click(buttonByText('确认导出', document.querySelector('.ln-confirm-dialog')!))
+    const unconfirmed = await readBlob(blobs[0])
+    expect(unconfirmed).toContain('尚未手动试跑')
+    expect(unconfirmed).toContain('第 1 步 **打开设置**：未确认')
+    expect(unconfirmed).toContain('第 2 步 **打开设置**：未确认')
+    expect(unconfirmed).not.toContain('：通过')
+
+    await click(buttonByLabel('第 1 步标记通过', teachingDialog()))
+    await click(buttonByLabel('第 2 步标记失败', teachingDialog()))
+    expect(trialSection().textContent).toContain('已确认 2 / 2 步')
+    expect(buttonByLabel('第 1 步标记通过', teachingDialog()).getAttribute('aria-pressed')).toBe('true')
+    const note = teachingDialog().querySelector<HTMLTextAreaElement>('textarea[aria-label="第 2 步失败说明"]')!
+    expect(note).not.toBeNull()
+    await typeInto(note, '点击无响应 password: hunter2 https://x.test/a?token=q')
+    expect(teachingDialog().querySelector<HTMLTextAreaElement>('textarea[aria-label="第 2 步失败说明"]')!.value).toContain('点击无响应')
+
+    await click(buttonByLabel('导出 SKILL.md 草稿', teachingDialog()))
+    await click(buttonByText('确认导出', document.querySelector('.ln-confirm-dialog')!))
+    expect(downloads).toHaveLength(2)
+    const confirmed = await readBlob(blobs[1])
+    expect(confirmed).toContain('第 1 步 **打开设置**：通过（手动确认）')
+    expect(confirmed).toContain('第 2 步 **打开设置**：失败（手动确认）')
+    expect(confirmed).toContain('失败说明：点击无响应')
+    expect(confirmed).not.toContain('hunter2')
+    expect(confirmed).not.toContain('token=q')
+    expect(confirmed).toContain('不自动执行')
+    expect(fetchMock).not.toHaveBeenCalled()
+
+    // Re-verify clears the failure record and its note.
+    await click(buttonByLabel('第 2 步重新验证', teachingDialog()))
+    expect(trialSection().textContent).toContain('已确认 1 / 2 步')
+    expect(teachingDialog().querySelector('textarea[aria-label="第 2 步失败说明"]')).toBeNull()
+    expect(trialSection().querySelector('[data-teach-trial-step]')?.getAttribute('data-trial-status')).toBe('passed')
+  })
+
+  it('invalidates manual trial results when the draft is edited or the board switches', async () => {
+    const { board, a, b } = makeBoard()
+    const { blobs } = stubDownloadCapture()
+    await mountTeaching(board, [`card:${a.id}`, `card:${b.id}`])
+    await click(buttonByLabel('第 1 步标记通过', teachingDialog()))
+    await click(buttonByLabel('第 2 步标记失败', teachingDialog()))
+    expect(teachingDialog().textContent).toContain('已确认 2 / 2 步')
+
+    await typeInto(teachingDialog().querySelector<HTMLInputElement>('[data-teach-step] input')!, '改稿后的第一步')
+    expect(teachingDialog().textContent).toContain('已确认 0 / 2 步')
+    expect(teachingDialog().querySelector('[data-trial-status="passed"]')).toBeNull()
+    expect(teachingDialog().querySelector('[data-trial-status="failed"]')).toBeNull()
+    await click(buttonByLabel('第 1 步标记通过', teachingDialog()))
+    expect(teachingDialog().textContent).toContain('已确认 1 / 2 步')
+
+    const other = createBoard('新画板')
+    const otherNote = createNoteCard({ x: 0, y: 0, title: '新画板步骤', text: '新的内容' })
+    other.cards.push(otherNote)
+    await rerenderTeaching(other)
+    expect(teachingDialog().textContent).toContain('已确认 0 / 0 步')
+    expect(teachingDialog().querySelector('[data-trial-status]')).toBeNull()
+
+    await click(teachingDialog().querySelector(`[data-teach-candidate="card:${otherNote.id}"]`))
+    await click(buttonByLabel('第 1 步标记失败', teachingDialog()))
+    await click(buttonByLabel('导出 SKILL.md 草稿', teachingDialog()))
+    await click(buttonByText('确认导出', document.querySelector('.ln-confirm-dialog')!))
+    const markdown = await readBlob(blobs[0])
+    expect(markdown).toContain('第 1 步 **新画板步骤**：失败（手动确认）')
+    expect(markdown).toContain('失败说明：（未填写失败说明）')
+    expect(markdown).not.toContain('：通过')
+    expect(markdown).not.toContain('打开设置')
+  })
+
   it('opens from the canvas dock and isolates the draft when switching boards', async () => {
     const client = { calls: [] as unknown[], request: async () => { throw new Error('unused') } }
     const environment = { client } as unknown as Pick<BusinessEnvironment, 'client'>

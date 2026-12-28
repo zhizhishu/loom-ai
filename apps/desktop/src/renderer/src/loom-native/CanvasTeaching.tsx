@@ -16,20 +16,26 @@ import {
   canvasTeachCandidates,
   canvasTeachImageCount,
   createTeachDraft,
+  isTeachTrialCurrent,
   moveTeachStep,
   redoTeachHistory,
   removeTeachCandidate,
   removeTeachStep,
   renderTeachSkillMarkdown,
+  recordTeachTrialStep,
+  reverifyTeachTrialStep,
   setTeachDescription,
+  setTeachTrialFailureNote,
   setTeachNarration,
   setTeachTitle,
   startTeachHistory,
   teachPreviewEntries,
+  teachTrialStepViews,
   undoTeachHistory,
   updateTeachStep,
   type TeachCandidate,
-  type TeachHistory
+  type TeachHistory,
+  type TeachTrial
 } from './canvas-teaching'
 
 /**
@@ -79,6 +85,7 @@ export function CanvasTeaching({ open, theme, board, initialSelectedIds, onClose
   const [previewIndex, setPreviewIndex] = useState(0)
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
+  const [trial, setTrial] = useState<TeachTrial | null>(null)
   const boardIdRef = useRef(board.id)
 
   useEffect(() => {
@@ -88,6 +95,7 @@ export function CanvasTeaching({ open, theme, board, initialSelectedIds, onClose
     setPreviewIndex(0)
     setConfirmOpen(false)
     setNotice(null)
+    setTrial(null)
   }, [board.id, initialDraft])
 
   const activeHistory = history.present.boardId === board.id ? history : startTeachHistory(initialDraft)
@@ -95,6 +103,13 @@ export function CanvasTeaching({ open, theme, board, initialSelectedIds, onClose
     setHistory(previous => mutate(previous.present.boardId === board.id ? previous : startTeachHistory(initialDraft)))
   }
   const draft = activeHistory.present
+  // Any draft edit (including step changes) invalidates manual trial confirmations.
+  useEffect(() => {
+    setTrial(null)
+  }, [draft])
+  const trialCurrent = isTeachTrialCurrent(draft, trial)
+  const trialViews = useMemo(() => teachTrialStepViews(draft, trial), [draft, trial])
+  const trialConfirmed = trialViews.filter(view => view.status !== 'pending').length
   const previewEntries = useMemo(() => teachPreviewEntries(draft), [draft])
   const safePreviewIndex = previewEntries.length === 0 ? 0 : Math.min(previewIndex, previewEntries.length - 1)
   const previewEntry = previewEntries[safePreviewIndex] ?? null
@@ -110,9 +125,9 @@ export function CanvasTeaching({ open, theme, board, initialSelectedIds, onClose
       setConfirmOpen(false)
       return
     }
-    downloadSkillMarkdown(renderTeachSkillMarkdown(draft))
+    downloadSkillMarkdown(renderTeachSkillMarkdown(draft, trial))
     setConfirmOpen(false)
-    setNotice(t('已导出 SKILL.md 草稿：未保存到技能库，未授予权限，也不会自动执行。'))
+    setNotice(t('已导出 SKILL.md 草稿及手动试跑核对记录：未保存到技能库，未授予权限，也不会自动执行。'))
   }
 
   if (!open) return null
@@ -271,6 +286,56 @@ export function CanvasTeaching({ open, theme, board, initialSelectedIds, onClose
           </div>
         </fieldset>
 
+        <fieldset className="ln-canvas-ai-section" data-testid="canvas-teach-trial">
+          <legend>{t('手动试跑（真实引导）')}</legend>
+          <p className="ln-canvas-ai-hint" role="note">{t('不是自动运行：不会执行命令、操作界面或上传。请你在外部自行照步骤操作，再逐步核对并确认通过或失败。')}</p>
+          <p className="ln-canvas-ai-hint">{t('已确认 {0} / {1} 步；改稿或切换画板后，已记录的试跑结果会失效并需重新验证。', trialConfirmed, trialViews.length)}</p>
+          {trialViews.length === 0 && <p className="ln-canvas-ai-hint">{t('还没有可试跑的步骤。')}</p>}
+          {draft.steps.map((step, index) => {
+            const view = trialViews[index] ?? { stepId: step.id, status: 'pending' as const, note: '' }
+            const statusLabel = view.status === 'passed' ? t('已通过') : view.status === 'failed' ? t('未通过') : t('待确认')
+            return <fieldset key={step.id} className="ln-canvas-ai-section" data-teach-trial-step={step.id} data-trial-status={view.status}>
+              <legend>{t('第 {0} 步试跑：{1}', index + 1, statusLabel)}</legend>
+              <p className="ln-canvas-ai-hint"><strong>{step.title}</strong>{step.detail ? ` — ${step.detail}` : ''}</p>
+              <div className="ln-canvas-form-actions">
+                <button
+                  type="button"
+                  className="ln-canvas-quiet"
+                  aria-label={uiAttribute('第 {0} 步标记通过', index + 1)}
+                  aria-pressed={view.status === 'passed'}
+                  onClick={() => setTrial(previous => recordTeachTrialStep(draft, previous, step.id, 'passed'))}
+                >{t('标记通过')}</button>
+                <button
+                  type="button"
+                  className="ln-canvas-quiet"
+                  aria-label={uiAttribute('第 {0} 步标记失败', index + 1)}
+                  aria-pressed={view.status === 'failed'}
+                  onClick={() => setTrial(previous => recordTeachTrialStep(draft, previous, step.id, 'failed', view.note))}
+                >{t('标记失败')}</button>
+                <button
+                  type="button"
+                  className="ln-canvas-quiet"
+                  disabled={view.status === 'pending'}
+                  aria-label={uiAttribute('第 {0} 步重新验证', index + 1)}
+                  onClick={() => setTrial(previous => reverifyTeachTrialStep(draft, previous, step.id))}
+                >{t('重新验证')}</button>
+              </div>
+              {view.status === 'failed' && <label className="ln-canvas-field">
+                <span>{t('失败说明')}</span>
+                <textarea
+                  aria-label={t('第 {0} 步失败说明', index + 1)}
+                  value={view.note}
+                  maxLength={600}
+                  rows={2}
+                  placeholder={uiAttribute('记录你看到的实际失败情况…')}
+                  onChange={event => setTrial(previous => setTeachTrialFailureNote(draft, previous, step.id, event.target.value))}
+                />
+              </label>}
+            </fieldset>
+          })}
+          {trial && !trialCurrent && <p className="ln-canvas-ai-hint" role="alert">{t('试跑记录已失效：请重新逐步核对。')}</p>}
+        </fieldset>
+
         {notice && <p className="ln-canvas-ai-hint" role="status" aria-live="polite">{notice}</p>}
         <footer className="ln-canvas-form-actions">
           <button type="button" className="ln-canvas-quiet" onClick={onClose}>{t('关闭')}</button>
@@ -288,7 +353,7 @@ export function CanvasTeaching({ open, theme, board, initialSelectedIds, onClose
       open={confirmOpen}
       theme={theme}
       title={t('确认导出 SKILL.md 草稿')}
-      description={t('只会下载这份草稿：不保存到技能库、不授予权限、不会自动执行，也不包含图片或整板内容。')}
+      description={t('只会下载这份草稿及实际手动确认的试跑核对记录（未确认或已失效的步骤会如实标注）：不保存到技能库、不授予权限、不会自动执行，也不包含图片或整板内容。')}
       confirmLabel={t('确认导出')}
       cancelLabel={t('取消')}
       onCancel={() => setConfirmOpen(false)}
