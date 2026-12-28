@@ -37,11 +37,15 @@ import {
   definitionFrom,
   draftFrom,
   emptyDraft,
+  presetRuleSummary,
   scheduleFromDraft,
   schedulePreviewExpression,
   scheduleSummary,
+  selectPreset,
   toggleNotifyChannel,
-  type AutomationDraft
+  toggleWeekdaySelection,
+  type AutomationDraft,
+  type AutomationPreset
 } from './automation-draft'
 
 /** One explicit trigger result; `threadId` is the new run thread when started. */
@@ -149,7 +153,10 @@ function NextRunsPreview({ draft, service, paused }: {
   let content: ReactNode
   if ('missing' in schedule) {
     content = schedule.missing === 'cron' ? t(CRON_PROBLEM)
-      : schedule.missing === 'date' ? t('请选择日期') : t('请选择时间')
+      : schedule.missing === 'date' ? t('请选择日期')
+      : schedule.missing === 'day' ? t('请选择每月第几日')
+      : schedule.missing === 'weekday' ? t('请选择星期')
+      : t('请选择时间')
   } else if (preview === null) {
     content = t('正在确认运行时间…')
   } else if (preview === 'unavailable') {
@@ -167,6 +174,7 @@ function NextRunsPreview({ draft, service, paused }: {
 
   return <section className="ln-automation-preview" aria-label={t('接下来 5 次运行')}>
     <h3>{t('接下来 5 次运行')}</h3>
+    <small data-schedule-rule>{presetRuleSummary(draft)}</small>
     <small>{paused ? t('任务已停用，预览按运行设备的当地时间显示') : t('按运行任务的设备时间显示')}</small>
     <div role="status">{content}</div>
   </section>
@@ -404,6 +412,8 @@ export function AutomationWorkspace({ environment, agents, theme, onOpenThread, 
     directory: '请选择工作目录',
     time: '请选择时间',
     date: '请选择日期',
+    day: '请选择每月第几日',
+    weekday: '请选择星期',
     cron: CRON_PROBLEM
   }
 
@@ -411,6 +421,15 @@ export function AutomationWorkspace({ environment, agents, theme, onOpenThread, 
   const missingField = 'missing' in built ? built.missing : members.some(member => member.agentId === draft.memberId) ? null : 'member'
   const rows = page?.automations ?? []
   const active = selected
+  const minuteValue = (() => {
+    const raw = /^\d{2}:(.*)$/.exec(draft.at)?.[1] ?? ''
+    return /^\d{1,2}$/.test(raw) ? String(Number(raw)) : raw
+  })()
+  const setMinute = (raw: string) => setDraft(current => {
+    const hour = /^([01]\d|2[0-3]):/.exec(current.at)?.[1] ?? '09'
+    const minute = /^\d{1,2}$/.test(raw) ? raw.padStart(2, '0') : raw
+    return { ...current, at: `${hour}:${minute}` }
+  })
 
   return <section className="ln-automation-workspace" aria-label={t('定时任务')}>
     <header className="ln-automation-header">
@@ -478,26 +497,40 @@ export function AutomationWorkspace({ environment, agents, theme, onOpenThread, 
           </fieldset>
           <fieldset className="ln-automation-field"><legend>{t('运行时间')}</legend>
             <div className="ln-automation-choices">
-              <select value={draft.scheduleKind} aria-label={t('重复')} onChange={event => setDraft(current => ({ ...current, scheduleKind: event.target.value as AutomationDraft['scheduleKind'] }))}>
+              <select value={draft.preset} aria-label={t('重复')} onChange={event => setDraft(current => selectPreset(current, event.target.value as AutomationPreset))}>
+                <option value="hourly">{t('每小时')}</option>
                 <option value="daily">{t('每天')}</option>
                 <option value="weekdays">{t('工作日')}</option>
                 <option value="weekly">{t('每周')}</option>
+                <option value="monthly">{t('每月')}</option>
+                <option value="days">{t('特定周几')}</option>
                 <option value="once">{t('仅一次')}</option>
                 <option value="cron">{t('自定义')}</option>
                 <option value="manual">{t('手动触发')}</option>
               </select>
-              {draft.scheduleKind === 'weekly' && <select value={draft.weekday} aria-label={t('星期')}
+              {draft.preset === 'hourly' && <input type="number" min={0} max={59} value={minuteValue} aria-label={t('分钟')}
+                onChange={event => setMinute(event.target.value)}/>}
+              {draft.preset === 'weekly' && <select value={draft.weekday} aria-label={t('星期')}
                 onChange={event => setDraft(current => ({ ...current, weekday: event.target.value as AutomationDraft['weekday'] }))}>
                 {AUTOMATION_WEEKDAYS.map(weekday => <option key={weekday} value={weekday}>{t({ monday: '周一', tuesday: '周二', wednesday: '周三', thursday: '周四', friday: '周五', saturday: '周六', sunday: '周日' }[weekday])}</option>)}
               </select>}
-              {draft.scheduleKind === 'once' && <input type="date" value={draft.date} aria-label={t('日期')}
+              {draft.preset === 'monthly' && <select value={draft.dayOfMonth} aria-label={t('每月第几日')}
+                onChange={event => setDraft(current => ({ ...current, dayOfMonth: event.target.value }))}>
+                {Array.from({ length: 31 }, (_, index) => String(index + 1)).map(day => <option key={day} value={day}>{day}</option>)}
+              </select>}
+              {draft.preset === 'days' && AUTOMATION_WEEKDAYS.map(weekday => <button type="button" key={weekday}
+                aria-pressed={draft.weekdays.includes(weekday)}
+                onClick={() => setDraft(current => toggleWeekdaySelection(current, weekday))}>
+                {t({ monday: '周一', tuesday: '周二', wednesday: '周三', thursday: '周四', friday: '周五', saturday: '周六', sunday: '周日' }[weekday])}
+              </button>)}
+              {draft.preset === 'once' && <input type="date" value={draft.date} aria-label={t('日期')}
                 onChange={event => setDraft(current => ({ ...current, date: event.target.value }))}/>}
-              {(draft.scheduleKind === 'daily' || draft.scheduleKind === 'weekdays' || draft.scheduleKind === 'weekly' || draft.scheduleKind === 'once') && <input type="time" value={draft.at} aria-label={t('时间')}
+              {(draft.preset === 'daily' || draft.preset === 'weekdays' || draft.preset === 'weekly' || draft.preset === 'monthly' || draft.preset === 'days' || draft.preset === 'once') && <input type="time" value={draft.at} aria-label={t('时间')}
                 onChange={event => setDraft(current => ({ ...current, at: event.target.value }))}/>}
-              {draft.scheduleKind === 'cron' && <input value={draft.cron} aria-label={t('5 段 Cron 表达式')}
+              {draft.preset === 'cron' && <input value={draft.cron} aria-label={t('5 段 Cron 表达式')}
                 onChange={event => setDraft(current => ({ ...current, cron: event.target.value }))}/>}
             </div>
-            {draft.scheduleKind === 'cron' && <small>{t('分钟 · 小时 · 日期 · 月份 · 星期')}</small>}
+            {draft.preset === 'cron' && <small>{t('分钟 · 小时 · 日期 · 月份 · 星期')}</small>}
             <NextRunsPreview draft={draft} service={service} paused={selected?.enabled === false}/>
           </fieldset>
           <fieldset className="ln-automation-field"><legend>{t('通知方式')}</legend>

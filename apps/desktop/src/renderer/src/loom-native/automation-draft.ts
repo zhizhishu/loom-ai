@@ -6,6 +6,9 @@
  * Copyright (c) 2026 Aspectly Labs and Mikka contributors, MIT.
  * LOOM's schedule discriminants, project references and versioned writes are
  * its own; no Mikka bot, machine, event-trigger or webhook field is kept.
+ *
+ * Visual schedule presets live in `automation-presets.ts`; manual and raw
+ * custom Cron stay separate and custom expressions round-trip unchanged.
  */
 import type {
   AutomationNotifyChannel,
@@ -16,6 +19,32 @@ import type {
   CreateAutomationCommand
 } from '@contracts'
 import { uiAttribute } from '../interface-language'
+import {
+  AUTOMATION_WEEKDAYS,
+  CRON_PROBLEM,
+  buildVisualCron,
+  cronProblem,
+  isAutomationWeekday,
+  isVisualCronPreset,
+  isWallDate,
+  isWallTime,
+  presetCoreKind,
+  presetRuleSummary,
+  visualFromCron,
+  weekdayShortLabel,
+  type AutomationPreset
+} from './automation-presets'
+
+export {
+  AUTOMATION_WEEKDAYS,
+  CRON_PROBLEM,
+  cronProblem,
+  isWallDate,
+  isWallTime,
+  presetRuleSummary,
+  visualFromCron
+}
+export type { AutomationPreset }
 
 /** One editor field per schedule discriminant; unused fields keep their default. */
 export type AutomationDraft = {
@@ -24,64 +53,18 @@ export type AutomationDraft = {
   memberId: string
   projectRef: AutomationProjectRef
   scheduleKind: AutomationSchedule['kind']
-  /** `HH:mm` for daily, weekdays, weekly and once. */
+  /** Visual selector; the Core schedule kind is kept in sync by `selectPreset`. */
+  preset: AutomationPreset
+  /** `HH:mm` for every time-bearing preset; hourly uses its minute field. */
   at: string
   weekday: AutomationWeekday
+  /** Selected days for the specific-weekday preset; never saved empty. */
+  weekdays: AutomationWeekday[]
+  /** `1`–`31` for the monthly preset. */
+  dayOfMonth: string
   /** `YYYY-MM-DD` for once. */
   date: string
   cron: string
-}
-
-export const AUTOMATION_WEEKDAYS: readonly AutomationWeekday[] = [
-  'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'
-]
-
-const CLOCK = /^([01]\d|2[0-3]):[0-5]\d$/
-const DATE = /^\d{4}-\d{2}-\d{2}$/
-
-/** `HH:mm`, 00:00–23:59, both fields padded. */
-export function isWallTime(at: string): boolean {
-  return CLOCK.test(at)
-}
-
-/** A `YYYY-MM-DD` day that really exists: 2026-02-30 is not a date the clocks skip. */
-export function isWallDate(date: string): boolean {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date)
-  if (!DATE.test(date) || !match) return false
-  const year = Number(match[1])
-  const month = Number(match[2])
-  const day = Number(match[3])
-  const probe = new Date(Date.UTC(year, month - 1, day))
-  return probe.getUTCFullYear() === year && probe.getUTCMonth() === month - 1 && probe.getUTCDate() === day
-}
-
-interface CronBound { min: number; max: number }
-
-/** Five cron fields in contract order; 0 and 7 are both Sunday. */
-const CRON_BOUNDS: readonly CronBound[] = [
-  { min: 0, max: 59 }, { min: 0, max: 23 }, { min: 1, max: 31 }, { min: 1, max: 12 }, { min: 0, max: 7 }
-]
-
-export const CRON_PROBLEM = '运行时间写法无效，请填写五段（分 时 日 月 周），各段在取值范围内。'
-
-function cronTermValid(term: string, bound: CronBound): boolean {
-  const [body, step, ...rest] = term.split('/')
-  if (rest.length > 0 || body === undefined || body === '') return false
-  if (step !== undefined && (!/^\d+$/.test(step) || Number(step) < 1)) return false
-  if (body === '*') return true
-  const [from, to, ...more] = body.split('-')
-  if (more.length > 0 || from === undefined || !/^\d+$/.test(from)) return false
-  if (to !== undefined && !/^\d+$/.test(to)) return false
-  const low = Number(from)
-  const high = to === undefined ? low : Number(to)
-  return low >= bound.min && high <= bound.max && high >= low
-}
-
-/** Local check of a five-field cron; null means the shape and every field range hold. Core still decides. */
-export function cronProblem(expression: string): string | null {
-  const fields = expression.trim().split(/\s+/)
-  if (fields.length !== 5) return uiAttribute(CRON_PROBLEM)
-  return fields.every((field, index) => cronTermValid(field, CRON_BOUNDS[index]!)) ? null : uiAttribute(CRON_PROBLEM)
 }
 
 export function emptyDraft(memberId = ''): AutomationDraft {
@@ -91,8 +74,11 @@ export function emptyDraft(memberId = ''): AutomationDraft {
     memberId,
     projectRef: { kind: 'quick_chat' },
     scheduleKind: 'daily',
+    preset: 'daily',
     at: '09:00',
     weekday: 'monday',
+    weekdays: ['monday'],
+    dayOfMonth: '1',
     date: '',
     cron: '0 9 * * 1-5'
   }
@@ -101,33 +87,84 @@ export function emptyDraft(memberId = ''): AutomationDraft {
 export function draftFrom(view: AutomationView): AutomationDraft {
   const draft = emptyDraft()
   const schedule = view.schedule
-  return {
+  const base = {
     ...draft,
     name: view.name,
     prompt: view.prompt,
     memberId: view.memberId,
     projectRef: view.projectRef,
-    scheduleKind: schedule.kind,
+    scheduleKind: schedule.kind
+  }
+  if (schedule.kind === 'cron') {
+    const parsed = visualFromCron(schedule.expression)
+    if (parsed) {
+      return {
+        ...base,
+        preset: parsed.preset,
+        at: parsed.at,
+        weekday: parsed.weekday ?? draft.weekday,
+        weekdays: parsed.weekdays ?? draft.weekdays,
+        dayOfMonth: parsed.dayOfMonth ?? draft.dayOfMonth,
+        cron: schedule.expression
+      }
+    }
+    return { ...base, preset: 'cron', cron: schedule.expression }
+  }
+  return {
+    ...base,
+    preset: schedule.kind,
     at: 'at' in schedule ? schedule.at : draft.at,
     weekday: schedule.kind === 'weekly' ? schedule.weekday : draft.weekday,
-    date: schedule.kind === 'once' ? schedule.date : draft.date,
-    cron: schedule.kind === 'cron' ? schedule.expression : draft.cron
+    date: schedule.kind === 'once' ? schedule.date : draft.date
+  }
+}
+
+/** Switch the visual preset while keeping the Core schedule kind consistent. */
+export function selectPreset(draft: AutomationDraft, preset: AutomationPreset): AutomationDraft {
+  return { ...draft, preset, scheduleKind: presetCoreKind(preset) }
+}
+
+/** Toggle one specific weekday without ever leaving the selection empty. */
+export function toggleWeekdaySelection(draft: AutomationDraft, weekday: AutomationWeekday): AutomationDraft {
+  if (!isAutomationWeekday(weekday)) return draft
+  if (draft.weekdays.includes(weekday)) {
+    if (draft.weekdays.length <= 1) return draft
+    return { ...draft, weekdays: draft.weekdays.filter(item => item !== weekday) }
+  }
+  return {
+    ...draft,
+    weekdays: AUTOMATION_WEEKDAYS.filter(item => item === weekday || draft.weekdays.includes(item))
   }
 }
 
 /** The schedule the draft describes, or the field that keeps it from saving. */
 export function scheduleFromDraft(draft: AutomationDraft): { schedule: AutomationSchedule } | { missing: string } {
   if (draft.scheduleKind === 'manual') return { schedule: { kind: 'manual' } }
-  if (draft.scheduleKind === 'cron') {
-    if (cronProblem(draft.cron) !== null) return { missing: 'cron' }
-    return { schedule: { kind: 'cron', expression: draft.cron.trim() } }
+  if (draft.scheduleKind === 'once') {
+    if (!isWallTime(draft.at)) return { missing: 'time' }
+    if (!isWallDate(draft.date)) return { missing: 'date' }
+    return { schedule: { kind: 'once', date: draft.date, at: draft.at } }
   }
-  if (!isWallTime(draft.at)) return { missing: 'time' }
-  if (draft.scheduleKind === 'daily') return { schedule: { kind: 'daily', at: draft.at } }
-  if (draft.scheduleKind === 'weekdays') return { schedule: { kind: 'weekdays', at: draft.at } }
-  if (draft.scheduleKind === 'weekly') return { schedule: { kind: 'weekly', weekday: draft.weekday, at: draft.at } }
-  if (!isWallDate(draft.date)) return { missing: 'date' }
-  return { schedule: { kind: 'once', date: draft.date, at: draft.at } }
+  if (draft.scheduleKind === 'weekly') {
+    if (!isAutomationWeekday(draft.weekday)) return { missing: 'weekday' }
+    if (!isWallTime(draft.at)) return { missing: 'time' }
+    return { schedule: { kind: 'weekly', weekday: draft.weekday, at: draft.at } }
+  }
+  if (draft.scheduleKind === 'weekdays') {
+    if (!isWallTime(draft.at)) return { missing: 'time' }
+    return { schedule: { kind: 'weekdays', at: draft.at } }
+  }
+  if (draft.scheduleKind === 'daily') {
+    if (!isWallTime(draft.at)) return { missing: 'time' }
+    return { schedule: { kind: 'daily', at: draft.at } }
+  }
+  if (isVisualCronPreset(draft.preset)) {
+    const built = buildVisualCron(draft)
+    if ('missing' in built) return { missing: built.missing }
+    return { schedule: { kind: 'cron', expression: built.expression } }
+  }
+  if (cronProblem(draft.cron) !== null) return { missing: 'cron' }
+  return { schedule: { kind: 'cron', expression: draft.cron.trim() } }
 }
 
 /** Encode only the active fields for the read-only Core preview. */
@@ -166,20 +203,27 @@ export function definitionFrom(
   }
 }
 
-const weekdayLabel = (weekday: AutomationWeekday): string => uiAttribute({
-  monday: '周一', tuesday: '周二', wednesday: '周三', thursday: '周四',
-  friday: '周五', saturday: '周六', sunday: '周日'
-}[weekday])
-
 /** 「工作日 9:00」: one line for a schedule, in the automation's own terms. */
 export function scheduleSummary(schedule: AutomationSchedule): string {
   switch (schedule.kind) {
     case 'manual': return uiAttribute('手动触发')
     case 'daily': return uiAttribute('每天 {0}', schedule.at)
     case 'weekdays': return uiAttribute('工作日 {0}', schedule.at)
-    case 'weekly': return uiAttribute('每{0} {1}', weekdayLabel(schedule.weekday), schedule.at)
+    case 'weekly': return uiAttribute('每{0} {1}', weekdayShortLabel(schedule.weekday), schedule.at)
     case 'once': return `${schedule.date} ${schedule.at}`
-    case 'cron': return `${uiAttribute('自定义')} · ${schedule.expression}`
+    case 'cron': {
+      const parsed = visualFromCron(schedule.expression)
+      if (!parsed) return `${uiAttribute('自定义')} · ${schedule.expression}`
+      return presetRuleSummary({
+        preset: parsed.preset,
+        at: parsed.at,
+        weekday: parsed.weekday ?? 'monday',
+        weekdays: parsed.weekdays ?? ['monday'],
+        dayOfMonth: parsed.dayOfMonth ?? '1',
+        date: '',
+        cron: schedule.expression
+      })
+    }
   }
 }
 

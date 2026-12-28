@@ -8,7 +8,9 @@ import {
   emptyDraft,
   isWallDate,
   isWallTime,
-  scheduleSummary
+  scheduleSummary,
+  selectPreset,
+  toggleWeekdaySelection
 } from './automation-draft'
 
 const view = (schedule: AutomationSchedule, patch: Partial<AutomationView> = {}): AutomationView => ({
@@ -128,5 +130,64 @@ describe('automation schedule summary', () => {
     expect([...AUTOMATION_WEEKDAYS]).toEqual([
       'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'
     ])
+  })
+})
+
+describe('visual schedule presets and round trips', () => {
+  const visual = (preset: Parameters<typeof selectPreset>[1], patch: Partial<ReturnType<typeof emptyDraft>> = {}) => ({
+    ...selectPreset(emptyDraft('agent_1'), preset),
+    name: '每日简报',
+    prompt: '汇总今天的进展',
+    ...patch
+  })
+
+  it('saves the seven visual presets through existing Core schedules and five-field Cron', () => {
+    expect(definitionOf(visual('hourly', { at: '09:30' })).schedule).toEqual({ kind: 'cron', expression: '30 * * * *' })
+    expect(definitionOf(visual('daily', { at: '09:00' })).schedule).toEqual({ kind: 'daily', at: '09:00' })
+    expect(definitionOf(visual('weekdays', { at: '18:30' })).schedule).toEqual({ kind: 'weekdays', at: '18:30' })
+    expect(definitionOf(visual('weekly', { weekday: 'friday', at: '17:30' })).schedule).toEqual({ kind: 'weekly', weekday: 'friday', at: '17:30' })
+    expect(definitionOf(visual('monthly', { at: '10:00', dayOfMonth: '15' })).schedule).toEqual({ kind: 'cron', expression: '0 10 15 * *' })
+    expect(definitionOf(visual('days', { at: '09:00', weekdays: ['monday', 'wednesday', 'friday'] })).schedule).toEqual({ kind: 'cron', expression: '0 9 * * 1,3,5' })
+    expect(definitionOf(visual('once', { date: '2026-12-01', at: '09:00' })).schedule).toEqual({ kind: 'once', date: '2026-12-01', at: '09:00' })
+  })
+
+  it('preserves raw custom expressions and canonical visual Cron round trips on edit', () => {
+    for (const expression of ['*/15 9-18 * * 1-5', '0 9 * * 1-5', '0 9 * * 7', '0 9 * * 1,5,3', '0 20 28 12 *']) {
+      const draft = draftFrom(view({ kind: 'cron', expression }))
+      expect(draft.preset).toBe('cron')
+      expect(draft.cron).toBe(expression)
+      expect(definitionOf(draft).schedule).toEqual({ kind: 'cron', expression })
+    }
+    for (const expression of ['30 * * * *', '0 10 15 * *', '0 9 * * 1,3,5']) {
+      const draft = draftFrom(view({ kind: 'cron', expression }))
+      expect(draft.preset).not.toBe('cron')
+      expect(draft.cron).toBe(expression)
+      expect(definitionOf(draft).schedule).toEqual({ kind: 'cron', expression })
+    }
+  })
+
+  it('rejects invalid visual dates, ranges, weekdays and empty selections', () => {
+    expect(definitionFrom(visual('hourly', { at: '24:00' }))).toEqual({ missing: 'time' })
+    expect(definitionFrom(visual('monthly', { dayOfMonth: '0' }))).toEqual({ missing: 'day' })
+    expect(definitionFrom(visual('monthly', { dayOfMonth: '32' }))).toEqual({ missing: 'day' })
+    expect(definitionFrom(visual('monthly', { at: '09:60' }))).toEqual({ missing: 'time' })
+    expect(definitionFrom(visual('days', { weekdays: [] }))).toEqual({ missing: 'weekday' })
+    expect(definitionFrom(visual('days', { weekdays: ['funday' as never] }))).toEqual({ missing: 'weekday' })
+    expect(definitionFrom(visual('weekly', { weekday: 'funday' as never }))).toEqual({ missing: 'weekday' })
+    expect(definitionFrom(visual('once', { date: '2026-02-30', at: '09:00' }))).toEqual({ missing: 'date' })
+  })
+
+  it('keeps a weekday selected when the last specific weekday is toggled', () => {
+    const single = visual('days', { weekdays: ['monday'] })
+    expect(toggleWeekdaySelection(single, 'monday').weekdays).toEqual(['monday'])
+    expect(toggleWeekdaySelection(single, 'wednesday').weekdays).toEqual(['monday', 'wednesday'])
+    expect(toggleWeekdaySelection(toggleWeekdaySelection(single, 'wednesday'), 'monday').weekdays).toEqual(['wednesday'])
+  })
+
+  it('summarizes canonical visual Cron while keeping raw custom Cron explicit', () => {
+    expect(scheduleSummary({ kind: 'cron', expression: '30 * * * *' })).toBe('每小时第 30 分')
+    expect(scheduleSummary({ kind: 'cron', expression: '0 10 15 * *' })).toBe('每月 15 日 10:00')
+    expect(scheduleSummary({ kind: 'cron', expression: '0 9 * * 1,3,5' })).toBe('每周一、周三、周五 09:00')
+    expect(scheduleSummary({ kind: 'cron', expression: '0 9 * * 1-5' })).toBe('自定义 · 0 9 * * 1-5')
   })
 })
