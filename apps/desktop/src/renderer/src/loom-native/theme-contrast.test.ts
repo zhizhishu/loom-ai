@@ -75,6 +75,18 @@ describe('native.css theme contrast and control affordances', () => {
     expect(focusRules.some(r => solidFocusRing(r.body))).toBe(true)
   })
 
+  it('keeps composer focus and message actions visible in the night theme', () => {
+    const composerFocus = rules.find(r => r.selector === '.ln-composer:focus-within')
+    expect(composerFocus).toBeTruthy()
+    expect(composerFocus!.body).toMatch(/box-shadow:[^;]*0 0 0 2px var\(--ln-focus\)/)
+    expect(composerFocus!.body).not.toMatch(/color-mix|transparent/)
+    const actions = rules.find(r => r.selector.includes('.ln-message:focus-within .ln-message-actions'))
+    expect(actions?.body).toMatch(/opacity\s*:\s*1/)
+    const nightFocus = resolve(night['--ln-focus']!, night)
+    expect(contrast(nightFocus, resolve(night['--ln-bg']!, night))).toBeGreaterThanOrEqual(4.5)
+    expect(contrast(nightFocus, resolve(night['--ln-side']!, night))).toBeGreaterThanOrEqual(4.5)
+  })
+
   it('rejects near-surface contrast and translucent focus-ring counterexamples', () => {
     expect(contrast('#777777', '#888888')).toBeLessThan(4.5)
     expect(contrast('#000000', '#ffffff')).toBeCloseTo(21, 5)

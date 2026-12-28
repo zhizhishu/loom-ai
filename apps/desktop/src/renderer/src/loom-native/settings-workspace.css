@@ -4,8 +4,8 @@
 .ln-external-heading{justify-content:space-between}
 .ln-external-heading h3{margin:0}
 .ln-external-rows{min-width:0}
-.ln-external-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:10px;padding:8px 0}
-.ln-external-row .ln-runtime-mark{width:30px;height:30px;font-size:15px}
+.ln-external-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:10px;padding:9px 0}
+.ln-external-row .ln-runtime-mark{width:36px;height:36px;font-size:18px}
 .ln-external-row strong,.ln-external-row small{display:block;overflow-wrap:anywhere}
 .ln-external-row small,.ln-external-state,.ln-discovery-actions>small{color:var(--ln-muted);font-size:12px}
 .ln-external-state{display:inline-flex;align-items:center;gap:5px}

@@ -58,9 +58,7 @@ button.ln-toggle::after{content:"";position:absolute;inset:-11px -3px;background
 .ln-capability-panel.is-compact .ln-cap-list{padding-bottom:12px}
 
 /* Portraits are fixed-size identities, never the flexible text track of a row. */
-.ln-room-person>.ln-avatar,.ln-choice-item>.ln-avatar{flex:0 0 var(--ln-avatar-size);width:var(--ln-avatar-size);height:var(--ln-avatar-size);min-width:var(--ln-avatar-size);max-width:var(--ln-avatar-size);display:inline-flex;flex-direction:row}
-
-.ln-app .ln-avatar,.ln-portal .ln-avatar{flex:0 0 var(--ln-avatar-size);width:var(--ln-avatar-size);height:var(--ln-avatar-size);min-width:var(--ln-avatar-size);max-width:var(--ln-avatar-size);max-height:var(--ln-avatar-size)}
+.ln-room-person>.ln-avatar,.ln-choice-item>.ln-avatar,.ln-app .ln-avatar,.ln-portal .ln-avatar{flex:0 0 var(--ln-avatar-size);width:var(--ln-avatar-size);height:var(--ln-avatar-size);min-width:var(--ln-avatar-size);max-width:var(--ln-avatar-size);max-height:var(--ln-avatar-size);display:inline-flex;flex-direction:row}
 
 /* Fact-backed flow and asset canvas. Internal pan preserves the app's geometry. */
 .ln-fact-graph{border:1px solid var(--ln-line);border-radius:15px;overflow:hidden;background:color-mix(in srgb,var(--ln-bg) 88%,transparent)}

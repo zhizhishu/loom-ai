@@ -20,7 +20,7 @@
 
 .ln-settings-content{
   width:100%;
-  max-width:760px;
+  max-width:1040px;
   margin:0 auto;
   display:flex;
   flex-direction:column;
@@ -632,6 +632,7 @@
 .ln-settings .member-detail-page{
   display:grid;
   gap:18px;
+  padding:15px;
 }
 .ln-settings .member-detail-header{
   display:flex;
@@ -652,7 +653,7 @@
   height:58px;
   border-radius:50%;
   overflow:hidden;
-  background:var(--ln-card);
+  background:var(--ln-soft-fill);
 }
 .ln-settings .profile-field-label{
   display:block;
@@ -689,12 +690,6 @@
 
 
 /* 账户编辑器嵌入卡片后的内部节奏：头像/输入/保存条仍在同一容器，不再额外套卡。 */
-.ln-settings .member-detail-page{
-  padding:15px;
-}
-.ln-settings .profile-avatar-button{
-  background:var(--ln-soft-fill);
-}
 .ln-settings .profile-name-control input:focus-visible{
   border-color:var(--ln-focus);
   background:var(--ln-bg);
