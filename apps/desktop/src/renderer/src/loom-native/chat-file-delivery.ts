@@ -78,13 +78,21 @@ export async function readChatFileDownload(client: ThreadClient, threadId: strin
 }
 function escaped(text:string) { return text.replace(/[.*+?^$(){}\x7c[\]\\]/g,'\\$&') }
 
-/** Message text can only select listed entries. An ambiguous basename, URL,
- * absolute path or unknown qualified path never falls back to its last segment. */
-export function extractDeliveredFilesFromMessage(text:string, workspaceFiles:readonly ChatDeliveredFile[]): ChatDeliveredFile[] {
-  const files = workspaceFiles.filter(isFile)
-  const byPath = new Map(files.map(f=>[f.relativePath,f]))
-  const byName = new Map<string,ChatDeliveredFile|null>()
+type DeliveryMessage = {id:string;text:string;createdAt:string;role:'assistant'|'user';runId?:string|null;endedAt?:string|null}
+type Term = {f:ChatDeliveredFile;word:string;re?:RegExp}
+function indexFiles(input:readonly ChatDeliveredFile[]) {
+  const valid=input.filter(isFile),byPath=new Map<string,ChatDeliveredFile>()
+  for (const f of valid) byPath.set(f.relativePath,f)
+  const byName=new Map<string,ChatDeliveredFile|null>()
   for (const f of byPath.values()) byName.set(f.fileName,byName.has(f.fileName) ? null : f)
+  const terms:Term[]=[]
+  for (const f of byPath.values()) {
+    if (f.relativePath.includes('/')) terms.push({f,word:f.relativePath})
+    if (byName.get(f.fileName) === f) terms.push({f,word:f.fileName})
+  }
+  return {valid,byPath,byName,terms}
+}
+function extractIndexed(text:string, ix:ReturnType<typeof indexFiles>): ChatDeliveredFile[] {
   const found = new Map<ChatDeliveredFile,number>()
   const record = (f:ChatDeliveredFile|undefined|null,pos:number) => { if (f) found.set(f,Math.min(pos,found.get(f)??Infinity)) }
   const select = (raw:string, at:number, encoded=false) => {
@@ -92,7 +100,7 @@ export function extractDeliveredFilesFromMessage(text:string, workspaceFiles:rea
     try { if (encoded) path = decodeURIComponent(path) } catch { return }
     const qualified = path.includes('/') || path.includes('\\')
     path = path.replace(/\\/g,'/').replace(/^\.\//,'')
-    if (safePath(path)) record(qualified ? byPath.get(path) : byName.get(path),at)
+    if (safePath(path)) record(qualified ? ix.byPath.get(path) : ix.byName.get(path),at)
   }
   // Mask labels as well as destinations: an externally linked filename is not delivery.
   const mask = (s:string)=>' '.repeat(s.length)
@@ -100,25 +108,40 @@ export function extractDeliveredFilesFromMessage(text:string, workspaceFiles:rea
     (all:string,a:string|undefined,b:string|undefined,pos:number) => {select(a??b??'',pos,true);return mask(all)})
   rest = rest.replace(/\x60([^\x60\n]+)\x60/gu,(all:string,path:string,pos:number)=>{select(path,pos);return mask(all)})
     .replace(/(?:[a-z][a-z\d+.-]*:(?:\/\/)?|\/\/)[^\s<>"'，。；）]+/giu,mask)
-  for (const f of byPath.values()) {
-    const terms = [f.relativePath.includes('/') ? f.relativePath : null,byName.get(f.fileName) === f ? f.fileName : null].filter((s):s is string=>!!s)
-    for (const term of terms) {
-      if (!rest.includes(term)) continue
-      const boundary = '[*\\s\\[\\]()<>"\\x27，。；：、【】《》（）!?;,！]'
-      const expr = new RegExp('(?:^|'+boundary+')('+escaped(term)+')(?=$|'+boundary+'|\\.(?=\\s|$))','u')
-      const m = expr.exec(rest)
-      if (m) record(f,m.index+m[0].length-term.length)
-    }
+  const b='[*\\s\\[\\]()<>"\\x27，。；：、【】《》（）!?;,！]'
+  for (const t of ix.terms) {
+    if (!rest.includes(t.word)) continue
+    const re = t.re ?? (t.re = new RegExp('(?:^|'+b+')('+escaped(t.word)+')(?=$|'+b+'|\\.(?=\\s|$))','u'))
+    const m = re.exec(rest)
+    if (m) record(t.f,m.index+m[0].length-t.word.length)
   }
   return [...found].sort((a,b)=>a[1]-b[1]).map(([f])=>f)
 }
-
-type DeliveryMessage = {id:string;text:string;createdAt:string;role:'assistant'|'user';runId?:string|null;endedAt?:string|null}
+/** Message text can only select listed entries. An ambiguous basename, URL,
+ * absolute path or unknown qualified path never falls back to its last segment. */
+export function extractDeliveredFilesFromMessage(text:string, workspaceFiles:readonly ChatDeliveredFile[]): ChatDeliveredFile[] {
+  return extractIndexed(text, indexFiles(workspaceFiles))
+}
+function ownerLookup(assistants:readonly DeliveryMessage[]) {
+  const byId=new Map<string,DeliveryMessage>(),byRun=new Map<string,DeliveryMessage>()
+  const pair=new Map<string,Map<string,DeliveryMessage>>()
+  for (const m of assistants) {
+    byId.set(m.id,m)
+    if (!m.runId) continue
+    byRun.set(m.runId,m)
+    let runs=pair.get(m.id)
+    if (!runs) { runs=new Map(); pair.set(m.id,runs) }
+    runs.set(m.runId,m)
+  }
+  return (f:ChatDeliveredFile) => f.messageId ? (f.runId ? pair.get(f.messageId)?.get(f.runId) : byId.get(f.messageId))
+    : (f.runId ? byRun.get(f.runId) : undefined)
+}
 /** Only the latest answered turn gets unmentioned files. A new user message,
  * absent/invalid timestamps or explicit provenance in another run closes the fallback. */
 export function deliveredFilesByMessage(messages:readonly DeliveryMessage[],workspaceFiles:readonly ChatDeliveredFile[],nowMs=Date.now()):Map<string,ChatDeliveredFile[]> {
   const result = new Map<string,ChatDeliveredFile[]>(), seen = new Set<string>()
   const assistants = messages.filter(m=>m.role==='assistant')
+  const owner = ownerLookup(assistants), ix = indexFiles(workspaceFiles)
   const last = messages.at(-1)
   const user = [...messages].reverse().find(m=>m.role==='user')
   const endOf = (m:DeliveryMessage|undefined) => Math.max(Date.parse(m?.createdAt??''),Date.parse(m?.endedAt??'')||0)
@@ -127,18 +150,21 @@ export function deliveredFilesByMessage(messages:readonly DeliveryMessage[],work
     if (!list.some(existing=>existing.relativePath===f.relativePath)) list.push(f)
     result.set(id,list); seen.add(f.relativePath)
   }
-  for (const m of assistants) for (const f of extractDeliveredFilesFromMessage(m.text,workspaceFiles)) {
-    const updated=Date.parse(f.modifiedAt??''), spoken=endOf(m)
-    // The current bytes may replace an older delivery at the same path. An old
-    // mention must not consume a newly generated file from this turn.
-    if (!f.messageId && !f.runId && Number.isFinite(updated) && (updated>spoken+60_000 || (spoken<start && updated>=start))) continue
-    if ((!f.messageId||f.messageId===m.id)&&(!f.runId||f.runId===m.runId)) add(m.id,f)
+  for (const m of assistants) {
+    const spoken = endOf(m)
+    for (const f of extractIndexed(m.text, ix)) {
+      const updated = Date.parse(f.modifiedAt??'')
+      // The current bytes may replace an older delivery at the same path. An old
+      // mention must not consume a newly generated file from this turn.
+      if (!f.messageId && !f.runId && Number.isFinite(updated) && (updated>spoken+60_000 || (spoken<start && updated>=start))) continue
+      if ((!f.messageId||f.messageId===m.id)&&(!f.runId||f.runId===m.runId)) add(m.id,f)
+    }
   }
-  for (const f of workspaceFiles.filter(isFile)) {
+  for (const f of ix.valid) {
     if (seen.has(f.relativePath)) continue
     if (f.messageId || f.runId) {
-      const owner = [...assistants].reverse().find(m=>(!f.messageId||m.id===f.messageId)&&(!f.runId||m.runId===f.runId))
-      if (owner) add(owner.id,f)
+      const m = owner(f)
+      if (m) add(m.id,f)
     } else if (last?.role==='assistant' && start<=finish) {
       const changed = Date.parse(f.modifiedAt??'')
       if (changed>=start && changed<=Math.min(nowMs,finish+60_000)) add(last.id,f)

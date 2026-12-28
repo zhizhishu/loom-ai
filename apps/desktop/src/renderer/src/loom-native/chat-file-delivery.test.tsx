@@ -52,6 +52,49 @@ describe('delivery selection is a lookup, never a file locator from the message'
     expect(deliveredFilesByMessage([...messages,msg('user',21)],files).has('assistant13')).toBe(false)
     expect(deliveredFilesByMessage([msg('assistant',13)],files).size).toBe(0)
   })
+  it('assigns unmentioned files in a shared run to the last assistant message',()=>{
+    const messages=[msg('user',0),{...msg('assistant',1),id:'a1',runId:'shared'},{...msg('assistant',2),id:'a2',runId:'shared'}]
+    const files=[file('run-only.pdf','pdf',{runId:'shared'}),file('first.pdf','pdf',{messageId:'a1',runId:'shared'}),
+      file('first-only.pdf','pdf',{messageId:'a1'}),file('second.pdf','pdf',{messageId:'a2',runId:'shared'})]
+    const found=deliveredFilesByMessage(messages,files,Date.parse(ts(100)))
+    expect(found.get('a1')).toEqual([files[1],files[2]])
+    expect(found.get('a2')).toEqual([files[0],files[3]])
+  })
+  it('does not match a file whose messageId and runId belong to different assistant messages',()=>{
+    const messages=[msg('user',0),{...msg('assistant',1),id:'m1',runId:'r1'},{...msg('assistant',2),id:'m2',runId:'r2'}]
+    const valid=file('valid.pdf','pdf',{messageId:'m1',runId:'r1'})
+    const files=[file('conflict.pdf','pdf',{messageId:'m1',runId:'r2'}),valid,
+      file('reverse.pdf','pdf',{messageId:'m2',runId:'r1'})]
+    const found=deliveredFilesByMessage(messages,files,Date.parse(ts(100)))
+    expect(found.get('m1')).toEqual([valid])
+    expect(found.has('m2')).toBe(false)
+    expect([...found.values()].flat()).toEqual([valid])
+  })
+  it('keeps the explicit time window including the 60s grace, nowMs cap and invalid path filter',()=>{
+    const messages=[msg('user',0),{...msg('assistant',2),id:'a-last'}]
+    const files=[file('start.pdf','pdf',{modifiedAt:ts(0)}),file('finish.pdf','pdf',{modifiedAt:ts(2)}),
+      file('grace.pdf','pdf',{modifiedAt:ts(62)}),file('late.pdf','pdf',{modifiedAt:ts(63)}),
+      file('before.pdf','pdf',{modifiedAt:ts(-1)}),file('invalid.pdf','pdf',{relativePath:'../invalid.pdf'})]
+    expect(deliveredFilesByMessage(messages,files,Date.parse(ts(100))).get('a-last')).toEqual([files[0],files[1],files[2]])
+    expect(deliveredFilesByMessage(messages,files,Date.parse(ts(61))).get('a-last')).toEqual([files[0],files[1]])
+  })
+  it('keeps a card on every message mentioning the same file in one run',()=>{
+    const messages=[msg('user',0),{...msg('assistant',1),id:'a1',runId:'r',text:'见 x.pdf'},{...msg('assistant',2),id:'a2',runId:'r',text:'再次 x.pdf'}]
+    const f=file('x.pdf')
+    const found=deliveredFilesByMessage(messages,[f],Date.parse(ts(100)))
+    expect(found.get('a1')).toEqual([f])
+    expect(found.get('a2')).toEqual([f])
+  })
+  it('uses the later duplicate path for explicit text and the original order for fallback',()=>{
+    const first=file('k.txt','code',{runId:'r',byteSize:1}),latest=file('k.txt','code',{runId:'r',byteSize:2})
+    const files=[first,latest]
+    const fallback=deliveredFilesByMessage([{...msg('assistant',0),id:'m',runId:'r'}],files,Date.parse(ts(100)))
+    expect(fallback.get('m')?.[0]).toBe(first)
+    const found=deliveredFilesByMessage([{...msg('assistant',0),id:'m',runId:'r',text:'k.txt'},{...msg('assistant',1),id:'n',runId:'r',text:'k.txt'}],files,Date.parse(ts(100)))
+    expect([...found.keys()]).toEqual(['m','n'])
+    expect(found.get('m')?.[0]).toBe(latest)
+    expect(found.get('n')?.[0]).toBe(latest)
+  })
 })
 
 describe('authorized transports',()=>{
