@@ -24,7 +24,7 @@ import { useComposerSendPreference } from './ComposerSendPreference'
 import { Icon, IconButton } from './icons'
 import { MessageAttachments, PendingAttachments, addPickedAttachments, pasteAttachments, type AttachmentPreviewLoader } from './UserAttachments'
 import { USER_ATTACHMENT_ACCEPT } from './user-attachments'
-import { RunEventLine, RunningActivity, ThinkingLoader } from './RunningActivity'
+import { RunEventLine, RunProgress, ThinkingLoader } from './RunningActivity'
 import { ThinkingBubbles, ThinkingShell } from './ThinkingBubble'
 import { snapshotThinkingByRun, toolEvidenceRevision } from './useLoomData'
 export { mergeLiveThinking, snapshotLiveThinking, type LiveThinkingUpdate } from './useLoomData'
@@ -59,6 +59,7 @@ import type { ComputerAgentPort } from './host-services'
 import { CURRENT_USER_LABEL, HOST_DEFAULT_ROOT_LABEL, displayAgentCopy } from '../seed-copy'
 import { formatThreadTitle } from '../camp-title'
 import { steerTargetsFor, type SendThreadMessageInput } from './service'
+import { isProgressQuestion } from './progress-question'
 import type { OutgoingSend } from './outgoing-sends'
 import './run-status.css'
 
@@ -530,6 +531,8 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
   const scroll = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
   const fileInput = useRef<HTMLInputElement>(null)
+  const progressHost = useRef<HTMLDivElement>(null)
+  const previousRuns = useRef<readonly AgentRunView[]>([])
   const composing = useRef(false)
   const pinned = useRef(true)
   const readingFind = useRef(false)
@@ -579,6 +582,7 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
   }
   const [copyFeedback, setCopyFeedback] = useState<{ id: string; ok: boolean } | null>(null)
   const [chatNotice, setChatNotice] = useState('')
+  const [progressExpanded, setProgressExpanded] = useState(false)
   const copyRequest = useRef(0)
   const copyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   useEffect(() => {
@@ -769,6 +773,12 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
   }, [chatActivityRuns, thinkingAnchors])
   const threadId = snapshot?.thread.id ?? null
   const deliveryThreadId = threadId && item?.threadId === threadId ? threadId : null
+  const activeRun = running.length === 1 ? running[0] : undefined
+  const progressQuestionHint = Boolean(deliveryThreadId && canConfigure && activeRun?.agentId === activeAgent?.agentId
+    && activeRun?.status === 'running' && !activeRun.waitReason && !waitingRuns.has(activeRun.id)
+    && !sending && !stoppingRunIds.includes(activeRun.id) && !activeRun.cancelRequestedAt
+    && !files.length && !quote && !error && !errorRecovery && !pendingConfirmationIds.length
+    && !outgoing.some(send => send.status !== 'confirmed') && isProgressQuestion(draft))
   const [fileList, setFileList] = useState<{ client: ThreadClient; threadId: string; files: ChatDeliveredFile[]; error?: string } | null>(null)
   const [fileRetry, setFileRetry] = useState(0)
   const lastMessage = messages.at(-1)
@@ -841,7 +851,7 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
   const hasFailedRun = (snapshot?.agentRuns ?? []).some(run => run.status === 'failed')
   const showStarterEmpty = !loading && !flowEntries.length && !hasFailedRun
   // 换会话就是换候选范围：上一轮的候选和光标区间一律丢掉。
-  useEffect(() => { mentionToken.current = null; setMention(null); setMentionIndex(0); setSegment('chat') }, [item?.id, snapshot?.thread.id])
+  useEffect(() => { mentionToken.current = null; setMention(null); setMentionIndex(0); setSegment('chat'); setProgressExpanded(false) }, [item?.id, snapshot?.thread.id])
   const [chatMenu, setChatMenu] = useState<{ id: string; point: { x: number; y: number } } | null>(null)
   const headerMenuId = useId()
   const { bindItem } = useSortableList({
@@ -867,6 +877,15 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
     input.current.style.height = 'auto'
     input.current.style.height = `${Math.min(180, Math.max(36, input.current.scrollHeight))}px`
   }, [draft])
+  useEffect(() => {
+    if (!progressExpanded) return
+    progressHost.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [progressExpanded])
+  useEffect(() => {
+    const previous = previousRuns.current
+    previousRuns.current = running
+    if (progressExpanded && !running.some(run => previous.some(item => item.id === run.id))) setProgressExpanded(false)
+  }, [running, progressExpanded])
   const jump = () => { pinned.current = true; scroll.current?.scrollTo({ top: scroll.current.scrollHeight, behavior: 'smooth' }); setShowLatest(false); setLeftBottomKey(null); setDismissedLatestKey(null) }
   const jumpToMessage = (messageId: string) => {
     const target = scroll.current?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(messageId)}"]`)
@@ -1126,12 +1145,19 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
       {running.map(run => <Fragment key={run.id}>
         {runLiveToolRow(run)}
         {thinkingShell(run)}
-        {waitingRuns.has(run.id)
-          ? <p className="ln-member-system-line" role="status">{displayAgents.find(agent => agent.agentId === run.agentId)?.displayName || uiAttribute('助手')} · 等你回答</p>
-          : <RunningActivity label={`${displayAgents.find(agent => agent.agentId === run.agentId)?.displayName || uiAttribute('助手')}正在处理`}
-            stopping={stoppingRunIds.includes(run.id) || run.cancelRequestedAt !== null}
-            onStop={onStopRun ? () => onStopRun(run) : undefined}/>}
       </Fragment>)}
+      {deliveryThreadId && running.length > 0 && <div ref={progressHost}>
+        <RunProgress
+          runs={running}
+          nameFor={agentId => displayAgents.find(agent => agent.agentId === agentId)?.displayName || uiAttribute('助手')}
+          waitingRuns={waitingRuns}
+          pendingApprovalRunIds={pendingApprovalRunIds}
+          stoppingRunIds={stoppingRunIds}
+          onStopRun={onStopRun}
+          expanded={progressExpanded}
+          onExpandedChange={setProgressExpanded}
+          questionHint={progressQuestionHint && !progressExpanded}/>
+      </div>}
       {wakeLines.map(line => <p key={`wake:${line.recipientAgentId}`} className="ln-wake-restore" role={line.working ? 'status' : 'alert'} data-state={line.state}>{line.label}</p>)}
       {endedRun?.status === 'failed' && <RunFailure run={endedRun} runs={snapshot?.agentRuns ?? []} agent={displayAgents.find(agent => agent.agentId === endedRun.agentId) ?? null} sending={sending} onRetry={retryHint ? undefined : onRetryRun} retryHint={retryHint} onConfigure={onConfigureRuntime} onOpenRuntimeSetup={onOpenRuntimeSetup} platform={hostPlatform}/>}
       {systemMessages.length > 0 && <details className="ln-system-records"><summary>{t('会话记录')} <span>{systemMessages.length}</span></summary>{systemMessages.map(message => <AgentMarkdown key={message.id} text={message.body}/>)}</details>}

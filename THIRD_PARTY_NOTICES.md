@@ -922,6 +922,11 @@ human-confirmed capability proposal flow from two local MIT reference snapshots:
 - RokBot (`f51089db92907cf7c000b7deaeb55486fc3d2f10`, local snapshot `rokbot`):
   `web/client/vnc-bridge.js` (single-use ticket-bound WebSocket VNC bridging
   without placing session credentials in the WebSocket URL).
+- RokBot (`018a21838cb50f0ce02c289e1071efd7a2dca676`, local snapshot `rokbot`):
+  `packages/host/src/kernel/engine/turn-steer.ts` (short progress questions) and
+  `packages/web-ui/src/components/chat/TaskCapsule.tsx` (collapsible activity summary)
+  adapted in `apps/desktop/src/renderer/src/loom-native/progress-question.ts` and
+  `RunningActivity.tsx`. Attribution and MIT terms below also apply to these adaptations.
 
 LOOM implements its own zero-dependency TypeScript RFB 3.8 canvas viewport
 (`apps/desktop/src/renderer/src/loom-native/RfbViewport.tsx`), Rust Axum

@@ -86,7 +86,7 @@ function fakeClient() {
       requestedAfterChangeSequence: args.afterChangeSequence, nextAfterChangeSequence: null }
     throw new Error('Unexpected test request: ' + method)
   })
-  return { client: { request } as unknown as ThreadClient }
+  return { client: { request } as unknown as ThreadClient, request }
 }
 
 const view = (client: ThreadClient, thread: ThreadSnapshot, bundles: WorkBundle[] = [], over: Partial<ViewProps> = {}): ReactElement =>
@@ -518,6 +518,238 @@ describe('chat live log', () => {
         agentRuns: [run({ id: 'run-t1-old' }), run({ id: 'run-t1-new' })]
       })))
       expect(log.textContent).toBe('')
+    } finally {
+      await screen.unmount()
+    }
+  })
+})
+
+describe('progress quick look', () => {
+  const activeRun = (over: Record<string, unknown> = {}) =>
+    run({ id: 'run-live', status: 'running', endedAt: null, ...over })
+  const singleThread = (agentRuns: unknown[] = [activeRun()], over: Record<string, unknown> = {}) =>
+    snapshot('与 Nova 的对话', [member('a1', 'Nova')], { agentRuns, ...over })
+  const progressToggle = (host: HTMLElement): HTMLButtonElement | null =>
+    host.querySelector<HTMLButtonElement>('[data-testid="run-progress-toggle"]')
+  const toggleCount = (host: HTMLElement): number =>
+    host.querySelectorAll('[data-testid="run-progress-toggle"]').length
+  const offersHint = (host: HTMLElement): boolean => {
+    const toggle = progressToggle(host)
+    return (host.textContent ?? '').includes('查看当前进度')
+      || [toggle?.getAttribute('aria-label'), toggle?.getAttribute('title')]
+        .some(value => (value ?? '').includes('查看当前进度'))
+  }
+
+  it('offers 查看当前进度 for pure progress short questions with one active single-chat run', async () => {
+    const { client } = fakeClient()
+    for (const draft of ['目前进度呢？', '做到哪了', 'any updates?', '还有多久？', '请问目前进展怎么样了？', '目前 进度 呢？', '请问目前进展如何了？']) {
+      const screen = await render(view(client, singleThread(), [], { draft }))
+      try {
+        expect(progressToggle(screen.host), draft).not.toBeNull()
+        expect(offersHint(screen.host), draft).toBe(true)
+        expect(toggleCount(screen.host), draft).toBe(1)
+      } finally {
+        await screen.unmount()
+      }
+    }
+  })
+
+  it('keeps the hint when an unrelated earlier run failed but the current run is healthy', async () => {
+    const { client } = fakeClient()
+    const thread = singleThread([
+      run({ id: 'run-old', status: 'failed', endedAt: '2026-11-27T10:00:40.000Z' }),
+      activeRun()
+    ])
+    const screen = await render(view(client, thread, [], { draft: '目前进度呢？' }))
+    try {
+      expect(progressToggle(screen.host)).not.toBeNull()
+      expect(offersHint(screen.host)).toBe(true)
+    } finally {
+      await screen.unmount()
+    }
+  })
+
+  it('expands and collapses real progress on the single action without sending, faking a reply, or dropping the draft', async () => {
+    const { client, request } = fakeClient()
+    const onDraft = vi.fn(), onSend = vi.fn()
+    const screen = await render(view(client, singleThread(), [], { draft: '目前进度呢？', onDraft, onSend }))
+    try {
+      const textarea = screen.host.querySelector<HTMLTextAreaElement>('.ln-composer textarea') as HTMLTextAreaElement
+      expect(textarea.value).toBe('目前进度呢？')
+      const toggle = progressToggle(screen.host)
+      expect(toggle).not.toBeNull()
+      expect(toggle?.tagName).toBe('BUTTON')
+      expect(toggle?.disabled).toBe(false)
+      expect(toggle?.getAttribute('aria-expanded')).toBe('false')
+      expect(offersHint(screen.host)).toBe(true)
+      expect(toggleCount(screen.host)).toBe(1)
+      const callsBeforeClick = request.mock.calls.length
+      await click(toggle as HTMLButtonElement)
+      const expandedToggle = progressToggle(screen.host)
+      expect(expandedToggle?.getAttribute('aria-expanded')).toBe('true')
+      expect(toggleCount(screen.host)).toBe(1)
+      expect(screen.host.textContent).toContain('Nova')
+      const detailId = expandedToggle?.getAttribute('aria-controls')
+      if (detailId) {
+        const detail = document.getElementById(detailId)
+        expect(detail).not.toBeNull()
+        expect(detail?.hidden).toBe(false)
+        expect(detail?.textContent?.trim()).not.toBe('')
+      }
+      expect(onSend).not.toHaveBeenCalled()
+      expect(onDraft).not.toHaveBeenCalled()
+      expect(textarea.value).toBe('目前进度呢？')
+      expect(screen.host.querySelectorAll('.ln-message.is-assistant')).toHaveLength(0)
+      const laterMethods = request.mock.calls.slice(callsBeforeClick).map(call => String(call[0]))
+      expect(laterMethods.filter(method => method !== 'preferences.tasks.get' && !method.startsWith('agentRunExecution.'))).toEqual([])
+      await click(expandedToggle as HTMLButtonElement)
+      expect(progressToggle(screen.host)?.getAttribute('aria-expanded')).toBe('false')
+      expect(offersHint(screen.host)).toBe(true)
+      expect(toggleCount(screen.host)).toBe(1)
+    } finally {
+      await screen.unmount()
+    }
+  })
+
+  it('leaves Enter and the send button working while the progress hint is offered', async () => {
+    const { client } = fakeClient()
+    const onSend = vi.fn(), onDraft = vi.fn()
+    const screen = await render(view(client, singleThread(), [], { draft: '目前进度呢？', onSend, onDraft }))
+    try {
+      expect(offersHint(screen.host)).toBe(true)
+      const textarea = screen.host.querySelector<HTMLTextAreaElement>('.ln-composer textarea') as HTMLTextAreaElement
+      const event = await press(textarea, 'Enter')
+      expect(event.defaultPrevented).toBe(true)
+      expect(onSend).toHaveBeenCalledTimes(1)
+      expect(onDraft).not.toHaveBeenCalled()
+      expect(textarea.value).toBe('目前进度呢？')
+      onSend.mockClear()
+      const send = screen.host.querySelector<HTMLButtonElement>('.ln-send-button') as HTMLButtonElement
+      expect(send.disabled).toBe(false)
+      await click(send)
+      expect(onSend).toHaveBeenCalledTimes(1)
+      expect(onDraft).not.toHaveBeenCalled()
+      expect(textarea.value).toBe('目前进度呢？')
+    } finally {
+      await screen.unmount()
+    }
+  })
+
+  it('withholds the hint for group, multiple runs, attachments, quote, @, retry, submitting, stopping, mismatch, unconfirmed and non-question drafts', async () => {
+    const { client } = fakeClient()
+    const file = new File(['x'], 'note.txt')
+    const quote = { artifactId: 'a1', version: 1, kind: 'text' as const, text: '原文' }
+    const cases: Array<{ name: string; thread: ThreadSnapshot; over?: Partial<ViewProps>; toggle: boolean }> = [
+      { name: 'group chat', thread: snapshot('发版群', [member('a1', 'Nova'), member('a2', 'Iris')], { agentRuns: [activeRun()] }), over: { draft: '目前进度呢？' }, toggle: true },
+      { name: 'multiple active runs', thread: singleThread([activeRun(), activeRun({ id: 'run-2' })]), over: { draft: '目前进度呢？' }, toggle: true },
+      { name: 'no active run', thread: singleThread([]), over: { draft: '目前进度呢？' }, toggle: false },
+      { name: 'attachments', thread: singleThread(), over: { draft: '目前进度呢？', files: [file] }, toggle: true },
+      { name: 'quote', thread: singleThread(), over: { draft: '目前进度呢？', quote, onRemoveQuote: () => {} }, toggle: true },
+      { name: '@ mention', thread: singleThread(), over: { draft: '@Nova 目前进度呢？' }, toggle: true },
+      { name: 'error/retry context', thread: singleThread(), over: { draft: '目前进度呢？', error: '连接中断' }, toggle: true },
+      { name: 'recoverable retry context', thread: singleThread(), over: { draft: '目前进度呢？', error: '连接中断', errorRecovery: { text: '失败原文', files: [] }, onRetryFailed: () => {} }, toggle: true },
+      { name: 'submitting', thread: singleThread(), over: { draft: '目前进度呢？', sending: true }, toggle: true },
+      { name: 'stopping', thread: singleThread(), over: { draft: '目前进度呢？', stoppingRunIds: ['run-live'] }, toggle: true },
+      { name: 'cancel requested', thread: singleThread([activeRun({ cancelRequestedAt: '2026-11-27T10:00:05.000Z' })]), over: { draft: '目前进度呢？' }, toggle: true },
+      { name: 'unconfirmed send', thread: singleThread(), over: { draft: '目前进度呢？', pendingConfirmationIds: ['out-1'] }, toggle: true },
+      { name: 'thread mismatch', thread: singleThread(), over: { draft: '目前进度呢？', item: item({ id: 'th-2', threadId: 'th-2', title: '另一个线程' }) }, toggle: false },
+      { name: 'non-current assistant run', thread: singleThread([activeRun({ agentId: 'a2' })]), over: { draft: '目前进度呢？' }, toggle: true },
+      { name: 'non-question', thread: singleThread(), over: { draft: '目前进度呢？顺便看下日志' }, toggle: true },
+      { name: 'ambiguous question', thread: singleThread(), over: { draft: '如何？' }, toggle: true },
+      { name: 'approval pending', thread: singleThread([activeRun({ status: 'waiting', waitReason: 'approval' })]), over: { draft: '目前进度呢？' }, toggle: true },
+      { name: 'queued', thread: singleThread([activeRun({ status: 'queued' })]), over: { draft: '目前进度呢？' }, toggle: true },
+      { name: 'translation', thread: singleThread(), over: { draft: '翻译 any updates?' }, toggle: true },
+      { name: 'multi-intent', thread: singleThread(), over: { draft: '还有多久？顺便改主题' }, toggle: true },
+      { name: 'pause', thread: singleThread(), over: { draft: '暂停' }, toggle: true }
+    ]
+    for (const entry of cases) {
+      const screen = await render(view(client, entry.thread, [], entry.over))
+      try {
+        expect(progressToggle(screen.host) !== null, entry.name).toBe(entry.toggle)
+        expect(offersHint(screen.host), entry.name).toBe(false)
+        if (entry.toggle) expect(toggleCount(screen.host), entry.name).toBe(1)
+      } finally {
+        await screen.unmount()
+      }
+    }
+  })
+
+  it('clears expanded progress on thread switch, running-empty and same-thread new batch', async () => {
+    const { client } = fakeClient()
+    const secondItem = item({ id: 'th-2', threadId: 'th-2', title: '另一个线程' })
+    const secondThread = (agentRuns: unknown[]) => snapshot('另一个线程', [member('a1', 'Nova')], {
+      thread: { id: 'th-2', title: '另一个线程', defaultLeadAgentId: 'a1', projectPath: '/repo/app', projectBindingKind: 'directory', version: 1 },
+      agentRuns
+    })
+    const screen = await render(view(client, singleThread(), [], { draft: '目前进度呢？' }))
+    try {
+      await click(progressToggle(screen.host) as HTMLButtonElement)
+      expect(progressToggle(screen.host)?.getAttribute('aria-expanded')).toBe('true')
+      await screen.rerender(view(client, secondThread([activeRun({ id: 'run-2', threadId: 'th-2' })]), [], {
+        item: secondItem, draft: '目前进度呢？'
+      }))
+      expect(progressToggle(screen.host)?.getAttribute('aria-expanded')).toBe('false')
+      expect(offersHint(screen.host)).toBe(true)
+      await click(progressToggle(screen.host) as HTMLButtonElement)
+      expect(progressToggle(screen.host)?.getAttribute('aria-expanded')).toBe('true')
+      await screen.rerender(view(client, secondThread([]), [], { item: secondItem, draft: '目前进度呢？' }))
+      expect(progressToggle(screen.host)).toBeNull()
+      await screen.rerender(view(client, secondThread([activeRun({ id: 'run-next', threadId: 'th-2' })]), [], {
+        item: secondItem, draft: '目前进度呢？'
+      }))
+      expect(progressToggle(screen.host)?.getAttribute('aria-expanded')).toBe('false')
+      expect(offersHint(screen.host)).toBe(true)
+      await click(progressToggle(screen.host) as HTMLButtonElement)
+      expect(progressToggle(screen.host)?.getAttribute('aria-expanded')).toBe('true')
+      await screen.rerender(view(client, secondThread([activeRun({ id: 'run-replaced', threadId: 'th-2' })]), [], {
+        item: secondItem, draft: '目前进度呢？'
+      }))
+      expect(progressToggle(screen.host)?.getAttribute('aria-expanded')).toBe('false')
+      expect(offersHint(screen.host)).toBe(true)
+    } finally {
+      await screen.unmount()
+    }
+  })
+
+  it('keeps expanded progress stable while the active roster grows or shrinks', async () => {
+    const { client } = fakeClient()
+    const screen = await render(view(client, singleThread(), [], { draft: '目前进度呢？' }))
+    try {
+      const trigger = progressToggle(screen.host)!
+      trigger.focus()
+      await click(trigger)
+      expect(progressToggle(screen.host)?.getAttribute('aria-expanded')).toBe('true')
+      await screen.rerender(view(client, singleThread([activeRun(), activeRun({ id: 'run-2' })]), [], { draft: '目前进度呢？' }))
+      expect(progressToggle(screen.host)?.getAttribute('aria-expanded')).toBe('true')
+      expect(progressToggle(screen.host)).toBe(trigger)
+      expect(document.activeElement).toBe(trigger)
+      expect(offersHint(screen.host)).toBe(false)
+      await screen.rerender(view(client, singleThread([activeRun()]), [], { draft: '目前进度呢？' }))
+      expect(progressToggle(screen.host)?.getAttribute('aria-expanded')).toBe('true')
+      await click(progressToggle(screen.host) as HTMLButtonElement)
+      expect(progressToggle(screen.host)?.getAttribute('aria-expanded')).toBe('false')
+      expect(offersHint(screen.host)).toBe(true)
+    } finally {
+      await screen.unmount()
+    }
+  })
+
+  it('wires single-run stop and stopping disable through the progress block', async () => {
+    const { client } = fakeClient()
+    const onStopRun = vi.fn()
+    const thread = singleThread()
+    const stopButton = (host: HTMLElement) => Array.from(host.querySelectorAll<HTMLButtonElement>('button'))
+      .find(button => button.getAttribute('aria-label') === '停止本次运行') ?? null
+    const screen = await render(view(client, thread, [], { onStopRun }))
+    try {
+      const stop = stopButton(screen.host)
+      expect(stop).not.toBeNull()
+      expect(stop?.disabled).toBe(false)
+      await click(stop as HTMLButtonElement)
+      expect(onStopRun).toHaveBeenCalledWith(expect.objectContaining({ id: 'run-live' }))
+      await screen.rerender(view(client, thread, [], { onStopRun, stoppingRunIds: ['run-live'] }))
+      const stopping = stopButton(screen.host)
+      expect(stopping?.disabled).toBe(true)
     } finally {
       await screen.unmount()
     }

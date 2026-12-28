@@ -6,7 +6,7 @@
 .ln-run-line{display:flex;justify-content:space-between;align-items:baseline;gap:14px;min-width:0}
 .ln-run-line strong,.ln-run-line h2{min-width:0;overflow-wrap:anywhere}
 .ln-run-badge{flex-shrink:0;font-size:12px;border-radius:999px;font-variant-numeric:tabular-nums;padding:3px 7px;background:var(--ln-soft-fill,var(--ln-card));color:var(--ln-muted);white-space:nowrap}
-.ln-run-description{margin-top:8px!important;line-height:1.65}.ln-run-meta,.ln-run-hint{font-size:13px;color:var(--ln-muted)!important;margin-top:6px!important;line-height:1.6}
+.ln-run-description{margin-top:8px!important;line-height:1.65}.ln-run-meta,.ln-run-hint{overflow-wrap:anywhere;font-size:13px;color:var(--ln-muted)!important;margin-top:6px!important;line-height:1.6}
 .ln-run-group{padding:18px 0;border-top:1px solid var(--ln-soft-line,var(--ln-line))}.ln-run-group h3{font-size:14px;font-weight:650;margin-bottom:8px!important}
 .ln-run-list{list-style:none;padding:0;margin:10px 0 0;display:grid;gap:10px}
 .ln-run-task,.ln-run-artifact,.ln-run-completion{background:var(--ln-soft-fill,var(--ln-card));border:1px solid color-mix(in srgb,var(--ln-text) 6%,transparent);border-radius:14px;padding:12px 14px;min-width:0}

@@ -1,0 +1,244 @@
+// @vitest-environment happy-dom
+import { act, createElement, type ReactElement } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { AgentRunView } from '@contracts'
+import { RunProgress, type RunProgressProps } from './RunningActivity'
+
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+const run = (over: Partial<AgentRunView> = {}): AgentRunView => ({
+  id: 'r1', threadTurnId: null, conversationId: 'th', agentId: 'a', taskId: null,
+  responsibilityKey: 'k', responsibilityGeneration: 0, purpose: '', completionRole: 'required',
+  status: 'running', waitReason: null, cancelRequestedAt: null, cancelReasonCode: null, cancelAcknowledgedAt: null,
+  terminalResolutionSource: null, terminalReasonCode: null, failure: null,
+  runtimeModel: null, executionEpoch: 0, permissionSemantics: 'core_enforced_v1', invocationKind: 'direct',
+  triggerDeliveryGeneration: 0, a2aParentAgentRunId: null, a2aRootAgentRunId: null, a2aDepth: 0,
+  executionEvidenceCount: 0, executionEvidenceChangeSequence: 0, hasUnsettledExternalEffects: false,
+  workspace: null, startingGitObservation: null, endingGitObservation: null, version: 1,
+  createdAt: '2026-11-22T00:00:00.000Z', startedAt: '2026-11-22T00:00:00.000Z',
+  endedAt: null, updatedAt: '2026-11-22T00:00:39.000Z', ...over
+})
+
+const props = (over: Partial<RunProgressProps> = {}): RunProgressProps => ({
+  runs: [],
+  nameFor: agentId => agentId === 'a' ? 'Nova' : agentId === 'b' ? 'Iris' : agentId === 'c' ? 'Nora' : agentId,
+  waitingRuns: new Set<string>(),
+  pendingApprovalRunIds: [],
+  stoppingRunIds: [],
+  expanded: false,
+  onExpandedChange: () => {},
+  ...over
+})
+
+const html = (over: Partial<RunProgressProps> = {}): string =>
+  renderToStaticMarkup(createElement(RunProgress, props(over)))
+
+const toggleTag = (markup: string): string =>
+  markup.match(/<button[^>]*aria-expanded="(?:true|false)"[^>]*>/u)?.[0] ?? ''
+
+const controlsId = (markup: string): string =>
+  toggleTag(markup).match(/aria-controls="([^"]+)"/u)?.[1] ?? ''
+
+const item = (markup: string, id: string): string =>
+  markup.match(new RegExp(`<li[^>]*data-run-id="${id}"[^>]*>[\\s\\S]*?</li>`, 'u'))?.[0] ?? ''
+
+describe('RunProgress task capsule', () => {
+  it('returns null without active runs', () => {
+    expect(html()).toBe('')
+    expect(html({ runs: [run({ status: 'succeeded', endedAt: '2026-11-22T00:00:10.000Z' })] })).toBe('')
+  })
+
+  it('keeps the single RunningActivity stop and renders details only while open', () => {
+    const single = run({ executionToolCount: 2, inputSummary: '整理发布说明' })
+    const collapsed = html({ runs: [single], onStopRun: () => {} })
+    expect(collapsed).toContain('ln-running-status')
+    expect(collapsed).toContain('data-state="working"')
+    expect(collapsed).toContain('Nova正在处理')
+    expect(collapsed).toContain('aria-label="停止本次运行"')
+    expect(collapsed).toContain('>停止</button>')
+    expect(collapsed).toContain('class="ln-action"')
+    expect(collapsed).toContain('ln-icon')
+    expect(toggleTag(collapsed)).toContain('aria-expanded="false"')
+    expect(toggleTag(collapsed)).not.toContain('ln-thinking-toggle')
+    expect(collapsed).not.toContain('ln-chat-tools-body')
+    const id = controlsId(collapsed)
+    expect(id).not.toBe('')
+    expect(collapsed).toMatch(new RegExp(`id="${id}"[^>]*hidden=""`, 'u'))
+    expect(collapsed).not.toContain('整理发布说明')
+    expect(collapsed).not.toContain('ln-run-task')
+
+    const expanded = html({ runs: [single], onStopRun: () => {}, expanded: true })
+    expect(toggleTag(expanded)).toContain('aria-expanded="true"')
+    expect(expanded).not.toMatch(new RegExp(`id="${controlsId(expanded)}"[^>]*hidden=""`, 'u'))
+    expect(expanded).toContain('整理发布说明')
+    expect(expanded).toContain('ln-run-task')
+    expect(expanded).toContain('执行中')
+    expect(expanded).toContain('工具 2 项')
+    expect(expanded).toContain('工作了')
+    expect(expanded).not.toContain('权限由')
+    expect(expanded).not.toContain('仅提示')
+    expect(expanded).not.toContain('开始于')
+    expect(expanded.match(/aria-label="停止本次运行"/gu)).toHaveLength(1)
+    expect(expanded).not.toContain('aria-label="停止：Nova"')
+  })
+
+  it('does not call a stopping single run working and disables its stop', () => {
+    const stopping = html({
+      runs: [run({ cancelRequestedAt: '2026-11-22T00:01:00.000Z' })],
+      onStopRun: () => {}, expanded: true
+    })
+    expect(stopping).toContain('data-state="stopping"')
+    expect(stopping).toContain('正在停止…')
+    expect(stopping).not.toContain('正在处理')
+    const stop = stopping.match(/<button[^>]*aria-label="停止本次运行"[^>]*>/u)?.[0] ?? ''
+    expect(stop).toContain('disabled=""')
+  })
+
+  it('keeps queued out of running and hides unknown tools and unstarted time', () => {
+    const queued = html({
+      runs: [run({
+        status: 'queued', waitReason: null, startedAt: null,
+        createdAt: '2026-11-22T00:00:00.000Z', executionEvidenceCount: 4
+      })],
+      expanded: true
+    })
+    expect(queued).toContain('Nova · 排队中')
+    expect(queued).toContain('排队中')
+    expect(queued).not.toContain('正在处理')
+    expect(queued).not.toContain('执行中')
+    expect(queued).not.toContain('正在运行')
+    expect(queued).not.toContain('工作了')
+    expect(queued).not.toMatch(/工具 \d/u)
+    expect(html({ runs: [run({ executionToolCount: 0 })], expanded: true })).toContain('工具 0 项')
+  })
+
+  it('keeps the waiting copy, opens no stop for waiting items and marks approval only in details', () => {
+    const question = html({
+      runs: [run({ status: 'waiting', waitReason: 'user_input' })],
+      waitingRuns: new Set(['r1']), onStopRun: () => {}, expanded: true
+    })
+    expect(question).toContain('Nova · 等你回答')
+    expect(question).not.toContain('aria-label="停止本次运行"')
+    expect(question).not.toContain('aria-label="停止：Nova"')
+    expect(question).not.toMatch(/同意|批准|拒绝|允许/u)
+
+    const approval = html({
+      runs: [run({ status: 'waiting', waitReason: 'approval' })],
+      waitingRuns: new Set(['r1']), pendingApprovalRunIds: ['r1'],
+      onStopRun: () => {}, expanded: true
+    })
+    expect(approval).toContain('Nova · 等待审批')
+    expect(approval).not.toContain('等你回答')
+    expect(approval).toContain('等待审批')
+    expect(approval).not.toContain('aria-label="停止本次运行"')
+    expect(approval).not.toContain('aria-label="停止：Nova"')
+    expect(approval).not.toMatch(/同意|批准|拒绝|允许/u)
+  })
+
+  it('folds multiple runs by run id, prioritizes states and stops only exact eligible runs', () => {
+    const runs = [
+      run({ id: 'r1', agentId: 'a', cancelRequestedAt: '2026-11-22T00:01:00.000Z' }),
+      run({ id: 'r2', agentId: 'a', executionToolCount: 0 }),
+      run({ id: 'r3', agentId: 'b', status: 'waiting', waitReason: 'approval' }),
+      run({ id: 'r4', agentId: 'c', status: 'queued', waitReason: null, startedAt: null })
+    ]
+    const common = {
+      runs, waitingRuns: new Set(['r3']), pendingApprovalRunIds: ['r3'],
+      onStopRun: () => {}, expanded: true
+    }
+    const multi = html(common)
+    expect(multi).toContain('共 4 项 · 1 项正在停止')
+    expect(multi.match(/aria-expanded=/gu)).toHaveLength(1)
+    expect(multi).toContain('data-run-id="r1"')
+    expect(multi).toContain('data-run-id="r2"')
+    expect(item(multi, 'r1')).toContain('正在停止…')
+    expect(item(multi, 'r1')).not.toContain('正在处理')
+    expect(item(multi, 'r1')).toContain('disabled=""')
+    expect(item(multi, 'r2')).toContain('执行中')
+    expect(item(multi, 'r2')).toContain('工具 0 项')
+    expect(item(multi, 'r2')).toContain('工作了')
+    expect(item(multi, 'r2')).toContain('停止：Nova')
+    expect(item(multi, 'r2')).not.toContain('disabled=""')
+    expect(item(multi, 'r3')).toContain('等待审批')
+    expect(item(multi, 'r3')).not.toContain('<button')
+    expect(item(multi, 'r4')).toContain('排队中')
+    expect(item(multi, 'r4')).not.toContain('工作了')
+    expect(item(multi, 'r4')).not.toContain('工具 ')
+    expect(item(multi, 'r4')).toContain('停止：Nora')
+    expect(multi).not.toMatch(/同意|批准|拒绝|允许/u)
+
+    const collapsed = html({ ...common, expanded: false })
+    expect(collapsed).not.toContain('ln-run-task')
+    expect(collapsed).not.toContain('Nova')
+    expect(collapsed).not.toContain('整理')
+    expect(collapsed).toMatch(new RegExp(`id="${controlsId(collapsed)}"[^>]*hidden=""`, 'u'))
+
+    const queuedOnly = html({ runs: [run({ id: 'q1', status: 'queued', startedAt: null }), run({ id: 'q2', status: 'queued', startedAt: null })] })
+    expect(queuedOnly).toContain('2 项排队中')
+    expect(queuedOnly).not.toContain('正在处理')
+    expect(queuedOnly).not.toContain('执行中')
+  })
+
+  it('shows the question hint only for a single run on the existing toggle', () => {
+    const single = run()
+    const hint = html({ runs: [single], questionHint: true })
+    expect(hint).toContain('查看当前进度')
+    expect(hint.match(/aria-expanded=/gu)).toHaveLength(1)
+    expect(html({ runs: [single] })).not.toContain('查看当前进度')
+    const multiHint = html({ runs: [run(), run({ id: 'r2', agentId: 'b' })], questionHint: true })
+    expect(multiHint).not.toContain('查看当前进度')
+    expect(multiHint).toContain('2 项正在处理')
+    expect(multiHint.match(/aria-expanded=/gu)).toHaveLength(1)
+  })
+})
+
+describe('RunProgress interaction', () => {
+  let host: HTMLDivElement
+  let root: Root
+  beforeEach(() => { host = document.createElement('div'); document.body.append(host); root = createRoot(host) })
+  afterEach(() => { act(() => root.unmount()); host.remove(); vi.restoreAllMocks() })
+  const render = (node: ReactElement) => act(async () => { root.render(node) })
+
+  it('toggles controlled expansion, keeps focus on the button and stops the exact run', async () => {
+    const onExpandedChange = vi.fn()
+    const onStopRun = vi.fn()
+    const first = run({ id: 'r1', agentId: 'a' })
+    const second = run({ id: 'r2', agentId: 'a' })
+    const waiting = run({ id: 'r3', agentId: 'b', status: 'waiting', waitReason: 'approval' })
+    const base = props({
+      runs: [first, second, waiting],
+      waitingRuns: new Set(['r3']),
+      pendingApprovalRunIds: ['r3'],
+      stoppingRunIds: ['r1'],
+      onStopRun, expanded: false, onExpandedChange
+    })
+    await render(createElement(RunProgress, base))
+    const toggle = host.querySelector<HTMLButtonElement>('button[aria-expanded]')!
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    expect(toggle.classList.contains('ln-action')).toBe(true)
+    expect(host.querySelectorAll('.ln-run-task')).toHaveLength(0)
+    toggle.focus()
+    act(() => toggle.click())
+    expect(onExpandedChange).toHaveBeenCalledWith(true)
+    await render(createElement(RunProgress, { ...base, expanded: true }))
+    const openToggle = host.querySelector<HTMLButtonElement>('button[aria-expanded]')!
+    expect(openToggle.getAttribute('aria-expanded')).toBe('true')
+    expect(document.activeElement).toBe(openToggle)
+    const panel = document.getElementById(openToggle.getAttribute('aria-controls')!)!
+    expect(panel.hidden).toBe(false)
+    expect(panel.tabIndex).toBe(-1)
+    expect((host.firstElementChild as HTMLElement).tabIndex).toBe(-1)
+    expect(host.querySelectorAll('.ln-run-task')).toHaveLength(3)
+    const stops = [...host.querySelectorAll<HTMLButtonElement>('button[aria-label^="停止："]')]
+    expect(stops).toHaveLength(2)
+    expect(stops[0]!.getAttribute('data-run-id')).toBe('r1')
+    expect(stops[0]!.disabled).toBe(true)
+    expect(stops[1]!.getAttribute('data-run-id')).toBe('r2')
+    expect(stops[1]!.disabled).toBe(false)
+    act(() => stops[1]!.click())
+    expect(onStopRun).toHaveBeenCalledTimes(1)
+    expect(onStopRun).toHaveBeenCalledWith(second)
+  })
+})
