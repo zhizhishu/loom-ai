@@ -402,7 +402,10 @@ fn text<'a>(section: Option<&'a Map<String, Value>>, field: &str) -> &'a str {
 /// The protocol the given model is on right now. A model-level `api` wins over the section's own
 /// value in Pi (provider-composer.js:49), and a section with neither is on the historical default.
 /// Only this one value is in force: a stray `api` left on another old model is not.
-fn effective_api<'a>(section: Option<&'a Map<String, Value>>, model_id: &str) -> &'a str {
+pub(crate) fn effective_api<'a>(
+    section: Option<&'a Map<String, Value>>,
+    model_id: &str,
+) -> &'a str {
     let model = section
         .and_then(|section| section.get("models"))
         .and_then(Value::as_array)

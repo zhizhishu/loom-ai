@@ -464,6 +464,52 @@ pub async fn request_step(
     unreachable!("two attempts always return a reply or error")
 }
 
+/// Stable, dynamic-free system prefix for isolated foreground asks.
+pub const ISOLATED_SYSTEM_PREFIX: &str = "You are LOOM, a concise, responsive personal assistant.";
+
+fn isolated_step<'a>(
+    endpoint: &'a str,
+    api_key: Option<&'a str>,
+    model: &'a str,
+) -> FastloopStep<'a> {
+    FastloopStep {
+        endpoint,
+        api_key,
+        model,
+        system: ISOLATED_SYSTEM_PREFIX,
+        memory: &[],
+        memory_budget_bytes: 0,
+        tools: &[],
+        effort: Some("off"),
+        max_tokens: 4096,
+        public_reasoning: false,
+    }
+}
+
+/// One user-triggered, tool-less foreground ask. It never reads prior turns,
+/// global memory, tools or the thread-scoped inbox, and has no delta callback.
+pub async fn request_isolated(
+    endpoint: &str,
+    api_key: Option<&str>,
+    model: &str,
+    question: &str,
+) -> Result<FastloopReply, String> {
+    if question.trim().is_empty() || question.len() > 65_536 {
+        return Err("invalid_text".into());
+    }
+    let step = isolated_step(endpoint, api_key, model);
+    // A private empty inbox keeps the shared thread inbox untouched; the only
+    // history entry is this request's user question.
+    let inbox = FastloopInbox::default();
+    let mut history = vec![json!({"role":"user","content":question})];
+    let mut discard = |_: FastloopDelta| {};
+    let reply = request_step(&step, &inbox, &mut history, &mut discard).await?;
+    if !reply.tool_calls.is_empty() {
+        return Err("isolated provider returned tool calls".into());
+    }
+    Ok(reply)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -613,5 +659,38 @@ mod tests {
         r.text.clear();
         r.finish_reason = Some("stop".into());
         assert!(!r.needs_more_room());
+    }
+
+    #[test]
+    fn isolated_step_keeps_only_the_stable_prefix_and_user_question() {
+        let step = isolated_step("", None, "");
+        assert_eq!(step.system, ISOLATED_SYSTEM_PREFIX);
+        assert!(step.memory.is_empty());
+        assert!(step.tools.is_empty());
+        assert_eq!(step.effort, Some("off"));
+        assert!(!step.public_reasoning);
+        let inbox = FastloopInbox::default();
+        let mut history = vec![json!({"role":"user","content":"orchard"})];
+        let out = messages_for_step(&step, &inbox, &mut history);
+        assert_eq!(
+            out,
+            vec![
+                json!({"role":"system","content":ISOLATED_SYSTEM_PREFIX}),
+                json!({"role":"user","content":"orchard"})
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn isolated_request_rejects_empty_or_oversized_questions_before_network() {
+        let endpoint = "http://127.0.0.1:9/chat/completions";
+        assert!(request_isolated(endpoint, None, "m", "").await.is_err());
+        assert!(request_isolated(endpoint, None, "m", "   ").await.is_err());
+        let oversized = "x".repeat(65_537);
+        assert!(
+            request_isolated(endpoint, None, "m", &oversized)
+                .await
+                .is_err()
+        );
     }
 }

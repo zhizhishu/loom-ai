@@ -1125,6 +1125,7 @@ fn mcp_artifact(
 fn configured_fastloop_provider(
     db: &rusqlite::Connection,
     dir: &Path,
+    isolate: bool,
 ) -> Result<(String, String, String)> {
     let home = loom_core::pi_provider_settings::runtime_home(&dir.canonicalize()?);
     let settings: Value = serde_json::from_slice(&std::fs::read(home.join("settings.json"))?)?;
@@ -1133,11 +1134,32 @@ fn configured_fastloop_provider(
         .get("providers")
         .and_then(|p| p.get(loom_core::pi_provider_settings::PROVIDER_ID))
         .context("fastloop_provider_unconfigured")?;
+    if isolate {
+        anyhow::ensure!(
+            settings["defaultProvider"].as_str()
+                == Some(loom_core::pi_provider_settings::PROVIDER_ID),
+            "fastloop_provider_unconfigured"
+        );
+    }
     let model = settings["defaultModel"]
         .as_str()
         .filter(|m| !m.trim().is_empty())
         .context("fastloop_model_unconfigured")?
         .to_owned();
+    if isolate {
+        // Never replace an orphaned default with another model, or change its wire protocol.
+        anyhow::ensure!(
+            section["models"].as_array().is_some_and(|models| models
+                .iter()
+                .any(|m| m["id"].as_str() == Some(model.as_str()))),
+            "fastloop_model_unconfigured"
+        );
+        anyhow::ensure!(
+            loom_core::pi_provider_settings::effective_api(section.as_object(), &model)
+                == loom_core::pi_provider_settings::DEFAULT_API,
+            "fastloop_protocol_unsupported"
+        );
+    }
     let base = section["baseUrl"]
         .as_str()
         .context("fastloop_url_unconfigured")?
@@ -14329,12 +14351,55 @@ impl Core {
                     "owner_required"
                 );
                 let p = request.params.as_object().context("fastloop_parameters")?;
+                let isolate = match p.get("isolate") {
+                    None => false,
+                    Some(Value::Bool(value)) => *value,
+                    Some(_) => anyhow::bail!("invalid_isolate"),
+                };
                 let thread = ThreadId::parse(
                     p.get("threadId")
                         .and_then(Value::as_str)
                         .context("invalid_thread")?,
                 )
                 .map_err(|_| anyhow::anyhow!("invalid_thread"))?;
+                if isolate {
+                    anyhow::ensure!(
+                        p.keys().all(|key| matches!(
+                            key.as_str(),
+                            "threadId" | "question" | "effort" | "isolate"
+                        )),
+                        "invalid_isolate_parameters"
+                    );
+                    let question = p
+                        .get("question")
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.trim().is_empty() && s.len() <= 65_536)
+                        .context("invalid_text")?
+                        .to_owned();
+                    if let Some(effort) = p.get("effort") {
+                        anyhow::ensure!(
+                            matches!(effort.as_str(), Some("off" | "none")),
+                            "invalid_isolated_effort"
+                        );
+                    }
+                    let (endpoint, configured_model, api_key) = {
+                        let db = self.database.lock().await;
+                        configured_fastloop_provider(db.connection(), &self.data_dir, true)?
+                    };
+                    let reply = loom_core::muse_fastloop::request_isolated(
+                        &endpoint,
+                        Some(&api_key),
+                        &configured_model,
+                        &question,
+                    )
+                    .await
+                    .map_err(anyhow::Error::msg)?;
+                    return Ok(json!({
+                        "threadId": thread.as_str(),
+                        "text": reply.text,
+                        "isolated": true
+                    }));
+                }
                 let prompt = p
                     .get("text")
                     .and_then(Value::as_str)
@@ -14349,7 +14414,7 @@ impl Core {
                 let (endpoint, configured_model, api_key, mem_texts) = {
                     let db = self.database.lock().await;
                     let (ep, mdl, key) =
-                        configured_fastloop_provider(db.connection(), &self.data_dir)?;
+                        configured_fastloop_provider(db.connection(), &self.data_dir, false)?;
                     let mem = loom_core::muse_memory::MemoryStore::open(&self.data_dir)
                         .and_then(|s| s.search_idf(&prompt, 64))
                         .unwrap_or_default()
@@ -43820,6 +43885,506 @@ for line in sys.stdin:
         assert_eq!(reply.result.unwrap()["allowUnmatched"], true);
         drop(core);
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    fn write_fastloop_provider(
+        root: &Path,
+        endpoint: &str,
+        api: Option<&str>,
+        provider: Option<&str>,
+        model: &str,
+        models: &[&str],
+    ) {
+        let home = root.join("core-data/runtime-home/pi");
+        std::fs::create_dir_all(&home).unwrap();
+        let mut section = json!({
+            "baseUrl": endpoint,
+            "apiKey": "$OCT_API_KEY",
+            "models": models.iter().map(|id| json!({"id": *id})).collect::<Vec<_>>()
+        });
+        if let Some(api) = api {
+            section["api"] = json!(api);
+        }
+        let mut settings = json!({"defaultModel": model});
+        if let Some(provider) = provider {
+            settings["defaultProvider"] = json!(provider);
+        }
+        std::fs::write(
+            home.join("models.json"),
+            serde_json::to_vec(&json!({"providers": {"loom": section}})).unwrap(),
+        )
+        .unwrap();
+        std::fs::write(
+            home.join("settings.json"),
+            serde_json::to_vec(&settings).unwrap(),
+        )
+        .unwrap();
+    }
+
+    async fn fastloop_fixture() -> (
+        Arc<Core>,
+        PathBuf,
+        String,
+        Arc<tokio::sync::Mutex<Vec<Value>>>,
+        tokio::task::JoinHandle<()>,
+        tokio::sync::mpsc::UnboundedReceiver<String>,
+    ) {
+        use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
+        let (database, root) = loom_core::test_support::seeded_runtime_database();
+        let revision =
+            loom_core::member_environment::common::get(database.connection(), AdapterKind::Pi)
+                .unwrap()["revision"]
+                .as_i64()
+                .unwrap();
+        loom_core::member_environment::common::prepare(
+            database.connection(),
+            AdapterKind::Pi,
+            loom_core::member_environment::common::Edit {
+                expected_revision: revision,
+                json: json!({"OCT_API_KEY": "sk-test-fastloop-fixture"}).to_string(),
+            },
+        )
+        .unwrap()
+        .commit(database.connection())
+        .unwrap();
+        let mut core = test_core_for_database(&root, database).unwrap();
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
+        let seen = Arc::new(tokio::sync::Mutex::new(Vec::new()));
+        let seen_for_server = seen.clone();
+        let server = tokio::spawn(async move {
+            loop {
+                let Ok((socket, _)) = listener.accept().await else {
+                    break;
+                };
+                let seen = seen_for_server.clone();
+                tokio::spawn(async move {
+                    let mut io = tokio::io::BufReader::new(socket);
+                    let mut content_length = 0usize;
+                    loop {
+                        let mut line = String::new();
+                        match io.read_line(&mut line).await {
+                            Ok(0) | Err(_) => return,
+                            Ok(_) => {}
+                        }
+                        if line == "\r\n" {
+                            break;
+                        }
+                        if let Some((name, value)) = line.split_once(':')
+                            && name.eq_ignore_ascii_case("content-length")
+                        {
+                            content_length = value.trim().parse().unwrap_or(0);
+                        }
+                    }
+                    let mut body = vec![0u8; content_length];
+                    if io.read_exact(&mut body).await.is_err() {
+                        return;
+                    }
+                    let request: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+                    let prompt = request["messages"]
+                        .as_array()
+                        .and_then(|messages| messages.iter().rev().find(|m| m["role"] == "user"))
+                        .and_then(|m| m["content"].as_str())
+                        .unwrap_or_default()
+                        .to_owned();
+                    seen.lock().await.push(request);
+                    let answer = format!("<think>private-reasoning</think>answer:{prompt}");
+                    let body = format!(
+                        "data: {}\n\ndata: {}\n\ndata: [DONE]\n\n",
+                        json!({"choices":[{"delta":{"content":answer}}]}),
+                        json!({"choices":[{"delta":{},"finish_reason":"stop"}]}),
+                    );
+                    let reply = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        body.len(),
+                        body
+                    );
+                    let _ = io.get_mut().write_all(reply.as_bytes()).await;
+                    let _ = io.get_mut().shutdown().await;
+                });
+            }
+        });
+        let (output, output_rx) = tokio::sync::mpsc::unbounded_channel();
+        core.output = output;
+        write_fastloop_provider(
+            &root,
+            &endpoint,
+            None,
+            Some("loom"),
+            "fixture-model",
+            &["fixture-model"],
+        );
+        (Arc::new(core), root, endpoint, seen, server, output_rx)
+    }
+
+    #[tokio::test]
+    async fn muse_fastloop_isolated_question_is_exact_and_isolated() {
+        use loom_core::draft_client::DraftClient;
+        let (core, root, _endpoint, seen, server, mut output_rx) = fastloop_fixture().await;
+        let store = loom_core::muse_memory::MemoryStore::open(&core.data_dir).unwrap();
+        store
+            .remember("orchard synthetic global memory", "user", false)
+            .unwrap();
+        drop(store);
+        let tid = ThreadId::new().to_string();
+        loom_core::muse_fastloop::thread_inbox(&tid).push(
+            loom_core::muse_fastloop::IncomingUserMessage {
+                text: "queued inbox orchard".into(),
+            },
+        );
+        let desktop = DraftClient::default();
+        let call = |client: DraftClient, is_owner: bool, params: Value| Request {
+            client,
+            is_owner,
+            id: json!(1),
+            method: "chat.muse.fastloop".into(),
+            params,
+        };
+        let web = DraftClient::verified_web(&"c".repeat(64)).unwrap();
+        let member = call(
+            web.clone(),
+            false,
+            json!({"threadId": tid, "question": "orchard", "effort": "off", "isolate": true}),
+        );
+        let reply = response_for_request(&core, &member, Instant::now()).await;
+        assert_eq!(reply.error.unwrap().message, "owner_required");
+        for (params, code) in [
+            (
+                json!({"threadId": tid, "question": "orchard", "isolate": "true"}),
+                "invalid_isolate",
+            ),
+            (
+                json!({"threadId": tid, "question": "orchard", "isolate": 1}),
+                "invalid_isolate",
+            ),
+            (
+                json!({"threadId": tid, "text": "orchard", "effort": "off", "isolate": true}),
+                "invalid_isolate_parameters",
+            ),
+            (
+                json!({"threadId": tid, "question": "orchard", "effort": "off", "isolate": true, "system": "x"}),
+                "invalid_isolate_parameters",
+            ),
+            (
+                json!({"threadId": tid, "question": "orchard", "effort": "off", "isolate": true, "model": "x"}),
+                "invalid_isolate_parameters",
+            ),
+            (
+                json!({"threadId": tid, "question": "orchard", "effort": "off", "isolate": true, "tools": []}),
+                "invalid_isolate_parameters",
+            ),
+            (
+                json!({"threadId": tid, "question": "orchard", "effort": "off", "isolate": true, "history": []}),
+                "invalid_isolate_parameters",
+            ),
+            (
+                json!({"threadId": tid, "question": "", "effort": "off", "isolate": true}),
+                "invalid_text",
+            ),
+            (
+                json!({"threadId": tid, "question": "x".repeat(65_537), "effort": "off", "isolate": true}),
+                "invalid_text",
+            ),
+            (
+                json!({"threadId": tid, "question": "orchard", "effort": "high", "isolate": true}),
+                "invalid_isolated_effort",
+            ),
+        ] {
+            let request = call(desktop.clone(), false, params);
+            let reply = response_for_request(&core, &request, Instant::now()).await;
+            assert_eq!(reply.error.unwrap().message, code);
+        }
+        assert!(seen.lock().await.is_empty());
+        let request = call(
+            desktop,
+            false,
+            json!({"threadId": tid, "question": "orchard", "effort": "off", "isolate": true}),
+        );
+        let reply = response_for_request(&core, &request, Instant::now()).await;
+        assert!(reply.error.is_none());
+        let result = reply.result.unwrap();
+        assert_eq!(
+            result,
+            json!({"threadId": tid, "text": "answer:orchard", "isolated": true})
+        );
+        assert_eq!(result.as_object().unwrap().len(), 3);
+        assert!(output_rx.try_recv().is_err());
+        let queued = loom_core::muse_fastloop::thread_inbox(&tid).drain_inbox();
+        assert_eq!(queued.len(), 1);
+        assert_eq!(queued[0].text, "queued inbox orchard");
+        let owner = call(
+            web,
+            true,
+            json!({"threadId": tid, "question": "orchard", "effort": "off", "isolate": true}),
+        );
+        let reply = response_for_request(&core, &owner, Instant::now()).await;
+        assert_eq!(reply.result.unwrap()["isolated"], true);
+        let requests = seen.lock().await;
+        assert_eq!(requests.len(), 2);
+        let wire = &requests[0];
+        assert_eq!(wire["model"], "fixture-model");
+        assert_eq!(wire["reasoning_effort"], "none");
+        assert!(wire.get("tools").is_none());
+        let messages = wire["messages"].as_array().unwrap();
+        assert_eq!(
+            messages,
+            &vec![
+                json!({"role": "system", "content": loom_core::muse_fastloop::ISOLATED_SYSTEM_PREFIX}),
+                json!({"role": "user", "content": "orchard"})
+            ]
+        );
+        let wire_text = wire.to_string();
+        for excluded in [
+            "synthetic global memory",
+            "queued inbox orchard",
+            "private-reasoning",
+        ] {
+            assert!(
+                !wire_text.contains(excluded),
+                "{excluded} leaked into isolated wire"
+            );
+        }
+        drop(requests);
+        server.abort();
+        drop(core);
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[tokio::test]
+    async fn muse_fastloop_non_isolated_behavior_is_unchanged() {
+        use loom_core::draft_client::DraftClient;
+        let (core, root, _endpoint, seen, server, mut output_rx) = fastloop_fixture().await;
+        let store = loom_core::muse_memory::MemoryStore::open(&core.data_dir).unwrap();
+        store
+            .remember("orchard synthetic global memory", "user", false)
+            .unwrap();
+        drop(store);
+        let tid = ThreadId::new().to_string();
+        loom_core::muse_fastloop::thread_inbox(&tid).push(
+            loom_core::muse_fastloop::IncomingUserMessage {
+                text: "queued inbox orchard".into(),
+            },
+        );
+        let old = Request {
+            client: DraftClient::default(),
+            is_owner: false,
+            id: json!(1),
+            method: "chat.muse.fastloop".into(),
+            params: json!({
+                "threadId": tid,
+                "text": "orchard",
+                "effort": "high",
+                "system": "client system",
+                "model": "client-model",
+                "history": [{"role":"user","content":"old turn"}]
+            }),
+        };
+        let reply = response_for_request(&core, &old, Instant::now()).await;
+        assert!(reply.error.is_none());
+        let result = reply.result.unwrap();
+        assert_eq!(result["text"], "answer:queued inbox orchard");
+        assert_eq!(result["reasoning"], "private-reasoning");
+        assert_eq!(result["finishReason"], "stop");
+        assert!(result.get("isolated").is_none());
+        assert_eq!(result.as_object().unwrap().len(), 4);
+        assert!(
+            loom_core::muse_fastloop::thread_inbox(&tid)
+                .drain_inbox()
+                .is_empty()
+        );
+        let requests = seen.lock().await;
+        assert_eq!(requests.len(), 1);
+        let wire = &requests[0];
+        assert_eq!(wire["model"], "client-model");
+        assert_eq!(wire["reasoning_effort"], "high");
+        let messages = wire["messages"].as_array().unwrap();
+        let system = messages[0]["content"].as_str().unwrap();
+        assert!(system.starts_with("client system"));
+        assert!(system.contains("synthetic global memory"));
+        for expected in ["old turn", "queued inbox orchard", "orchard"] {
+            assert!(
+                messages
+                    .iter()
+                    .any(|m| m["role"] == "user" && m["content"] == expected)
+            );
+        }
+        assert_eq!(messages.last().unwrap()["content"], "queued inbox orchard");
+        drop(requests);
+        let (mut reasoning_delta, mut text_delta) = (String::new(), String::new());
+        while let Ok(frame) = output_rx.try_recv() {
+            let frame: Value = serde_json::from_str(&frame).unwrap();
+            if frame["method"] == "muse.fastloop.delta" {
+                let delta = frame["params"]["delta"].as_str().unwrap_or_default();
+                match frame["params"]["kind"].as_str() {
+                    Some("reasoning") => reasoning_delta.push_str(delta),
+                    Some("text") => text_delta.push_str(delta),
+                    _ => {}
+                }
+            }
+        }
+        assert_eq!(reasoning_delta, "private-reasoning");
+        assert_eq!(text_delta, "answer:queued inbox orchard");
+        let false_flag = Request {
+            client: DraftClient::default(),
+            is_owner: false,
+            id: json!(2),
+            method: "chat.muse.fastloop".into(),
+            params: json!({"threadId": tid, "text": "plain", "effort": "off", "isolate": false}),
+        };
+        let reply = response_for_request(&core, &false_flag, Instant::now()).await;
+        assert!(reply.error.is_none());
+        let result = reply.result.unwrap();
+        assert_eq!(result["text"], "answer:plain");
+        assert_eq!(result.as_object().unwrap().len(), 4);
+        let question_only = Request {
+            client: DraftClient::default(),
+            is_owner: false,
+            id: json!(3),
+            method: "chat.muse.fastloop".into(),
+            params: json!({"threadId": tid, "question": "orchard", "effort": "off"}),
+        };
+        let reply = response_for_request(&core, &question_only, Instant::now()).await;
+        assert_eq!(reply.error.unwrap().message, "invalid_text");
+        assert_eq!(seen.lock().await.len(), 2);
+        server.abort();
+        drop(core);
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[tokio::test]
+    async fn muse_fastloop_isolated_uses_only_managed_provider_and_chat_completions() {
+        use loom_core::draft_client::DraftClient;
+        let (core, root, endpoint, seen, server, _output_rx) = fastloop_fixture().await;
+        let tid = ThreadId::new().to_string();
+        let make_request = || Request {
+            client: DraftClient::default(),
+            is_owner: false,
+            id: json!(1),
+            method: "chat.muse.fastloop".into(),
+            params: json!({"threadId": tid, "question": "orchard", "effort": "off", "isolate": true}),
+        };
+        for provider in [Some("other"), None, Some("unknown")] {
+            write_fastloop_provider(
+                &root,
+                &endpoint,
+                None,
+                provider,
+                "other-model",
+                &["other-model", "loom-model"],
+            );
+            let before = seen.lock().await.len();
+            let request = make_request();
+            let reply = response_for_request(&core, &request, Instant::now()).await;
+            assert_eq!(
+                reply.error.unwrap().message,
+                "fastloop_provider_unconfigured"
+            );
+            assert_eq!(seen.lock().await.len(), before);
+        }
+        write_fastloop_provider(
+            &root,
+            &endpoint,
+            None,
+            Some("loom"),
+            "ghost-model",
+            &["loom-model"],
+        );
+        let before = seen.lock().await.len();
+        let request = make_request();
+        let reply = response_for_request(&core, &request, Instant::now()).await;
+        assert_eq!(reply.error.unwrap().message, "fastloop_model_unconfigured");
+        assert_eq!(seen.lock().await.len(), before);
+        for api in ["anthropic-messages", "openai-responses", "google-vertex"] {
+            write_fastloop_provider(
+                &root,
+                &endpoint,
+                Some(api),
+                Some("loom"),
+                "fixture-model",
+                &["fixture-model"],
+            );
+            let before = seen.lock().await.len();
+            let request = make_request();
+            let reply = response_for_request(&core, &request, Instant::now()).await;
+            assert_eq!(
+                reply.error.unwrap().message,
+                "fastloop_protocol_unsupported",
+                "{api}"
+            );
+            assert_eq!(seen.lock().await.len(), before);
+        }
+        write_fastloop_provider(
+            &root,
+            &endpoint,
+            Some("openai-completions"),
+            Some("loom"),
+            "fixture-model",
+            &["fixture-model"],
+        );
+        let request = make_request();
+        let reply = response_for_request(&core, &request, Instant::now()).await;
+        assert_eq!(reply.result.unwrap()["text"], "answer:orchard");
+        server.abort();
+        drop(core);
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[tokio::test]
+    async fn muse_fastloop_isolated_concurrent_questions_do_not_cross_talk() {
+        use loom_core::draft_client::DraftClient;
+        let (core, root, _endpoint, seen, server, mut output_rx) = fastloop_fixture().await;
+        let tid = ThreadId::new().to_string();
+        loom_core::muse_fastloop::thread_inbox(&tid).push(
+            loom_core::muse_fastloop::IncomingUserMessage {
+                text: "queued inbox orchard".into(),
+            },
+        );
+        let make = |question: &str| Request {
+            client: DraftClient::default(),
+            is_owner: false,
+            id: json!(1),
+            method: "chat.muse.fastloop".into(),
+            params: json!({"threadId": tid, "question": question, "effort": "off", "isolate": true}),
+        };
+        let alpha = make("alpha");
+        let beta = make("beta");
+        let (first, second) = tokio::join!(
+            response_for_request(&core, &alpha, Instant::now()),
+            response_for_request(&core, &beta, Instant::now()),
+        );
+        assert_eq!(
+            first.result.unwrap(),
+            json!({"threadId": tid, "text": "answer:alpha", "isolated": true})
+        );
+        assert_eq!(
+            second.result.unwrap(),
+            json!({"threadId": tid, "text": "answer:beta", "isolated": true})
+        );
+        assert!(output_rx.try_recv().is_err());
+        let queued = loom_core::muse_fastloop::thread_inbox(&tid).drain_inbox();
+        assert_eq!(queued.len(), 1);
+        assert_eq!(queued[0].text, "queued inbox orchard");
+        let requests = seen.lock().await;
+        assert_eq!(requests.len(), 2);
+        for request in requests.iter() {
+            let messages = request["messages"].as_array().unwrap();
+            assert_eq!(messages.len(), 2);
+            let question = messages[1]["content"].as_str().unwrap();
+            assert!(question == "alpha" || question == "beta");
+            assert!(!request.to_string().contains("queued inbox"));
+        }
+        drop(requests);
+        server.abort();
+        drop(core);
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn muse_fastloop_requests_stay_outside_the_main_queue() {
+        assert!(request_runs_outside_main_queue("chat.muse.fastloop"));
+        assert!(request_runs_outside_main_queue("chat.muse.inbox"));
     }
 
     /// The `runtime.status.get` payload must carry the same four canonical ids
