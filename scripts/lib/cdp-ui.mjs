@@ -56,6 +56,7 @@ export async function connectCdp(url) {
   })
   return {
     send(method, params = {}) {
+      if (socket.readyState !== WebSocket.OPEN) return Promise.reject(new Error('CDP connection closed'))
       return new Promise((resolveSend, rejectSend) => {
         const id = nextId++
         pending.set(id, { resolve: resolveSend, reject: rejectSend })

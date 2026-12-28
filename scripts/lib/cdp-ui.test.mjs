@@ -47,6 +47,8 @@ test('clickWithPointer moves, presses, releases and rejects unclickable targets'
 function fakeWebSockets() {
   const sockets = []
   class FakeWebSocket {
+    static OPEN = 1
+    readyState = FakeWebSocket.OPEN
     constructor(url) {
       this.url = url
       this.sent = []
@@ -60,6 +62,7 @@ function fakeWebSockets() {
       this.listeners.get(type).push({ listener, once: options?.once === true })
     }
     emit(type, event = {}) {
+      if (type === 'close') this.readyState = 3
       const entries = this.listeners.get(type) ?? []
       this.listeners.set(type, entries.filter((entry) => !entry.once))
       for (const entry of entries) entry.listener(event)
@@ -97,7 +100,7 @@ test('connectCdp routes concurrent requests and response errors', async (t) => {
   await assert.rejects(first, { message: 'evaluation rejected' })
 })
 
-test('connectCdp rejects pending requests when the socket closes', async (t) => {
+test('connectCdp rejects both pending and late requests when the socket closes', async (t) => {
   const originalWebSocket = globalThis.WebSocket
   const { FakeWebSocket, sockets } = fakeWebSockets()
   globalThis.WebSocket = FakeWebSocket
@@ -106,6 +109,9 @@ test('connectCdp rejects pending requests when the socket closes', async (t) => 
   const pending = cdp.send('Runtime.evaluate', { expression: 'pending' })
   sockets[0].emit('close')
   await assert.rejects(pending, { message: 'CDP connection closed' })
+  const late = cdp.send('Page.enable')
+  assert.equal(sockets[0].sent.length, 1)
+  await assert.rejects(late, { message: 'CDP connection closed' })
   cdp.close()
   assert.equal(sockets[0].closed, true)
 })
