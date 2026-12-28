@@ -24,7 +24,8 @@ const USAGE_COUNT_FIELDS = [
 ] as const
 
 function knownCount(value: unknown): number | undefined {
-  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined
+  // Token/turn counters are whole non-negative integers; fractions cannot be real counts.
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined
 }
 
 /** Keep only known usage facts from a raw projection object; null when none are known. */
@@ -52,6 +53,7 @@ export function subagentUsageText(raw: unknown): string | null {
   if (usage.inputTokens !== undefined) parts.push(uiAttribute('输入 {0}', formatCount(usage.inputTokens)))
   if (usage.outputTokens !== undefined) parts.push(uiAttribute('输出 {0}', formatCount(usage.outputTokens)))
   if (usage.cacheReadTokens !== undefined) parts.push(uiAttribute('缓存读取 {0}', formatCount(usage.cacheReadTokens)))
+  if (usage.cacheWriteTokens !== undefined) parts.push(uiAttribute('缓存写入 {0}', formatCount(usage.cacheWriteTokens)))
   if (usage.contextTokens !== undefined) parts.push(uiAttribute('上下文 {0}', formatCount(usage.contextTokens)))
   if (usage.turns !== undefined) parts.push(uiAttribute('{0} 轮', formatCount(usage.turns)))
   return parts.length > 0 ? parts.join(' · ') : null

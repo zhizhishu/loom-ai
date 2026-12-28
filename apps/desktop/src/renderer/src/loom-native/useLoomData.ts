@@ -70,6 +70,11 @@ const THOUGHT_DELTA_BATCH_MS = 16
 
 const THOUGHT_PREVIEW_MASKING = 'credential-redactor+tail-window/v1'
 
+/** A verified terminal notification invalidates its live run until an authorized read settles it. */
+type PendingTerminal = { threadId: string; agentRunId: string; executionEpoch: number }
+const terminalKey = (threadId: string, agentRunId: string, executionEpoch: number): string =>
+  `${threadId}\u0000${agentRunId}\u0000${executionEpoch}`
+
 interface LiveThinkingEntry {
   agentRunId: string
   executionEpoch: number
@@ -559,6 +564,7 @@ export function useLoomData(environment: BusinessEnvironment): LoomData {
   const reopenTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const reopenAfterDeltas = useRef<(() => void) | null>(null)
   const pendingThoughtDeltas = useRef<{ threadId: string; params: Record<string, unknown>[] } | null>(null)
+  const pendingTerminals = useRef(new Map<string, PendingTerminal>())
   const thoughtDeltaTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const live = useRef<LiveState>({
     agents: [], conversations: [], missions: [], snapshot: null, selectedId: null, selectedThreadId: null
@@ -586,6 +592,18 @@ export function useLoomData(environment: BusinessEnvironment): LoomData {
       && (next.snapshot === null || toolEvidenceRevision(next.snapshot) === next.snapshot)
     const switched = next.selectedThreadId !== undefined && next.selectedThreadId !== live.current.selectedThreadId
     if (authoritative || switched) cancelThoughtDeltas()
+    if (authoritative && next.snapshot) {
+      // Only an authorized snapshot can confirm or supersede a terminal invalidation.
+      const pending = pendingTerminals.current
+      if (pending.size) {
+        const runs = new Map(next.snapshot.agentRuns.map(run => [run.id, run]))
+        for (const [key, entry] of pending) {
+          const run = runs.get(entry.agentRunId)
+          if (next.snapshot.thread.id !== entry.threadId || !run
+              || run.executionEpoch !== entry.executionEpoch || run.status !== 'running') pending.delete(key)
+        }
+      }
+    }
     if (next.snapshot && toolEvidenceRevision(next.snapshot) === next.snapshot) next = { ...next, snapshot: preserveLiveTruncation(live.current.snapshot, next.snapshot) }
     live.current = { ...live.current, ...next }
     if (next.agents !== undefined) setAgents(next.agents)
@@ -611,6 +629,8 @@ export function useLoomData(environment: BusinessEnvironment): LoomData {
     let snapshot = current.snapshot
     let needsReread = false
     for (const params of pending.params) {
+      if (typeof params.agentRunId === 'string' && typeof params.executionEpoch === 'number'
+          && pendingTerminals.current.has(terminalKey(pending.threadId, params.agentRunId, params.executionEpoch))) continue
       const result = maskedThoughtDelta(snapshot, params)
       if (result.reread) needsReread = true
       if (result.snapshot && result.snapshot !== snapshot) snapshot = result.snapshot
@@ -1004,6 +1024,12 @@ export function useLoomData(environment: BusinessEnvironment): LoomData {
       const scopeThreadId = threadId ?? runThreadId
       if (scopeThreadId !== null && scopeThreadId === live.current.selectedThreadId && scopedEvent) {
         if (maskedThought) {
+          const executionEpoch = typeof params.executionEpoch === 'number' ? params.executionEpoch : null
+          if (scopeThreadId !== null && agentRunId !== null && executionEpoch !== null
+              && pendingTerminals.current.has(terminalKey(scopeThreadId, agentRunId, executionEpoch))) {
+            // The run is terminally invalidated; wait for the authorized read, never render this tail.
+            return
+          }
           const pending = pendingThoughtDeltas.current
           if (pending && pending.threadId === scopeThreadId) pending.params.push(params)
           else pendingThoughtDeltas.current = { threadId: scopeThreadId, params: [params] }
@@ -1014,6 +1040,20 @@ export function useLoomData(environment: BusinessEnvironment): LoomData {
             }, THOUGHT_DELTA_BATCH_MS)
           }
           return
+        }
+        if (event.method === 'agent_run.terminal' && scopeThreadId !== null && agentRunId !== null) {
+          const current = live.current.snapshot
+          const run = current && current.thread.id === scopeThreadId
+            ? current.agentRuns?.find(candidate => candidate.id === agentRunId)
+            : undefined
+          const declaredEpoch = params.executionEpoch
+          const epochVerified = declaredEpoch === undefined || declaredEpoch === null
+            || (typeof declaredEpoch === 'number' && Number.isSafeInteger(declaredEpoch) && declaredEpoch === run?.executionEpoch)
+          if (run && run.status === 'running' && epochVerified) {
+            pendingTerminals.current.set(terminalKey(scopeThreadId, run.id, run.executionEpoch), {
+              threadId: scopeThreadId, agentRunId: run.id, executionEpoch: run.executionEpoch
+            })
+          }
         }
         reopen()
         return

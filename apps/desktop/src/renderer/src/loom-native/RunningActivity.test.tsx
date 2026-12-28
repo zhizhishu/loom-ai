@@ -94,6 +94,16 @@ describe('run activity line (Mikka activityLine)', () => {
     expect(runActivitySummary(run({ status: 'failed' }))).toBe('工作了 39 分 17 秒 · 失败')
     expect(runActivitySummary(run({ status: 'cancelled' }))).toBe('工作了 39 分 17 秒 · 已停止')
   })
+  it('keeps a terminal run without endedAt at its status label instead of growing with now', () => {
+    const first = '2026-11-22T01:00:00.000Z'
+    const later = '2026-11-22T03:00:00.000Z'
+    expect(runActivitySummary(run({ status: 'succeeded', endedAt: null }), first)).toBe('运行完成')
+    expect(runActivitySummary(run({ status: 'failed', endedAt: null }), first)).toBe('运行失败')
+    expect(runActivitySummary(run({ status: 'cancelled', endedAt: null }), first)).toBe('已停止')
+    expect(runActivitySummary(run({ status: 'failed', endedAt: null }), later)).toBe('运行失败')
+    const startedAtLater = runActivitySummary(run({ status: 'succeeded', endedAt: null, startedAt: later, createdAt: later }), first)
+    expect(startedAtLater).toBe('运行完成')
+  })
   it('reports the line on screen instead of only in the activity dialog', () => {
     const html = renderToStaticMarkup(createElement(RunActivityLine, { run: run({ status: 'failed' }) }))
     expect(html).toContain('ln-run-activity')

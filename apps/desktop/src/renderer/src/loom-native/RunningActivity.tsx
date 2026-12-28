@@ -248,6 +248,10 @@ export function runActivitySummary(
   run: Pick<AgentRunView, 'status' | 'startedAt' | 'createdAt' | 'endedAt'>,
   now: string = new Date().toISOString()
 ): string {
+  // A terminal run without an authoritative end time has no duration: never let it grow with `now`.
+  if (!run.endedAt && ['succeeded', 'failed', 'cancelled'].includes(run.status)) {
+    return runEventStatusLabel(run.status)
+  }
   const worked = uiAttribute('工作了 {0}', formatExecutionDuration(run.startedAt ?? run.createdAt, run.endedAt ?? now))
   if (run.status === 'failed') return [worked, uiAttribute('失败')].join(' · ')
   if (run.status === 'cancelled') return [worked, uiAttribute('已停止')].join(' · ')

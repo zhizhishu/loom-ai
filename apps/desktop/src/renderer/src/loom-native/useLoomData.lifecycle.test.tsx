@@ -485,6 +485,61 @@ describe('useLoomData lifecycle', () => {
     await mounted.unmount()
   })
 
+  it('does not flash a late thought fragment after a verified terminal event, and confirms it only through the authorized read', async () => {
+    const { h, mounted } = await boot(projectionPayload('thread-a', { agentRuns: [runningRun] }))
+    const before = mounted.data().snapshot as ThreadSnapshot
+    const renders = mounted.renders()
+
+    await act(async () => {
+      h.event('agent_run.terminal', { threadId: 'thread-a', agentRunId: 'run-1' })
+      h.event('agent.thought.delta', thoughtDelta('迟到尾字', 0))
+    })
+    // Inside the 16 ms batch window: the invalidated tail is blocked and no terminal state is fabricated.
+    await settle(16)
+    expect(mounted.data().snapshot).toBe(before)
+    expect(mounted.renders()).toBe(renders)
+    expect(mounted.data().snapshot?.agentRuns.find(run => run.id === 'run-1')?.status).toBe('running')
+
+    // The verified terminal schedules exactly one authorized reread; only that snapshot settles it.
+    await settle(210)
+    const open = h.opens.at(-1)
+    expect(open?.threadId).toBe('thread-a')
+    const stillRunning = projectionPayload('thread-a', { agentRuns: [runningRun], throughGlobalSequence: 2 })
+    await resolveOpen(open, stillRunning)
+    expect(mounted.data().snapshot?.agentRuns.find(run => run.id === 'run-1')?.status).toBe('running')
+
+    const lateRenders = mounted.renders()
+    const opensBeforeLate = h.opens.length
+    await act(async () => { h.event('agent.thought.delta', thoughtDelta('仍未封口', 0)) })
+    await settle(16)
+    await settle(210)
+    expect(mounted.renders()).toBe(lateRenders)
+    expect(snapshotThinkingByRun(mounted.data().snapshot).get('run-1')).toBeUndefined()
+    expect(h.opens.length).toBe(opensBeforeLate)
+
+    // A second verified terminal notification schedules the next authorized confirmation.
+    await act(async () => { h.event('agent_run.terminal', { threadId: 'thread-a', agentRunId: 'run-1' }) })
+    await settle(210)
+    const confirm = h.opens.at(-1)
+    expect(h.opens.length).toBe(opensBeforeLate + 1)
+    expect(confirm?.threadId).toBe('thread-a')
+    const terminalRun = { id: 'run-1', agentId: 'a1', status: 'succeeded', executionEpoch: 1 }
+    await resolveOpen(confirm, projectionPayload('thread-a', { agentRuns: [terminalRun], throughGlobalSequence: 3 }))
+    expect(mounted.data().snapshot?.agentRuns.find(run => run.id === 'run-1')?.status).toBe('succeeded')
+    await mounted.unmount()
+  })
+
+  it('ignores an unverified terminal epoch and keeps accepting the current run fragments', async () => {
+    const { h, mounted } = await boot(projectionPayload('thread-a', { agentRuns: [runningRun] }))
+    await act(async () => {
+      h.event('agent_run.terminal', { threadId: 'thread-a', agentRunId: 'run-1', executionEpoch: 0 })
+      h.event('agent.thought.delta', thoughtDelta('当前代仍有效', 0))
+    })
+    await settle(16)
+    expect(snapshotThinkingByRun(mounted.data().snapshot).get('run-1')?.[0]?.text).toBe('当前代仍有效')
+    await mounted.unmount()
+  })
+
   it('keeps pending final thoughts through a terminal event and replaces them with the authoritative sealed backfill', async () => {
     const { h, mounted } = await boot(projectionPayload('thread-a', { agentRuns: [runningRun] }))
     const before = mounted.data().snapshot as ThreadSnapshot
