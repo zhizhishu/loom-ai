@@ -3,7 +3,7 @@
 .ln-runtime-state{font-size:11px;color:var(--ln-muted)}
 .ln-runtime-install-hint{display:flex;flex-direction:column;align-items:flex-start;gap:6px;box-sizing:border-box;min-width:0;max-width:100%;margin:0 0 13px;padding:10px 11px;border-radius:10px;background:var(--ln-soft-fill);color:var(--ln-muted);overflow-wrap:anywhere}
 .ln-runtime-install-hint p{margin:0;min-width:0;max-width:100%;font-size:11px;line-height:1.7;white-space:normal;overflow-wrap:anywhere;word-break:break-word}
-.ln-runtime-install-hint .ln-runtime-install-guide-link{max-width:100%;font-size:11px;line-height:1.7;color:var(--ln-blue);white-space:normal;overflow-wrap:anywhere;word-break:break-word}
+.ln-runtime-install-hint .ln-runtime-install-guide-link{max-width:100%;font-size:11px;line-height:1.7;color:var(--ln-accent);white-space:normal;overflow-wrap:anywhere;word-break:break-word}
 .ln-runtime-install-hint .ln-runtime-install-command{display:flex;align-items:flex-start;gap:6px;box-sizing:border-box;width:100%;min-width:0;max-width:100%;padding:7px 8px;border-radius:7px;background:var(--ln-bg);font:11px/1.6 ui-monospace,monospace;overflow-wrap:anywhere}
 .ln-runtime-install-hint .ln-runtime-install-command>span{flex:0 0 auto;color:var(--ln-muted);user-select:none}
 .ln-runtime-install-hint .ln-runtime-install-command>code{flex:1;min-width:0;max-width:100%;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;color:var(--ln-text)}

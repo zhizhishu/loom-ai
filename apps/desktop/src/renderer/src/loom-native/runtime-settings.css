@@ -66,7 +66,7 @@
 .ln-runtime-settings .pi-provider-status{min-width:0;padding:3px 9px;border-radius:12px;background:var(--ln-soft-fill);color:var(--ln-muted);font-size:12px;font-weight:550;overflow-wrap:anywhere}
 .ln-runtime-settings .pi-provider-status:empty{padding:0}
 .ln-runtime-settings .pi-provider-status.is-ok{color:var(--ln-success);background:color-mix(in srgb,var(--ln-success) 10%,transparent)}
-.ln-runtime-settings .pi-provider-status.is-dirty{color:var(--ln-blue);background:color-mix(in srgb,var(--ln-blue) 9%,transparent)}
+.ln-runtime-settings .pi-provider-status.is-dirty{color:var(--ln-accent);background:color-mix(in srgb,var(--ln-blue) 9%,transparent)}
 .ln-runtime-settings .pi-provider-status.is-error{color:var(--ln-danger);background:color-mix(in srgb,var(--ln-danger) 9%,transparent)}
 .ln-runtime-settings .pi-provider-group{display:flex;flex-wrap:wrap;gap:8px}
 .ln-runtime-settings .pi-api-option{position:relative;flex:1 1 17%;min-width:0;cursor:pointer}
@@ -75,11 +75,11 @@
 .ln-runtime-settings .pi-api-card{display:flex;align-items:center;justify-content:center;gap:6px;min-width:0;min-height:48px;height:100%;padding:8px 6px;border-radius:12px;background:var(--ln-soft-fill);border:1px solid transparent;transition:background-color .16s ease,border-color .16s ease}
 .ln-runtime-settings .pi-api-option:hover .pi-api-card{background:color-mix(in srgb,var(--ln-soft-fill),var(--ln-blue) 3%)}
 .ln-runtime-settings .pi-api-option.is-selected .pi-api-card{background:color-mix(in srgb,var(--ln-blue) 8%,var(--ln-bg));border-color:color-mix(in srgb,var(--ln-blue) 28%,transparent)}
-.ln-runtime-settings .pi-api-input:focus-visible+.pi-api-card{outline:2px solid var(--ln-blue);outline-offset:2px}
+.ln-runtime-settings .pi-api-input:focus-visible+.pi-api-card{outline:2px solid var(--ln-focus);outline-offset:2px}
 .ln-runtime-settings .pi-api-input:disabled+.pi-api-card{opacity:.55}
 .ln-runtime-settings .pi-api-option.is-selected .pi-api-input:disabled+.pi-api-card{opacity:.82}
 .ln-runtime-settings .pi-api-icon{display:grid;place-items:center;width:24px;height:24px;flex:0 0 24px;border-radius:8px;background:var(--ln-bg);color:var(--ln-muted)}
-.ln-runtime-settings .pi-api-option.is-selected .pi-api-icon{color:var(--ln-blue)}
+.ln-runtime-settings .pi-api-option.is-selected .pi-api-icon{color:var(--ln-accent)}
 .ln-runtime-settings .pi-api-copy{display:grid;gap:2px;min-width:0}
 .ln-runtime-settings .pi-api-copy strong{font-size:12px;font-weight:600;line-height:1.25;overflow-wrap:anywhere}
 .ln-runtime-settings .pi-provider-field{display:grid;gap:7px;min-width:0;font-size:12px}
@@ -87,7 +87,7 @@
 .ln-runtime-settings .pi-provider-field input{width:100%;min-height:40px;padding:9px 11px;border:1px solid transparent;border-radius:8px;background:var(--ln-soft-fill);color:var(--ln-text);font-size:13px;font-variant-numeric:tabular-nums;accent-color:var(--ln-blue)}
 .ln-runtime-settings .pi-provider-field input[aria-invalid=true]{border-color:color-mix(in srgb,var(--ln-danger) 50%,transparent)}
 .ln-runtime-settings .pi-provider-field input:focus{border-color:color-mix(in srgb,var(--ln-blue) 30%,transparent);background:var(--ln-bg)}
-.ln-runtime-settings .pi-provider-field input:focus-visible{outline:2px solid var(--ln-blue);outline-offset:2px}
+.ln-runtime-settings .pi-provider-field input:focus-visible{outline:2px solid var(--ln-focus);outline-offset:2px}
 .ln-runtime-settings .pi-provider-field small{font-size:12px;line-height:1.55;color:var(--ln-muted)}
 .ln-runtime-settings .pi-provider-secret-card{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
 .ln-runtime-settings .pi-provider-secret-card>:where(header,.pi-provider-secret-grid,.pi-provider-key-hint,.pi-preset-group,.pi-provider-field){margin-inline:15px}

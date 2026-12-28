@@ -1,7 +1,7 @@
 @layer components {
 .safe-markdown .markdown-file-reference, .safe-markdown .markdown-web-reference {
   display: inline-flex; max-width: 100%; min-width: 0; align-items: baseline; gap: .28em; padding: 0; border: 0;
-  color: var(--ln-blue, LinkText); background: transparent; font: inherit; text-decoration: none; overflow-wrap: anywhere; vertical-align: baseline; cursor: pointer;
+  color: var(--ln-accent, LinkText); background: transparent; font: inherit; text-decoration: none; overflow-wrap: anywhere; vertical-align: baseline; cursor: pointer;
 }
 :where(.markdown-file-reference, .markdown-web-reference) > svg { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .markdown-file-reference.has-adjacent-text-before { margin-inline-start: 2px; }
@@ -22,8 +22,8 @@
 .safe-markdown table { display: block; width: 100%; margin: 9px 0; overflow-x: auto; border-spacing: 0; border-collapse: collapse; font-size: 11px; }
 .safe-markdown th, .safe-markdown td { padding: 6px 8px; border: 1px solid var(--ln-line, ButtonBorder); text-align: left; vertical-align: top; }
 .safe-markdown th { background: var(--ln-card, ButtonFace); font-weight: 700; }
-.safe-markdown a { color: var(--ln-blue, LinkText); text-decoration: underline; text-underline-offset: 2px; }
-.safe-markdown a:hover { color: var(--ln-blue, LinkText); }
+.safe-markdown a { color: var(--ln-accent, LinkText); text-decoration: underline; text-underline-offset: 2px; }
+.safe-markdown a:hover { color: var(--ln-accent, LinkText); }
 .safe-markdown.is-document { font-size: 15px; line-height: 1.7; }
 .safe-markdown.is-document p { margin: 0 0 14px; }
 .safe-markdown.is-document h1,

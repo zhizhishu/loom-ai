@@ -60,7 +60,7 @@ button.ln-run-event-chip{padding:0;text-decoration:underline;text-underline-offs
 .ln-thinking-chevron,.ln-chat-tools-chevron,.ln-chat-tools-glyph{display:grid;width:16px;height:16px;align-items:center}
 .ln-thinking-chevron,.ln-chat-tools-glyph{justify-items:start}
 .ln-chat-tools-chevron{justify-items:center}
-.ln-chat-tools-glyph[data-state="running"]{color:var(--ln-blue)}
+.ln-chat-tools-glyph[data-state="running"]{color:var(--ln-accent)}
 .ln-chat-tools-glyph[data-state="running"] svg{transform-box:fill-box;transform-origin:center;animation:ln-spin 900ms linear infinite}
 .ln-chat-tools-glyph[data-state="completed"]{color:var(--ln-success)}
 .ln-chat-tools-glyph[data-state="failed"]{color:var(--ln-danger)}
@@ -93,7 +93,7 @@ button.ln-run-event-chip{padding:0;text-decoration:underline;text-underline-offs
 .ln-chat-tools .tool-group-count{flex:none;color:var(--ln-muted);font-variant-numeric:tabular-nums}
 .ln-chat-tools .tool-group-command-copy{gap:var(--ln-space-1)}
 .ln-chat-tools .tool-group-state{display:grid;width:16px;height:16px;place-items:center;color:var(--ln-muted)}
-.ln-chat-tools .tool-group-state.status-running{color:var(--ln-blue)}
+.ln-chat-tools .tool-group-state.status-running{color:var(--ln-accent)}
 .ln-chat-tools .tool-group-state.status-running svg{transform-box:fill-box;transform-origin:center;animation:ln-spin 900ms linear infinite}
 .ln-chat-tools .tool-group-state.status-completed{color:var(--ln-success)}
 .ln-chat-tools .tool-group-state.status-failed{color:var(--ln-danger)}
@@ -113,7 +113,7 @@ button.ln-run-event-chip{padding:0;text-decoration:underline;text-underline-offs
 .ln-chat-tools .tool-call-title{display:block;min-width:0;overflow:hidden;color:var(--ln-text);text-overflow:ellipsis;white-space:nowrap}
 .ln-chat-tools :is(.file-operation-title,.shell-read-summary-copy){display:flex;min-width:0;align-items:center;gap:var(--ln-space-1);overflow:hidden;white-space:nowrap}
 .ln-chat-tools .tool-call-state{display:grid;width:16px;height:16px;place-items:center;color:var(--ln-muted)}
-.ln-chat-tools .tool-call-state.status-running{color:var(--ln-blue)}
+.ln-chat-tools .tool-call-state.status-running{color:var(--ln-accent)}
 .ln-chat-tools .tool-call-state.status-running svg{transform-box:fill-box;transform-origin:center;animation:ln-spin 900ms linear infinite}
 .ln-chat-tools .tool-call-state.status-completed{color:var(--ln-success)}
 .ln-chat-tools .tool-call-state.status-failed{color:var(--ln-danger)}
@@ -177,7 +177,7 @@ button.ln-run-event-chip{padding:0;text-decoration:underline;text-underline-offs
 /* Paged history boundary inside an expanded group. */
 .ln-chat-tools .execution-group-loader{display:flex;min-width:0;min-height:32px;align-items:center;justify-content:center;gap:var(--ln-space-2);color:var(--ln-muted);font-size:12px;line-height:20px;text-align:center}
 .ln-chat-tools .execution-group-loader.is-error{color:var(--ln-danger)}
-.ln-chat-tools .camp-history-text-button{display:inline-flex;min-height:28px;align-items:center;gap:var(--ln-space-1);padding:0 var(--ln-space-1);border:0;border-radius:var(--ln-radius-sm);background:transparent;color:var(--ln-blue);font:inherit;font-size:12px;cursor:pointer}
+.ln-chat-tools .camp-history-text-button{display:inline-flex;min-height:28px;align-items:center;gap:var(--ln-space-1);padding:0 var(--ln-space-1);border:0;border-radius:var(--ln-radius-sm);background:transparent;color:var(--ln-accent);font:inherit;font-size:12px;cursor:pointer}
 .ln-chat-tools .camp-history-text-button:hover:not(:disabled){background:var(--ln-state-hover)}
 .ln-chat-tools .camp-history-text-button:focus-visible{outline:2px solid var(--ln-focus);outline-offset:2px}
 .ln-chat-tools .camp-history-text-button:disabled{color:var(--ln-muted);cursor:default}

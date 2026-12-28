@@ -8,7 +8,7 @@
 .runtime-guide-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 8px; color: var(--ln-muted, GrayText); font-size: 14px; }
 .runtime-guide-heading h3 { color: var(--ln-text, CanvasText); }
 .runtime-guide-link { display: inline-flex; align-items: center; gap: 4px; min-height: 24px; color: var(--ln-muted, GrayText); font-size: 14px; }
-.runtime-guide-link:hover { color: var(--ln-blue, LinkText); }
+.runtime-guide-link:hover { color: var(--ln-accent, LinkText); }
 .runtime-guide-command { position: relative; display: flex; align-items: center; gap: 9px; min-width: 0; min-height: 42px; padding: 4px 5px 4px 12px; border: 1px solid var(--ln-line, ButtonBorder); border-radius: 9px; background: var(--ln-card, ButtonFace); }
 .runtime-guide-command > span:first-child { color: var(--ln-muted, GrayText); font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; user-select: none; }
 .runtime-guide-command code { flex: 1; min-width: 0; overflow-wrap: anywhere; color: var(--ln-text, CanvasText); font: 12px/1.7 ui-monospace, SFMono-Regular, Menlo, monospace; user-select: text; }

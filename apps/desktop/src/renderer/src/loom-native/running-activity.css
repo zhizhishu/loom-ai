@@ -3,7 +3,7 @@
 .ui-tlc {
   --ui-tlc-ink: var(--ln-text);
   --ui-tlc-text: var(--ln-muted);
-  --ui-tlc-accent: var(--ln-blue);
+  --ui-tlc-accent: var(--ln-accent);
   --ui-tlc-bg: var(--ln-card);
   --ui-tlc-shadow: var(--ln-elevation);
   --ui-tlc-shine: rgba(255, 255, 255, 0.82);

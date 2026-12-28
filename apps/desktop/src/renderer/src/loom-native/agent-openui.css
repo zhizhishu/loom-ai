@@ -7,7 +7,7 @@
  * LOOM's own `--ln-*` tokens, nothing global is redefined and the existing `.ln-openui*` rules in native.css stay.
  */
 .ln-openui-table{width:100%;min-width:0;max-height:440px;overflow:auto;border-radius:12px;background:var(--ln-card,#f7f7f7)}
-.ln-openui-table:focus-visible{outline:2px solid var(--ln-blue);outline-offset:3px}
+.ln-openui-table:focus-visible{outline:2px solid var(--ln-focus);outline-offset:3px}
 .ln-openui-table table{width:100%;border-collapse:collapse;font-size:13px;line-height:1.5;color:var(--ln-text)}
 .ln-openui-table th{position:sticky;top:0;z-index:1;background:var(--ln-card,#f7f7f7);font-weight:500;text-align:left;padding:0}
 .ln-openui-table td{height:44px;padding:0 12px;border-top:1px solid var(--ln-line,#e9e9e9);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
@@ -15,7 +15,7 @@
 .ln-openui-th{display:flex;align-items:center;gap:4px;width:100%;min-height:38px;padding:0 12px;font:inherit;font-weight:500;color:var(--ln-muted);background:none;border:0;cursor:pointer;text-align:left}
 .ln-openui-table th[data-align=right] .ln-openui-th{justify-content:flex-end}
 .ln-openui-th:hover{color:var(--ln-text)}
-.ln-openui-th-mark{font-size:11px;min-width:9px;color:var(--ln-blue)}
+.ln-openui-th-mark{font-size:11px;min-width:9px;color:var(--ln-accent)}
 .ln-openui-table-empty{padding:14px 12px!important;color:var(--ln-muted);text-align:center;font-size:12px}
 
 .ln-openui-separator{height:8px}
@@ -31,8 +31,8 @@
 /* The app's one tab list: `.ln-segment-tabs` (product.css:38-39) with Radix state on each trigger. */
 .ln-openui-tabs{display:flex;min-width:0;flex-direction:column;gap:10px;margin-top:4px}
 .ln-openui-tab[data-state=active]{background:var(--ln-glass-raised,#fff);color:var(--ln-text);box-shadow:0 1px 3px #0000000b}
-.ln-openui-tab:focus-visible{outline:2px solid var(--ln-blue);outline-offset:2px}
-.ln-openui-tab-panel{display:flex;min-width:0;flex-direction:column;gap:10px;outline:none}
+.ln-openui-tab:focus-visible{outline:2px solid var(--ln-focus);outline-offset:2px}
+.ln-openui-tab-panel{display:flex;min-width:0;flex-direction:column;gap:10px}
 
 /* motion/alert.tsx:43-48 VARIANT_CLASS as LOOM tones: a tinted surface, one text colour per variant. */
 .ln-openui-callout{display:flex;min-width:0;flex-direction:column;gap:4px;padding:12px;border-radius:14px;background:var(--ln-bubble,#f5f5f5);color:var(--ln-text);font-size:13px;line-height:1.55}
@@ -48,7 +48,7 @@
 
 /* badge.tsx + status-appearance.ts: a 6px tinted fill, no stroke. */
 .ln-openui-badge{display:inline-flex;width:fit-content;align-items:center;gap:4px;padding:1px 7px;border-radius:6px;font-size:12px;line-height:18px;font-weight:500;white-space:nowrap;background:var(--ln-soft-fill,#0000000f);color:var(--ln-muted)}
-.ln-openui-badge[data-tone=info],.ln-openui-badge[data-tone=focus]{background:color-mix(in srgb,var(--ln-blue) 12%,transparent);color:var(--ln-blue)}
+.ln-openui-badge[data-tone=info],.ln-openui-badge[data-tone=focus]{background:color-mix(in srgb,var(--ln-blue) 12%,transparent);color:var(--ln-accent)}
 .ln-openui-badge[data-tone=success]{background:color-mix(in srgb,var(--ln-success,#297c5b) 13%,transparent);color:var(--ln-success,#297c5b)}
 .ln-openui-badge[data-tone=warning]{background:color-mix(in srgb,var(--ln-chart-warning,#b7791f) 16%,transparent);color:var(--ln-chart-warning,#8a5a12)}
 .ln-openui-badge[data-tone=destructive]{background:color-mix(in srgb,var(--ln-danger,#b33540) 12%,transparent);color:var(--ln-danger)}

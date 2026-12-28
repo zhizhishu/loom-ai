@@ -94,7 +94,7 @@
 .ln-admin-test { align-items: end }
 .ln-admin-test .ln-action { min-height: 40px }
 .ln-admin-panel .ln-form-actions { flex-wrap: wrap; margin: 0; padding: 0; border: none }
-.ln-admin-issued a { color: var(--ln-blue); user-select: all; overflow-wrap: anywhere }
+.ln-admin-issued a { color: var(--ln-accent); user-select: all; overflow-wrap: anywhere }
 .ln-admin-badge {
   display: inline-block;
   font-size: 12px;

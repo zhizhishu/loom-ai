@@ -404,16 +404,6 @@
   font-size:11.5px;
 }
 
-/* 夜间主操作底色：product.css 的 `.ln-action.is-primary` 直接拿 --ln-blue 当底、写死白字，
- * 夜间 token（#3274ff）上白字只有约 4.14:1，够不到 AA 4.5。这里只在设置页的夜间把底色朝
- * --ln-bg 压 10%（静态推算白字约 4.75:1，日间约 5.2:1 不变），不新建 token、不动全局色板、
- * 不改布局。原声明带 !important，本规则同样要 !important；还多出一层主题属性与两层类，
- * 特异性才压得过 .ln-action.is-primary。
- * 范围只到 .ln-settings：Portal 里的 .ln-portal 与其它工作区一概不受影响。 */
-.ln-app[data-theme="night"] .ln-settings :is(.ln-action.is-primary,.primary-button,.member-editor-save){
-  background:color-mix(in srgb,var(--ln-blue) 90%,var(--ln-bg))!important;
-}
-
 /* 旧组件自己的读屏专用类：压过全局同名类的边缘情况。 */
 .ln-settings .sr-only{
   position:absolute!important;

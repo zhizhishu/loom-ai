@@ -36,7 +36,7 @@
 .ln-review-lead { flex: 1; display: grid; min-width: 0; font-size: 13px; }
 .ln-review-lead > strong, .ln-review-lead > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ln-review-lead > span { color: var(--ln-muted); font-size: 12px; }
-.ln-review-link { display: inline-flex; align-items: center; gap: .24rem; color: var(--ln-blue); font-size: 12px; font-weight: 600; }
+.ln-review-link { display: inline-flex; align-items: center; gap: .24rem; color: var(--ln-accent); font-size: 12px; font-weight: 600; }
 .ln-review-drawer { min-width: 0; max-width: 100%; width: 100%; box-sizing: border-box; padding: 1rem; color: var(--ln-text); }
 .ln-review-toolbar, .ln-review-item header, .ln-review-byline,
 .ln-review-actions, .ln-review-disclosure, .ln-review-clear { display: flex; align-items: center; gap: .55rem; }
@@ -53,7 +53,7 @@
 .ln-review-item h3 { margin: .5rem 0 .2rem; font-size: 15px; line-height: 1.45; color: var(--ln-text); white-space: pre-wrap; }
 .ln-review-reason { color: var(--ln-muted); font-size: 12px; white-space: pre-wrap; }
 .ln-review-item .ln-review-disclosure {
-  padding: .45rem 0; border: 0; background: transparent; color: var(--ln-blue);
+  padding: .45rem 0; border: 0; background: transparent; color: var(--ln-accent);
   font-size: 12px; font-weight: 600; cursor: pointer; text-align: start;
 }
 .ln-review-args { display: grid; gap: .5rem; margin: .15rem 0 .65rem; padding: .65rem; background: var(--ln-card); border-radius: 11px; max-height: 17rem; overflow: auto; }

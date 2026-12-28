@@ -83,7 +83,7 @@
   width: 36px;
   height: 36px;
   border-radius: var(--ln-radius-lg);
-  color: var(--ln-blue);
+  color: var(--ln-accent);
   background: var(--ln-soft-fill);
 }
 .ln-market-card[data-kind="mcp"] .ln-market-symbol { color: var(--ln-success); }
@@ -113,7 +113,7 @@
 .ln-market .ln-market-card > .ln-action {
   align-self: flex-end;
   min-height: 36px;
-  color: var(--ln-blue);
+  color: var(--ln-accent);
 }
 .ln-market .ln-market-card[data-installed="true"] > .ln-action {
   opacity: 1;
@@ -141,7 +141,7 @@
 .ln-market-disclosure .ln-market-meta { gap: 8px; margin-bottom: 8px; }
 .ln-market-disclosure ul { margin: 8px 0 0; padding-inline-start: 20px; }
 .ln-market-disclosure small { display: block; color: var(--ln-muted); font-size: 12px; margin-top: 8px; }
-.ln-market-disclosure summary { color: var(--ln-blue); margin-top: 8px; }
+.ln-market-disclosure summary { color: var(--ln-accent); margin-top: 8px; }
 .ln-market-disclosure pre, .ln-market-scroll code {
   display: block;
   white-space: pre-wrap;

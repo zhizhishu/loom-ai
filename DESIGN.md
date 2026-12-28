@@ -45,7 +45,7 @@ spacing:
 
 ## Colors
 
-当前新界面的颜色由 `native.css` 的 `--ln-bg / --ln-side / --ln-card / --ln-text / --ln-muted / --ln-blue` 和 `product.css` 的 `--ln-glass / --ln-glass-raised / --ln-soft-line / --ln-soft-fill` 定义。深浅主题沿同一组件树切换，Portal 需携带对应主题。文字对比、危险/成功状态与可读禁用态优先于透明效果。
+当前新界面的颜色由 `native.css` 的 `--ln-bg / --ln-side / --ln-card / --ln-text / --ln-muted / --ln-blue` 和 `product.css` 的 `--ln-glass / --ln-glass-raised / --ln-soft-line / --ln-soft-fill` 定义。深浅主题沿同一组件树切换，Portal 需携带对应主题。`--ln-blue` 用作白字按钮与气泡的底色，`--ln-accent` 用作链接和强调文字，`--ln-focus` 用作键盘焦点。夜间不共用同一个蓝色作前景和底色。正文与辅助文字在常用底色上至少 4.5:1，焦点环与复选框边界至少 3:1。
 
 历史主题文档仍引用本节作为颜色原则入口，但其旧 `--conversation-*` 等 token 仅归历史表面，不导入新 `loom-native`。不能为统一颜色而改变权限、验收状态或头像身份色；新主题也不得用颜色单独表达状态。
 

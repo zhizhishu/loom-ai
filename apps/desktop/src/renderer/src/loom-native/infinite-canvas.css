@@ -12,8 +12,8 @@
   --ic-panel-solid: #ffffff;
   --ic-line: #dcdcd6;
   --ic-ink: #1a1a1a;
-  --ic-muted: #6d6d6d;
-  --ic-accent: #155dff;
+  --ic-muted: var(--ln-muted);
+  --ic-accent: var(--ln-accent);
   --ic-dot: #c9cac4;
   --ic-danger: #d93b3b;
   --ic-shadow: 0 18px 48px rgba(24, 24, 20, 0.14);
@@ -41,8 +41,6 @@
   --ic-panel-solid: #26282d;
   --ic-line: #34363c;
   --ic-ink: #f2f2f3;
-  --ic-muted: #a4a5a8;
-  --ic-accent: #3274ff;
   --ic-dot: #35383e;
   --ic-danger: #ff6f6f;
   --ic-shadow: 0 22px 60px rgba(0, 0, 0, 0.5);
@@ -183,7 +181,7 @@
   font-size: 13px;
   font-weight: 600;
   color: #fff;
-  background: var(--ic-accent);
+  background: var(--ln-blue);
   box-shadow: 0 6px 18px color-mix(in srgb, var(--ic-accent) 32%, transparent);
 }
 
@@ -425,8 +423,8 @@
 }
 
 .ln-canvas .ln-canvas-color {
-  width: 16px;
-  height: 16px;
+  width: 24px;
+  height: 24px;
   border-radius: 50%;
   border: 1px solid rgba(0, 0, 0, 0.16);
 }
@@ -719,9 +717,9 @@
 }
 
 .ln-canvas .ln-canvas-tool:hover { background: color-mix(in srgb, var(--ic-ink) 7%, transparent) }
-.ln-canvas .ln-canvas-tool[data-active="true"] { background: var(--ic-accent); color: #fff; box-shadow: 0 5px 14px color-mix(in srgb, var(--ic-accent) 30%, transparent) }
-.ln-canvas .ln-canvas-tool.is-accent { color: var(--ic-accent) }
-.ln-canvas .ln-canvas-tool.is-accent:hover { background: color-mix(in srgb, var(--ic-accent) 10%, transparent) }
+.ln-canvas .ln-canvas-tool[data-active="true"] { background: var(--ln-blue); color: #fff; box-shadow: 0 5px 14px color-mix(in srgb, var(--ic-accent) 30%, transparent) }
+.ln-canvas .ln-canvas-tool.is-accent:not([data-active="true"]) { color: var(--ic-accent) }
+.ln-canvas .ln-canvas-tool.is-accent:not([data-active="true"]):hover { background: color-mix(in srgb, var(--ic-accent) 10%, transparent) }
 .ln-canvas .ln-canvas-tool.is-square { width: 32px; padding: 0 }
 .ln-canvas .ln-canvas-tool.is-zoom { min-width: 54px; font-size: 12px; font-variant-numeric: tabular-nums }
 
@@ -801,7 +799,7 @@
 .ln-portal .ln-canvas-field textarea { min-height: 96px; resize: vertical; line-height: 1.6 }
 .ln-portal .ln-canvas-field input:focus,
 .ln-portal .ln-canvas-field textarea:focus,
-.ln-portal .ln-canvas-field select:focus { border-color: var(--ln-blue); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ln-blue) 16%, transparent) }
+.ln-portal .ln-canvas-field select:focus { border-color: var(--ln-focus); box-shadow: 0 0 0 1px var(--ln-focus) }
 
 .ln-portal .ln-canvas-form-actions {
   display: flex;

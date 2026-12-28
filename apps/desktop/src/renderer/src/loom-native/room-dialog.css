@@ -40,7 +40,7 @@
 .ln-member-row{display:flex;align-items:center;gap:11px;min-height:66px;padding:11px 13px;border-bottom:1px solid var(--ln-soft-line)}
 .ln-member-row:last-child{border-bottom:0}
 .ln-member-subhead{padding:7px 13px;border-bottom:1px solid var(--ln-soft-line);background:var(--ln-soft-fill);color:var(--ln-muted);font-size:11px;font-weight:600}
-.ln-room-person>span.ln-room-lead-badge,.ln-member-row-actions>.ln-room-lead-badge{display:inline-flex;flex-direction:row;align-items:center;flex:0 0 auto;font-size:10px;line-height:16px;color:var(--ln-blue);background:color-mix(in srgb,var(--ln-blue) 9%,transparent);border-radius:999px;padding:2px 7px;white-space:nowrap}
+.ln-room-person>span.ln-room-lead-badge,.ln-member-row-actions>.ln-room-lead-badge{display:inline-flex;flex-direction:row;align-items:center;flex:0 0 auto;font-size:10px;line-height:16px;color:var(--ln-accent);background:color-mix(in srgb,var(--ln-blue) 9%,transparent);border-radius:999px;padding:2px 7px;white-space:nowrap}
 .ln-member-row-actions .ln-room-more{flex:none;width:34px;height:34px;color:var(--ln-muted)}
 .ln-member-row-actions .ln-room-more:is(:hover,[aria-expanded=true]){background:var(--ln-soft-fill);color:var(--ln-text)}
 .ln-members-quick-add{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px 10px;color:var(--ln-muted)}
