@@ -16,7 +16,10 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
-use tokio::{io::AsyncWriteExt, sync::Notify};
+use tokio::{
+    io::{AsyncSeekExt, AsyncWriteExt},
+    sync::Notify,
+};
 
 const CHANNEL: &str =
     "https://raw.githubusercontent.com/zhizhishu/loom-ai/main/scripts/server-release-tag.txt";
@@ -93,6 +96,13 @@ impl ServerUpdates {
         let mut state = self.0.state.lock().unwrap();
         state.snapshot["status"] = json!(format!("{stage}_failed"));
         state.snapshot["failureReason"] = json!(reason);
+    }
+    fn record_download_progress(&self, total: u64, size: u64, start: Instant) {
+        let mut state = self.0.state.lock().unwrap();
+        state.snapshot["transferredBytes"] = json!(total);
+        state.snapshot["downloadPercent"] = json!(100.0 * total as f64 / size as f64);
+        state.snapshot["bytesPerSecond"] =
+            json!(total as f64 / start.elapsed().as_secs_f64().max(0.001));
     }
     pub(crate) async fn requested(&self) {
         self.0.stop.notified().await;
@@ -235,29 +245,98 @@ impl ServerUpdates {
             let checksums = bounded(&client, &format!("{base}/SHA256SUMS"), 1024 * 1024).await?;
             let digest = checksum(std::str::from_utf8(&checksums)?, &name)?;
             tokio::fs::write(directory.join("SHA256SUMS"), &checksums).await?;
-            let mut response = client
-                .get(format!("{base}/{name}"))
-                .send()
-                .await?
-                .error_for_status()?;
+            let url = format!("{base}/{name}");
+            let mut response = client.get(&url).send().await?.error_for_status()?;
+            ensure!(
+                response.status() == reqwest::StatusCode::OK,
+                "unexpected archive status"
+            );
+            ensure!(
+                trusted_transport(response.url()),
+                "untrusted archive transport"
+            );
             if let Some(length) = response.content_length() {
                 ensure!(length == release.size, "archive length mismatch");
             }
+            let validators = Validators::from_headers(response.headers());
             let mut file = tokio::fs::File::create(directory.join(&name)).await?;
             let mut hash = Sha256::new();
-            let start = Instant::now();
+            let mut start = Instant::now();
             let mut total = 0u64;
-            while let Some(bytes) = response.chunk().await? {
-                total += bytes.len() as u64;
-                ensure!(total <= release.size, "archive exceeds declared size");
-                file.write_all(&bytes).await?;
-                hash.update(&bytes);
-                let mut state = self.0.state.lock().unwrap();
-                state.snapshot["transferredBytes"] = json!(total);
-                state.snapshot["downloadPercent"] =
-                    json!(100.0 * total as f64 / release.size as f64);
-                state.snapshot["bytesPerSecond"] =
-                    json!(total as f64 / start.elapsed().as_secs_f64().max(0.001));
+            let mut retried = false;
+            loop {
+                match response.chunk().await {
+                    Ok(Some(bytes)) => {
+                        total += bytes.len() as u64;
+                        ensure!(total <= release.size, "archive exceeds declared size");
+                        file.write_all(&bytes).await?;
+                        hash.update(&bytes);
+                        self.record_download_progress(total, release.size, start);
+                    }
+                    Ok(None) => break,
+                    Err(_) => {
+                        tracing::warn!("Server update transfer interrupted");
+                        if total == release.size {
+                            break;
+                        }
+                        ensure!(
+                            total > 0 && total < release.size,
+                            "archive transfer interrupted"
+                        );
+                        ensure!(!retried, "archive transfer interrupted after resume");
+                        retried = true;
+                        file.flush().await?;
+                        let resumed = client
+                            .get(&url)
+                            .header(
+                                reqwest::header::RANGE,
+                                format!("bytes={}-{}", total, release.size - 1),
+                            )
+                            .send()
+                            .await?;
+                        ensure!(
+                            trusted_transport(resumed.url()),
+                            "untrusted archive transport"
+                        );
+                        if resumed.status() == reqwest::StatusCode::PARTIAL_CONTENT {
+                            let range = resumed
+                                .headers()
+                                .get(reqwest::header::CONTENT_RANGE)
+                                .and_then(|value| value.to_str().ok())
+                                .and_then(parse_content_range)
+                                .context("invalid content range")?;
+                            ensure!(
+                                range == (total, release.size - 1, release.size),
+                                "unexpected content range"
+                            );
+                            if let Some(length) = resumed.content_length() {
+                                ensure!(
+                                    length == release.size - total,
+                                    "archive range length mismatch"
+                                );
+                            }
+                            ensure!(
+                                validators.matches(resumed.headers()),
+                                "archive object changed"
+                            );
+                            file.seek(std::io::SeekFrom::Start(total)).await?;
+                            response = resumed;
+                        } else if resumed.status() == reqwest::StatusCode::OK {
+                            if let Some(length) = resumed.content_length() {
+                                ensure!(length == release.size, "archive length mismatch");
+                            }
+                            file.set_len(0).await?;
+                            file.seek(std::io::SeekFrom::Start(0)).await?;
+                            hash = Sha256::new();
+                            total = 0;
+                            start = Instant::now();
+                            self.record_download_progress(0, release.size, start);
+                            response = resumed;
+                        } else {
+                            bail!("unexpected archive resume status {}", resumed.status());
+                        }
+                    }
+                }
             }
             file.sync_all().await?;
             drop(file);
@@ -415,6 +494,62 @@ async fn bounded(client: &reqwest::Client, url: &str, limit: usize) -> Result<Ve
         bytes.extend_from_slice(&chunk);
     }
     Ok(bytes)
+}
+fn trusted_transport(url: &reqwest::Url) -> bool {
+    url.scheme() == "https" || cfg!(test)
+}
+struct Validators {
+    etag: Option<String>,
+    last_modified: Option<String>,
+}
+impl Validators {
+    fn from_headers(headers: &reqwest::header::HeaderMap) -> Self {
+        let value = |name: reqwest::header::HeaderName| {
+            headers
+                .get(&name)
+                .and_then(|value| value.to_str().ok())
+                .map(str::to_owned)
+        };
+        Self {
+            etag: value(reqwest::header::ETAG),
+            last_modified: value(reqwest::header::LAST_MODIFIED),
+        }
+    }
+    fn matches(&self, headers: &reqwest::header::HeaderMap) -> bool {
+        if self.etag.is_none() && self.last_modified.is_none() {
+            return false;
+        }
+        let other = Self::from_headers(headers);
+        if let Some(etag) = &self.etag {
+            if other.etag.as_deref() != Some(etag.as_str()) {
+                return false;
+            }
+        }
+        if let Some(modified) = &self.last_modified {
+            if other.last_modified.as_deref() != Some(modified.as_str()) {
+                return false;
+            }
+        }
+        true
+    }
+}
+fn parse_content_range(value: &str) -> Option<(u64, u64, u64)> {
+    let (unit, rest) = value.split_once(' ')?;
+    if !unit.eq_ignore_ascii_case("bytes") {
+        return None;
+    }
+    let (range, total) = rest.split_once('/')?;
+    let (start, end) = range.split_once('-')?;
+    let number = |value: &str| -> Option<u64> {
+        if value.is_empty() || !value.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        value.parse().ok()
+    };
+    let start = number(start)?;
+    let end = number(end)?;
+    let total = number(total)?;
+    (start <= end && end < total).then_some((start, end, total))
 }
 fn version_numbers(value: &str) -> Option<[u64; 3]> {
     let parts = value
