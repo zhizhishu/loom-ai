@@ -315,8 +315,9 @@ export function RfbViewport({ port, canControl, onDisconnect }: {
     }
     const buttonMask = (buttons: number) => (buttons & 1) | ((buttons & 4) >> 1) | ((buttons & 2) << 1)
     const down = (e: PointerEvent) => {
-      if (closed || !ready || e.button > 2 || !e.isPrimary || !update(e)) return
-      if (!owner.current) return // expanding a preview must never send a click
+      if (closed || !ready || !owner.current || e.button > 2 || !e.isPrimary) return
+      // A mouse and a pen can both be primary. Only one can own a drag.
+      if (activePointer !== null || !update(e)) return
       activePointer = e.pointerId; el.setPointerCapture?.(e.pointerId); el.focus({ preventScroll: true })
       mask = buttonMask(e.buttons); pointer(mask); e.preventDefault()
     }
@@ -330,7 +331,11 @@ export function RfbViewport({ port, canControl, onDisconnect }: {
       update(e); mask &= buttonMask(e.buttons); pointer(mask)
       if (!mask) activePointer = null
     }
-    const cancel = () => { if (mask && owner.current) pointer(0); mask = 0; activePointer = null }
+    const cancel = (e: PointerEvent) => {
+      if (activePointer !== e.pointerId) return
+      if (mask && owner.current) pointer(0)
+      mask = 0; activePointer = null
+    }
     const wheel = (e: WheelEvent) => {
       if (!owner.current || !e.deltaY || !update(e)) return
       e.preventDefault(); pointer(mask | (e.deltaY < 0 ? 8 : 16)); pointer(mask)

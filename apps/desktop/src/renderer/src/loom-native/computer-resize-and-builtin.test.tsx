@@ -71,7 +71,7 @@ describe('built-in desktop and inspector',()=>{
     expect(port.stop).toHaveBeenCalledTimes(1); expect(socket.close).toHaveBeenCalledTimes(1)
     expect(element.querySelector('canvas')).toBeNull(); expect(button('启动内置云电脑')).toBeTruthy()
   })
-  it('keeps the reading position while zooming and does not pan or send input when taking over',async()=>{
+  async function openDesktop() {
     const {port,socket} = adapter()
     const ctx = { createImageData:(w:number,h:number)=>({data:new Uint8ClampedArray(w*h*4)}), putImageData:vi.fn(), drawImage:vi.fn() }
     vi.spyOn(HTMLCanvasElement.prototype,'getContext').mockImplementation(()=>ctx as unknown as CanvasRenderingContext2D)
@@ -86,6 +86,34 @@ describe('built-in desktop and inspector',()=>{
       const raw = [0,0,0,1, 0,0,0,0, 0,100,0,80, 0,0,0,0, ...Array<number>(100*80*4).fill(0)]
       socket.onmessage!({ data:Uint8Array.from([...banner,1,1,0,0,0,0,...init,...raw]).buffer })
     })
+    return { button, socket }
+  }
+  it('keeps a drag on its original pointer until that pointer releases or loses capture',async()=>{
+    const { button, socket } = await openDesktop()
+    const canvas = element.querySelector('canvas')!
+    vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 100, 80))
+    const send = (type: string, pointerId: number, x: number) => canvas.dispatchEvent(new PointerEvent(type, {
+      pointerId, pointerType: pointerId === 7 ? 'pen' : 'touch', isPrimary: true,
+      clientX: x, clientY: 12, button: 0, buttons: type === 'pointerup' ? 0 : 1
+    }))
+    const packets = () => socket.send.mock.calls.map(([data]) => [...new Uint8Array(data)]).filter(b => b[0] === 5)
+    send('pointerdown', 7, 5)
+    expect(packets()).toEqual([])
+    await act(async()=>{ button('接管操作').click() })
+    send('pointerdown', 7, 5)
+    send('pointerdown', 8, 8)
+    send('pointercancel', 8, 8)
+    send('lostpointercapture', 8, 8)
+    send('pointermove', 7, 12)
+    send('pointerup', 7, 17)
+    expect(packets()).toEqual([[5,1,0,5,0,12],[5,1,0,12,0,12],[5,0,0,17,0,12]])
+    send('pointerdown', 8, 21)
+    send('lostpointercapture', 8, 21)
+    send('pointercancel', 8, 21)
+    expect(packets().slice(3)).toEqual([[5,1,0,21,0,12],[5,0,0,21,0,12]])
+  })
+  it('keeps the reading position while zooming and does not pan or send input when taking over',async()=>{
+    const { button, socket } = await openDesktop()
     const screen = element.querySelector<HTMLElement>('.ln-computer-screen')!
     Object.defineProperty(screen,'clientWidth',{ configurable:true, value:80 })
     Object.defineProperty(screen,'clientHeight',{ configurable:true, value:60 })
