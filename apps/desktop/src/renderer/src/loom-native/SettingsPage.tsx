@@ -200,7 +200,7 @@ export function SettingsPage({
   }
   return <div className="ln-settings">
     <SettingsSidebar sections={sections} current={active} query={query} onQuery={setQuery} onSelect={go} open={navOpen} onOpenChange={setNavOpen}/>
-    <main className="ln-settings-body" aria-label={t('设置：{0}', t(definition.title))}>
+    <main key={active} className="ln-settings-body" aria-label={t('设置：{0}', t(definition.title))}>
       <div className="ln-settings-content">
         {/* 每个分区自带页头的时代已经结束：全页只有这里一个 h1，分区内部从 h2 往下排。 */}
         <h1 className="ln-settings-title">{t(definition.title)}</h1>

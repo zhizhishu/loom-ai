@@ -10,7 +10,7 @@ import { useThreadClient, type ThreadClient } from './camp-client'
 import { newCommandId } from '../../shared/command-id'
 import { writeClipboardText } from './clipboard'
 import { readErrorMessage } from './error-message'
-import { Fragment, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import { Fragment, useEffect, useId, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { ASSISTANT_RUNTIME_KINDS } from './loom-native/assistant-service'
 import { readRuntimeErrors, subscribeRuntimeErrors, type RuntimeErrorEntry } from './runtime-error-log'
 import type {
@@ -448,7 +448,32 @@ function diagnosticsSummaryTitle(report: DiagnosticsReport, recovery: boolean): 
         : uiAttribute("{0} 项需要处理{1}", String(summary.attention), summary.unknown ? uiAttribute('，{0} 项暂时无法确认', summary.unknown) : '')
 }
 
-function DiagnosticIssue({
+function DiagnosticRow({
+  check,
+  title,
+  description,
+  status,
+  showDetails = true,
+  children
+}: {
+  check: DiagnosticCheck
+  title: string
+  description?: ReactNode
+  status: DiagnosticStatus
+  showDetails?: boolean
+  children?: ReactNode
+}): React.JSX.Element {
+  const [open, setOpen] = useState(false)
+  const detailId = useId()
+  return <SettingRow title={title} description={description}
+    details={showDetails ? <DiagnosticDetails check={check} id={detailId} open={open}/> : undefined}>
+    <DiagnosticStatusIcon status={status} />
+    {children}
+    {showDetails && <DiagnosticDetailsToggle open={open} detailId={detailId} onToggle={() => setOpen(value => !value)}/>}
+  </SettingRow>
+}
+
+export function DiagnosticIssue({
   check,
   action,
   busy,
@@ -465,14 +490,12 @@ function DiagnosticIssue({
 }): React.JSX.Element {
   const copy = diagnosticIssueCopy(check)
   const repair = action?.kind.startsWith('repair_') || action?.kind === 'cleanup_legacy_skill'
-  return <SettingRow title={copy.title} description={<>
+  return <DiagnosticRow check={check} title={copy.title} description={<>
     {copy.reason}<br />{copy.impact}
     {legacyCleanupResult && <> · {legacyCleanupMessage(legacyCleanupResult)}</>}
-  </>}>
-    <DiagnosticStatusIcon status="attention" />
+  </>} status="attention" showDetails={check.id !== 'legacy-skill-entries'}>
     {action && <button className={repair ? 'ln-action is-primary' : 'ln-action'} type="button" onClick={onAction} disabled={disabled}>{busy ? uiAttribute("正在处理…") : action.label}</button>}
-    {check.id !== 'legacy-skill-entries' && <DiagnosticDetails check={check} />}
-  </SettingRow>
+  </DiagnosticRow>
 }
 
 function DiagnosticsResults({
@@ -505,34 +528,64 @@ function DiagnosticsResults({
       if (checks.length === 0) return null
       return <Fragment key={group}>
         <div className="ln-panel-title"><div><h3>{groupLabel(group)}</h3><small>{checks.length}<UiText zh={" 项"} /></small></div></div>
-        {checks.map((check) => {
-          const action = resultActionForCheck(check)
-          const label = uiAttribute(STATUS_META[check.status].label)
-          const detail = diagnosticCheckDetail(check)
-          return <SettingRow key={check.id} title={uiAttribute(check.label)} description={detail && detail !== label ? `${label} · ${detail}` : label}>
-            <DiagnosticStatusIcon status={check.status} />
-            {action && <button className="ln-action" type="button" disabled={disabled} onClick={() => onAction(check)}>{repairingId === check.id ? uiAttribute("正在处理…") : action.label}</button>}
-            {check.id !== 'recent-errors' && <DiagnosticDetails check={check} />}
-          </SettingRow>
-        })}
+        {checks.map((check) => <DiagnosticResultRow
+          key={check.id}
+          check={check}
+          disabled={disabled}
+          busy={repairingId === check.id}
+          onAction={() => onAction(check)}
+        />)}
       </Fragment>
     })}
     {visible.length === 0 && <p className="ln-native-help"><UiText zh={"当前筛选条件下没有检查结果"} /></p>}
   </SettingsSection>
 }
 
-function DiagnosticDetails({ check }: { check: DiagnosticCheck }): React.JSX.Element {
-  return (
-    <details className="ln-native-source diagnostics-details">
-      <summary><span>{uiAttribute("技术细节")}</span></summary>
-      <dl>
-        <div><dt><UiText zh={"状态代码"} /></dt><dd><code>{check.code}</code></dd></div>
-        {check.facts.map((fact, index) => <div key={index}><dt>{fact.key}</dt><dd><code>{fact.value}</code></dd></div>)}
-        <div><dt><UiText zh={"检查时间"} /></dt><dd><code>{formatTimestamp(check.observedAt)}</code></dd></div>
-      </dl>
-      <p><strong><UiText zh={"检查详情："} /></strong>{check.detail}{check.stale ? uiAttribute("（上次检查结果）") : ''}</p>
-    </details>
-  )
+export function DiagnosticResultRow({
+  check,
+  disabled,
+  busy,
+  onAction
+}: {
+  check: DiagnosticCheck
+  disabled: boolean
+  busy: boolean
+  onAction(): void
+}): React.JSX.Element {
+  const action = resultActionForCheck(check)
+  const label = uiAttribute(STATUS_META[check.status].label)
+  const detail = diagnosticCheckDetail(check)
+  return <DiagnosticRow check={check} title={uiAttribute(check.label)}
+    description={detail && detail !== label ? `${label} · ${detail}` : label}
+    status={check.status} showDetails={check.id !== 'recent-errors'}>
+    {action && <button className="ln-action" type="button" disabled={disabled} onClick={onAction}>{busy ? uiAttribute("正在处理…") : action.label}</button>}
+  </DiagnosticRow>
+}
+
+function DiagnosticDetailsToggle({ open, detailId, onToggle }: {
+  open: boolean
+  detailId: string
+  onToggle(): void
+}): React.JSX.Element {
+  return <button type="button" className="ln-action" aria-expanded={open} aria-controls={detailId} onClick={onToggle}>
+    <Icon name={open ? 'down' : 'right'} size={14} style={{ flexShrink: 0 }}/>
+    <span>{uiAttribute("技术细节")}</span>
+  </button>
+}
+
+function DiagnosticDetails({ check, id, open }: {
+  check: DiagnosticCheck
+  id: string
+  open: boolean
+}): React.JSX.Element {
+  return <div id={id} className="ln-native-source diagnostics-details" hidden={!open}>
+    <dl>
+      <div><dt><UiText zh={"状态代码"} /></dt><dd><code>{check.code}</code></dd></div>
+      {check.facts.map((fact, index) => <div key={index}><dt>{fact.key}</dt><dd><code>{fact.value}</code></dd></div>)}
+      <div><dt><UiText zh={"检查时间"} /></dt><dd><code>{formatTimestamp(check.observedAt)}</code></dd></div>
+    </dl>
+    <p><strong><UiText zh={"检查详情："} /></strong>{check.detail}{check.stale ? uiAttribute("（上次检查结果）") : ''}</p>
+  </div>
 }
 
 function DiagnosticStatusIcon({ status }: { status: DiagnosticStatus }): React.JSX.Element {

@@ -101,6 +101,16 @@ describe('settings page parts', () => {
     expect(html).toContain('切换')
     expect(html).not.toMatch(/style="[^"]*(border-radius|background)/)
   })
+  it('renders an optional details slot after the row controls without moving them', () => {
+    const html = renderToStaticMarkup(createElement(SettingRow, {
+      title: '主题', description: '浅色或深色',
+      details: createElement('div', { id: 'row-detail', className: 'diagnostics-details', hidden: true }, '详情'),
+      children: createElement('button', null, '切换')
+    }))
+    expect(html).toContain('<div class="ln-settings-row-control"><button>切换</button></div><div id="row-detail" class="diagnostics-details" hidden="">详情</div>')
+    const plain = renderToStaticMarkup(createElement(SettingRow, { title: '主题', children: createElement('button', null, '切换') }))
+    expect(plain).not.toContain('diagnostics-details')
+  })
 })
 
 import type { BusinessEnvironment } from '../business-environment'
@@ -381,6 +391,13 @@ describe('settings section error boundary', () => {
     expect(sidebar).toBeGreaterThan(0)
     expect(sidebar).toBeLessThan(body)
     expect(body).toBeLessThan(boundary)
+  })
+  it('remounts the scrolling body per section without resetting the sidebar or same-section retries', () => {
+    const source = readFileSync(new URL('./SettingsPage.tsx', import.meta.url), 'utf8')
+    expect(source).toContain('<main key={active} className="ln-settings-body"')
+    expect(source.indexOf('<SettingsSidebar')).toBeLessThan(source.indexOf('<main key={active} className="ln-settings-body"'))
+    // 同分区重试只重挂错误边界，正文滚动容器保持原样。
+    expect(source).toContain('<SectionErrorBoundary key={`${active}:${retryEpoch}`}')
   })
 })
 
