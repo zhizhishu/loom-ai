@@ -14,7 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { CoreEvent, CoreMethod, ThreadOpenProjection, ThreadSnapshot } from '@contracts'
 import type { BusinessEnvironment } from '../business-environment'
 import type { ThreadClient } from '../camp-client'
-import { useLoomData, type LoomData } from './useLoomData'
+import { snapshotLiveThinking, snapshotThinkingByRun, toolEvidenceRevision, useLoomData, type LoomData } from './useLoomData'
 import type { ConversationItem } from './types'
 
 ;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -44,6 +44,11 @@ const item = (threadId: string): ConversationItem => ({
 })
 const threadA = item('thread-a')
 const threadB = item('thread-b')
+const runningRun = { id: 'run-1', agentId: 'a1', status: 'running', executionEpoch: 1 }
+const thoughtDelta = (text: string, offset: number, over: Record<string, unknown> = {}): Record<string, unknown> => ({
+  agentRunId: 'run-1', executionEpoch: 1, itemId: 'thought-1', offset, text,
+  masked: true, masking: 'credential-redactor+tail-window/v1', ...over
+})
 
 type Projection = ThreadOpenProjection & Record<string, unknown>
 
@@ -64,7 +69,8 @@ const baseSnapshot = (threadId: string, projection: Projection): ThreadSnapshot 
   throughGlobalSequence: projection.throughGlobalSequence,
   thread: projection.thread,
   members: [], membershipReconciliations: [], tasksEnabled: false,
-  messages: [], messageDeliveries: [], turns: [], agentRuns: [], executionEvidence: [],
+  messages: [], messageDeliveries: [], turns: [],
+  agentRuns: projection.agentRuns ?? [], executionEvidence: projection.executionEvidence ?? [],
   agentRunFileChanges: [], approvals: [], contextManifests: [], actions: [], timeline: []
 } as unknown as ThreadSnapshot)
 
@@ -118,12 +124,14 @@ async function settle(ms = 0): Promise<void> {
   await act(async () => { await vi.advanceTimersByTimeAsync(0) })
 }
 
-async function mount(client: ThreadClient): Promise<{ data(): LoomData; unmount(): Promise<void> }> {
+async function mount(client: ThreadClient): Promise<{ data(): LoomData; renders(): number; unmount(): Promise<void> }> {
   const host = document.createElement('div')
   document.body.append(host)
   const root: Root = createRoot(host)
   let latest: LoomData | null = null
+  let renders = 0
   const Harness = (): null => {
+    renders += 1
     latest = useLoomData({ client, desktop: null } as unknown as BusinessEnvironment)
     return null
   }
@@ -133,6 +141,7 @@ async function mount(client: ThreadClient): Promise<{ data(): LoomData; unmount(
       if (!latest) throw new Error('hook not mounted')
       return latest
     },
+    renders: () => renders,
     unmount: async () => { await act(async () => { root.unmount() }) }
   }
 }
@@ -179,14 +188,14 @@ afterEach(() => {
 })
 
 /** Mount + finish the initial bootstrap read of thread-a. */
-async function boot(): Promise<{ h: ReturnType<typeof harness>; mounted: Awaited<ReturnType<typeof mount>> }> {
+async function boot(initial: Projection = projectionPayload('thread-a')): Promise<{ h: ReturnType<typeof harness>; mounted: Awaited<ReturnType<typeof mount>> }> {
   const h = harness()
   const mounted = await mount(h.client)
   await settle()
   await settle()
   await settle()
   expect(h.opens[0]?.threadId).toBe('thread-a')
-  await resolveOpen(h.opens[0], projectionPayload('thread-a'))
+  await resolveOpen(h.opens[0], initial)
   await settle()
   expect(mounted.data().loading).toBe(false)
   return { h, mounted }
@@ -381,6 +390,138 @@ describe('useLoomData lifecycle', () => {
     expect(service.sendThreadMessage).toHaveBeenCalledTimes(2)
     const after = h.opens.at(-1)
     if (after && !after.settled) await resolveOpen(after, projectionPayload('thread-a'))
+    await mounted.unmount()
+  })
+
+  it('batches high-frequency masked thought deltas into one snapshot commit and keeps the static authority token', async () => {
+    const { h, mounted } = await boot(projectionPayload('thread-a', { agentRuns: [runningRun] }))
+    const before = mounted.data().snapshot as ThreadSnapshot
+    const authority = toolEvidenceRevision(before)
+    const renders = mounted.renders()
+
+    await act(async () => {
+      for (let index = 0; index < 20; index += 1) h.event('agent.thought.delta', thoughtDelta('a', index))
+    })
+    // Still inside the frame batch: no snapshot rebuild or render yet.
+    expect(mounted.data().snapshot).toBe(before)
+    expect(mounted.renders()).toBe(renders)
+
+    await settle(16)
+    const after = mounted.data().snapshot as ThreadSnapshot
+    expect(after).not.toBe(before)
+    expect(mounted.renders()).toBe(renders + 1)
+    expect(toolEvidenceRevision(after)).toBe(authority)
+    expect(snapshotThinkingByRun(after).get('run-1')?.[0]).toMatchObject({ text: 'a'.repeat(20) })
+
+    // Replayed same-value and empty fragments do not rebuild or reread.
+    await act(async () => {
+      h.event('agent.thought.delta', thoughtDelta('a', 0))
+      h.event('agent.thought.delta', thoughtDelta('', 20))
+    })
+    await settle(16)
+    expect(mounted.data().snapshot).toBe(after)
+    expect(mounted.renders()).toBe(renders + 1)
+
+    // An older execution epoch can never amend this run: no rebuild and no reread.
+    const opens = h.opens.length
+    await act(async () => { h.event('agent.thought.delta', thoughtDelta('污染', 0, { executionEpoch: 0 })) })
+    await settle(16)
+    await settle(210)
+    expect(mounted.data().snapshot).toBe(after)
+    expect(mounted.renders()).toBe(renders + 1)
+    expect(h.opens.length).toBe(opens)
+    await mounted.unmount()
+  })
+
+  it('flushes pending thought deltas before approval/reopen events instead of waiting for the batch window', async () => {
+    const { h, mounted } = await boot(projectionPayload('thread-a', { agentRuns: [runningRun] }))
+    const before = mounted.data().snapshot as ThreadSnapshot
+    const renders = mounted.renders()
+
+    await act(async () => {
+      h.event('agent.thought.delta', thoughtDelta('即时', 0))
+      h.event('thread.messages.changed', { threadId: 'thread-a' })
+    })
+    const after = mounted.data().snapshot as ThreadSnapshot
+    expect(after).not.toBe(before)
+    expect(mounted.renders()).toBe(renders + 1)
+    expect(snapshotThinkingByRun(after).get('run-1')?.[0]?.text).toBe('即时')
+
+    await settle(210)
+    expect(h.pending()).toHaveLength(1)
+    await resolveOpen(h.opens.at(-1), projectionPayload('thread-a', { agentRuns: [runningRun] }))
+    await settle(16)
+    await mounted.unmount()
+  })
+
+  it('drops pending live thoughts when switching threads and ignores old-thread deltas', async () => {
+    const { h, mounted } = await boot(projectionPayload('thread-a', { agentRuns: [runningRun] }))
+    await act(async () => { h.event('agent.thought.delta', thoughtDelta('旧会话', 0)) })
+
+    let selecting!: Promise<void>
+    await act(async () => { selecting = mounted.data().select(threadB) })
+    expect(mounted.data().snapshot).toBeNull()
+    await settle(16)
+    expect(mounted.data().snapshot).toBeNull()
+
+    const open = h.opens.at(-1)
+    expect(open?.threadId).toBe('thread-b')
+    const liveB = [{ agentRunId: 'run-b', executionEpoch: 2, itemId: 'thought-b', text: '新会话', updatedAt: 'ts' }]
+    await resolveOpen(open, projectionPayload('thread-b', {
+      agentRuns: [{ id: 'run-b', agentId: 'a1', status: 'running', executionEpoch: 2 }],
+      liveThinking: liveB
+    }))
+    await act(async () => { await selecting })
+    const snapshotB = mounted.data().snapshot as ThreadSnapshot
+    expect(snapshotB.thread.id).toBe('thread-b')
+    expect(snapshotThinkingByRun(snapshotB).has('run-1')).toBe(false)
+    expect(snapshotThinkingByRun(snapshotB).get('run-b')?.[0]?.text).toBe('新会话')
+
+    const renders = mounted.renders()
+    await act(async () => { h.event('agent.thought.delta', thoughtDelta('旧污染', 0)) })
+    await settle(16)
+    expect(mounted.data().snapshot).toBe(snapshotB)
+    expect(mounted.renders()).toBe(renders)
+    await mounted.unmount()
+  })
+
+  it('keeps pending final thoughts through a terminal event and replaces them with the authoritative sealed backfill', async () => {
+    const { h, mounted } = await boot(projectionPayload('thread-a', { agentRuns: [runningRun] }))
+    const before = mounted.data().snapshot as ThreadSnapshot
+
+    await act(async () => {
+      h.event('agent.thought.delta', thoughtDelta('最终实时', 0, { truncated: true }))
+      h.event('agent_run.terminal', { threadId: 'thread-a', agentRunId: 'run-1' })
+    })
+    const live = mounted.data().snapshot as ThreadSnapshot
+    expect(live).not.toBe(before)
+    expect(snapshotThinkingByRun(live).get('run-1')?.[0]).toMatchObject({ text: '最终实时', truncated: true })
+
+    await settle(210)
+    const open = h.opens.at(-1)
+    expect(open?.threadId).toBe('thread-a')
+    const evidence = [{
+      agentRunId: 'run-1', executionEpoch: 1, eventType: 'agent.thought.block',
+      payload: { itemId: 'thought-1', text: '权威封口' }, occurredAt: 't', sequence: 1
+    }]
+    const terminalRun = { id: 'run-1', agentId: 'a1', status: 'succeeded', executionEpoch: 1 }
+    const staleLive = [{ agentRunId: 'run-1', executionEpoch: 1, itemId: 'thought-1', text: '旧实时', updatedAt: 't' }]
+    await resolveOpen(open, projectionPayload('thread-a', {
+      agentRuns: [terminalRun], executionEvidence: evidence, liveThinking: staleLive
+    }))
+    const terminal = mounted.data().snapshot as ThreadSnapshot
+    expect(terminal.thread.id).toBe('thread-a')
+    const entries = snapshotThinkingByRun(terminal).get('run-1')
+    expect(entries).toHaveLength(1)
+    expect(entries?.[0]).toMatchObject({ text: '权威封口' })
+    expect(snapshotLiveThinking(terminal)[0]).toMatchObject({ text: '旧实时', truncated: true })
+
+    // A late fragment for the finished run cannot rebuild or re-enter the transcript.
+    const renders = mounted.renders()
+    await act(async () => { h.event('agent.thought.delta', thoughtDelta('迟到', 0)) })
+    await settle(16)
+    expect(mounted.data().snapshot).toBe(terminal)
+    expect(mounted.renders()).toBe(renders)
     await mounted.unmount()
   })
 })

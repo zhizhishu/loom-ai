@@ -59,7 +59,9 @@ import type { ComputerAgentPort } from './host-services'
 import { CURRENT_USER_LABEL, HOST_DEFAULT_ROOT_LABEL, displayAgentCopy } from '../seed-copy'
 import { formatThreadTitle } from '../camp-title'
 import { steerTargetsFor, type SendThreadMessageInput } from './service'
-import { isProgressQuestion } from './progress-question'
+import { classifyMidturn } from './progress-question'
+import { ForegroundAsk, useForegroundAsk } from './ForegroundAsk'
+import { knownSubagentUsage, subagentUsageText, type SubagentUsage } from './subagent-usage'
 import type { OutgoingSend } from './outgoing-sends'
 import './run-status.css'
 
@@ -137,29 +139,7 @@ export type ThreadSubagentActivity = {
   /** 只在 Core 已遮蔽后才可能出现；前端当纯文本，不解析 markdown/HTML。 */
   summary?: string | null
   durationMs?: number | null
-  usage?: {
-    inputTokens?: number
-    outputTokens?: number
-    cacheReadTokens?: number
-    cacheWriteTokens?: number
-    contextTokens?: number
-    turns?: number
-    costUsd?: number
-  } | null
-}
-
-function subagentUsage(raw: unknown): ThreadSubagentActivity['usage'] {
-  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null
-  const row = raw as Record<string, unknown>
-  const usage: NonNullable<ThreadSubagentActivity['usage']> = {}
-  const fields = ['inputTokens', 'outputTokens', 'cacheReadTokens', 'cacheWriteTokens', 'contextTokens', 'turns'] as const
-  for (const field of fields) {
-    const value = optionalCount(row[field])
-    if (value !== null) usage[field] = value
-  }
-  const cost = row.costUsd
-  if (typeof cost === 'number' && Number.isFinite(cost) && cost >= 0) usage.costUsd = cost
-  return Object.keys(usage).length > 0 ? usage : null
+  usage?: SubagentUsage | null
 }
 
 /** 结构化读取 `snapshot.subagentActivity`：形状齐全的行才进聊天流，其余整行跳过。 */
@@ -184,7 +164,7 @@ export function snapshotSubagentActivity(snapshot: ThreadSnapshot | null | undef
       updatedAt: typeof row.updatedAt === 'string' ? row.updatedAt : '',
       summary: typeof row.summary === 'string' && row.summary.trim() !== '' ? row.summary : null,
       durationMs: optionalCount(row.durationMs),
-      usage: subagentUsage(row.usage)
+      usage: knownSubagentUsage(row.usage)
     })
   }
   return rows
@@ -222,17 +202,6 @@ function subagentStatusText(status: string, live: boolean): string {
 export function subagentDurationText(durationMs: number): string {
   const end = Math.max(0, Math.round(durationMs))
   return formatExecutionDuration(new Date(0).toISOString(), new Date(end).toISOString())
-}
-
-function subagentUsageText(usage: ThreadSubagentActivity['usage']): string | null {
-  if (!usage) return null
-  const format = (value: number): string => new Intl.NumberFormat('zh-CN').format(value)
-  const parts: string[] = []
-  if (usage.inputTokens !== undefined) parts.push(`输入 ${format(usage.inputTokens)}`)
-  if (usage.outputTokens !== undefined) parts.push(`输出 ${format(usage.outputTokens)}`)
-  if (usage.contextTokens !== undefined) parts.push(`上下文 ${format(usage.contextTokens)}`)
-  if (usage.turns !== undefined) parts.push(`${format(usage.turns)} 轮`)
-  return parts.length > 0 ? parts.join(' · ') : null
 }
 
 /** 聊天流里的一行子代理活动：`live` 只在父 run 仍在运行且还没有终态行时为真。 */
@@ -493,7 +462,7 @@ function OptimisticUserMessage({ send, pending }: { send: OutgoingSend; pending:
   </article>
 }
 
-export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, onRuntimeSaved, onCapabilitiesChanged, item, snapshot, agents, bundles, loading, sending, draft, files, error, errorDiagnostic = null, quote = null, onRemoveQuote, onDraft, onFiles, onSend, onPrompt, onProfile, onArtifact, onShowSidebar, sidebarHidden, onShowWork, inspectorHidden, onAttachment, onPreviewAttachment, onResolveApproval, approvalBusy, reviewExpanded, onToggleReview, onBatchApprove, onBatchReject, onOpenDelivery, onMembers, onEditAssistant, onManageMembers, theme = 'day', onWorkspaceManager, onRetryRun, onConfigureRuntime, onOpenRuntimeSetup, hostPlatform = null, questions = [], onAnswerQuestion, onStopRun, stoppingRunIds = [], onOpenTaskCitation, computerAgents = null, firstRunThreadId = null, outgoing = EMPTY_OUTGOING, pendingConfirmationIds = EMPTY_MESSAGE_IDS, errorRecovery = null, onRecoverFailed, onRetryFailed }: {
+export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, onRuntimeSaved, onCapabilitiesChanged, item, snapshot, agents, bundles, loading, sending, draft, files, error, errorDiagnostic = null, quote = null, onRemoveQuote, onDraft, onFiles, onSend, onPrompt, onProfile, onArtifact, onShowSidebar, sidebarHidden, onShowWork, inspectorHidden, onAttachment, onPreviewAttachment, onResolveApproval, approvalBusy, reviewExpanded, onToggleReview, onBatchApprove, onBatchReject, onOpenDelivery, onMembers, onEditAssistant, onManageMembers, theme = 'day', onWorkspaceManager, onRetryRun, onConfigureRuntime, onOpenRuntimeSetup, hostPlatform = null, questions = [], onAnswerQuestion, onStopRun, stoppingRunIds = [], onOpenTaskCitation, computerAgents = null, firstRunThreadId = null, outgoing = EMPTY_OUTGOING, pendingConfirmationIds = EMPTY_MESSAGE_IDS, errorRecovery = null, onRecoverFailed, onRetryFailed, onStartNewTask }: {
   item: ConversationItem | null; snapshot: ThreadSnapshot | null; agents: AgentProfile[]; bundles: WorkBundle[]; loading: boolean; sending: boolean
   draft: string; files: File[]; error: string | null; errorDiagnostic?: string | null
   /** Optimistic user rows accepted by the shell; reconciled by threadMessageId, never by body. */
@@ -508,6 +477,8 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
   quote?: ArtifactQuote | null; onRemoveQuote?(): void
   onDraft(value: string): void; onFiles(files: File[]): void
   onSend(recipients?: SendThreadMessageInput['recipients'], explicitRetry?: boolean): void; onPrompt?(text: string): Promise<boolean>; onProfile(): void; onArtifact(selection: ArtifactSelection): void
+  /** Outer callback for starting an independent new task with the draft; absent means no new-task button. */
+  onStartNewTask?(text: string): void
   onShowSidebar(): void; sidebarHidden: boolean; onShowWork(): void; inspectorHidden: boolean
   onAttachment(messageId: string, attachmentId: string): void
   /** Image thumbnails for a sent attachment read back through Core; absent when the connection cannot preview. */
@@ -774,11 +745,23 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
   const threadId = snapshot?.thread.id ?? null
   const deliveryThreadId = threadId && item?.threadId === threadId ? threadId : null
   const activeRun = running.length === 1 ? running[0] : undefined
-  const progressQuestionHint = Boolean(deliveryThreadId && canConfigure && activeRun?.agentId === activeAgent?.agentId
-    && activeRun?.status === 'running' && !activeRun.waitReason && !waitingRuns.has(activeRun.id)
+  const midturnEligible = Boolean(deliveryThreadId && canConfigure && !loading && !approvalBusy
+    && activeRun?.agentId === activeAgent?.agentId && activeRun?.status === 'running'
+    && !activeRun.waitReason && !waitingRuns.has(activeRun.id) && !pendingQuestions.length && !pendingApprovalRunIds.length
     && !sending && !stoppingRunIds.includes(activeRun.id) && !activeRun.cancelRequestedAt
     && !files.length && !quote && !error && !errorRecovery && !pendingConfirmationIds.length
-    && !outgoing.some(send => send.status !== 'confirmed') && isProgressQuestion(draft))
+    && !outgoing.some(send => send.status !== 'confirmed'))
+  const target = steerTargets.length === 1 ? steerTargets[0] : undefined
+  const exactSteer = !!target && !!activeRun && target.agentRunId === activeRun.id
+    && target.executionEpoch === activeRun.executionEpoch
+  const hint = midturnEligible ? classifyMidturn(draft, exactSteer) : null
+  const showClassifiedHint = Boolean(hint && hint.kind !== 'progress' && (hint.kind !== 'chat' || client))
+  const progressQuestionHint = hint?.kind === 'progress'
+  // Foreground ask shares the exact same single-chat/unique-run guard as midturn hints.
+  const foregroundAskEligible = Boolean(midturnEligible && client)
+  const foregroundScopeKey = JSON.stringify([deliveryThreadId, activeRun?.id, activeRun?.executionEpoch])
+  const foregroundAsk = useForegroundAsk({ client: client ?? null, threadId: deliveryThreadId, scopeKey: foregroundScopeKey })
+  const plainDraft = !isGroup && !files.length && !quote
   const [fileList, setFileList] = useState<{ client: ThreadClient; threadId: string; files: ChatDeliveredFile[]; error?: string } | null>(null)
   const [fileRetry, setFileRetry] = useState(0)
   const lastMessage = messages.at(-1)
@@ -1157,6 +1140,10 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
           expanded={progressExpanded}
           onExpandedChange={setProgressExpanded}
           questionHint={progressQuestionHint && !progressExpanded}/>
+        {progressExpanded && foregroundAskEligible && <ForegroundAsk
+          controller={foregroundAsk}
+          draft={draft}
+          plainText={plainDraft}/>}
       </div>}
       {wakeLines.map(line => <p key={`wake:${line.recipientAgentId}`} className="ln-wake-restore" role={line.working ? 'status' : 'alert'} data-state={line.state}>{line.label}</p>)}
       {endedRun?.status === 'failed' && <RunFailure run={endedRun} runs={snapshot?.agentRuns ?? []} agent={displayAgents.find(agent => agent.agentId === endedRun.agentId) ?? null} sending={sending} onRetry={retryHint ? undefined : onRetryRun} retryHint={retryHint} onConfigure={onConfigureRuntime} onOpenRuntimeSetup={onOpenRuntimeSetup} platform={hostPlatform}/>}
@@ -1208,6 +1195,28 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
         onPaste={event => { if (pasteAttachments(event.clipboardData, files, onFiles)) { event.preventDefault(); event.stopPropagation() } }} onSubmit={event => { event.preventDefault(); if (!complexBlocked && !composing.current && (draft.trim() || files.length)) sendComposer() }}>
         {quote && onRemoveQuote && <ArtifactQuoteChip quote={quote} onRemove={onRemoveQuote}/>}
         <PendingAttachments files={files} onRemove={onFiles}/>
+        {showClassifiedHint && hint && <div className="ln-composer-hint" data-slot="midturn-suggestion"
+          key={JSON.stringify([deliveryThreadId, activeRun?.id, activeRun?.executionEpoch, hint.kind])}>
+          {hint.kind === 'separate'
+            ? <div>
+                <small>{t('这是另一项任务，建议新开会话；普通发送仍按原规则。')}</small>
+                {onStartNewTask && draft.trim() && <button type="button" className="ln-action" data-testid="midturn-new-task"
+                  onClick={() => { if (!composing.current && input.current?.value === draft) onStartNewTask(draft) }}>{t('另起新任务')}</button>}
+              </div>
+            : hint.kind === 'chat'
+              ? <div>
+                  <small>{t('这是闲聊，可带入前台快问，不会发送。')}</small>
+                  <button type="button" className="ln-action" data-testid="midturn-foreground" onClick={() => {
+                    if (!composing.current && input.current?.value === draft) {
+                      setProgressExpanded(true)
+                      if (!foregroundAsk.pending && !foregroundAsk.text.length) foregroundAsk.setText(draft)
+                    }
+                  }}>{t('带入前台快问')}</button>
+                </div>
+              : <button type="button" data-testid="midturn-action" onClick={() => {
+                  if (!composing.current && input.current?.value === draft) sendComposer()
+                }}>{hint.kind === 'redirect' ? t('发送改向说明（不停止运行）') : t('发送补充到当前执行')}</button>}
+        </div>}
         {mentionOpen && <MentionPopup id="ln-mention-options" options={mentionChoices} activeIndex={mentionActiveIndex} onPick={pickMention} onHover={setMentionIndex}/>}
         <textarea ref={input} value={draft}
           onChange={event => { onDraft(event.target.value); syncMention(event.target) }}

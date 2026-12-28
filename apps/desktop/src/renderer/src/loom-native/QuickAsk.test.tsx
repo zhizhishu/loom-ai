@@ -1,0 +1,498 @@
+// @vitest-environment happy-dom
+import { act, useState } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { BusinessEnvironment } from '../business-environment'
+import type { AgentProfile, ConversationItem, ThreadSnapshot } from './types'
+import { QuickAsk } from './QuickAsk'
+import { writeQuickAskDraft, type QuickAskDrafts } from './quick-ask'
+import { LoomApp } from './LoomApp'
+
+;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+const serviceMock = vi.hoisted(() => ({ createThreadForAgent: vi.fn(), readThreadSnapshot: vi.fn() }))
+const conversationMock = vi.hoisted(() => ({ onStartNewTask: null as ((text: string) => void) | null }))
+const captureMock = vi.hoisted(() => ({ props: null as null | { file: File | null; disabled?: boolean; onFile(file: File | null): void } }))
+vi.mock('./service', async importOriginal => {
+  const actual = await importOriginal<typeof import('./service')>()
+  return { ...actual, createThreadForAgent: serviceMock.createThreadForAgent, readThreadSnapshot: serviceMock.readThreadSnapshot }
+})
+vi.mock('./Avatar', () => ({ Avatar: () => null, LoomMark: () => null }))
+vi.mock('./pi-questions', () => ({ usePiQuestions: () => ({ questions: [], error: null, answer: vi.fn() }) }))
+vi.mock('./QuickCapture', () => ({
+  QuickCapture: (props: { file: File | null; disabled?: boolean; onFile(file: File | null): void }) => {
+    captureMock.props = props
+    return null
+  }
+}))
+vi.mock('./BotBoard', () => ({ BotBoard: () => null }))
+vi.mock('./PendingInbox', () => ({ PendingInbox: () => null }))
+vi.mock('./Sidebar', () => ({ Sidebar: () => null }))
+vi.mock('./ConversationView', () => ({
+  ConversationView: (props: { onStartNewTask?: (text: string) => void }) => {
+    conversationMock.onStartNewTask = props.onStartNewTask ?? null
+    return null
+  }
+}))
+vi.mock('./Inspector', () => ({ Inspector: () => null, attentionFactsFromWork: () => [], flattenWork: () => [] }))
+vi.mock('./ProfileMenu', () => ({ ProfileMenu: () => null }))
+vi.mock('./RunStatusDialog', () => ({ RunStatusDialog: () => null }))
+vi.mock('./SetupChecklist', () => ({ SetupChecklist: () => null }))
+
+const agents = [
+  { agentId: 'a1', displayName: 'Alpha', teamRole: 'Builder', professionalResponsibilities: 'Build things', presence: 'present', removedAt: null, isBuiltinPiPrimary: false, memberOrder: 1 },
+  { agentId: 'a2', displayName: 'Beta', teamRole: 'Reviewer', professionalResponsibilities: 'Audit security', presence: 'present', removedAt: null, isBuiltinPiPrimary: false, memberOrder: 2 },
+  { agentId: 'a3', displayName: 'Gamma', teamRole: 'Writer', professionalResponsibilities: 'Write docs', presence: 'removed', removedAt: null, isBuiltinPiPrimary: false, memberOrder: 3 }
+] as unknown as AgentProfile[]
+
+const currentThread: ConversationItem = {
+  id: 'thread-1', threadId: 'thread-1', title: 'Current', subtitle: '', agentId: 'a1', missionId: null, updatedAt: null, unread: false
+}
+const singleSnapshot = {
+  thread: { id: 'thread-1', defaultLeadAgentId: 'a1' },
+  members: [{ agentId: 'a1', membershipStatus: 'active' }],
+  messages: [], agentRuns: [], approvals: []
+} as unknown as ThreadSnapshot
+
+const shellData = {
+  firstRunThreadId: null,
+  agents,
+  conversations: [currentThread],
+  hidden: [],
+  missions: [],
+  bundles: [],
+  snapshot: null as ThreadSnapshot | null,
+  loading: false,
+  error: null,
+  selectedId: 'thread-1',
+  openConversation: vi.fn(async () => {}),
+  refresh: vi.fn(async () => {}),
+  send: vi.fn(),
+  createConversation: vi.fn(),
+  select: vi.fn(async () => {}),
+  setHidden: vi.fn(),
+  reorderConversations: vi.fn(),
+  renameThread: vi.fn(),
+  deleteThread: vi.fn()
+}
+
+vi.mock('./useLoomData', () => ({ useLoomData: () => shellData }))
+
+let host: HTMLDivElement, root: Root
+beforeEach(() => {
+  host = document.createElement('div')
+  document.body.append(host)
+  root = createRoot(host)
+  serviceMock.createThreadForAgent.mockReset()
+  serviceMock.readThreadSnapshot.mockReset()
+  conversationMock.onStartNewTask = null
+  captureMock.props = null
+  shellData.snapshot = null
+  shellData.openConversation.mockReset()
+  shellData.openConversation.mockImplementation(async () => {})
+  shellData.refresh.mockReset()
+  shellData.refresh.mockImplementation(async () => {})
+  shellData.send.mockReset()
+  sessionStorage.clear()
+  localStorage.clear()
+})
+afterEach(async () => {
+  await act(async () => { root.unmount() })
+  host.remove()
+  document.body.innerHTML = ''
+})
+
+async function type(el: HTMLInputElement | HTMLTextAreaElement, value: string) {
+  await act(async () => {
+    const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype
+    Object.getOwnPropertyDescriptor(proto, 'value')!.set!.call(el, value)
+    el.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+}
+
+async function press(target: EventTarget, key: string, init: KeyboardEventInit & { isComposing?: boolean; keyCode?: number } = {}) {
+  const { isComposing, keyCode, ...rest } = init
+  const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...rest })
+  if (isComposing !== undefined) Object.defineProperty(event, 'isComposing', { value: isComposing })
+  if (keyCode !== undefined) Object.defineProperty(event, 'keyCode', { value: keyCode })
+  await act(async () => { target.dispatchEvent(event) })
+  return event
+}
+
+function Harness(props: {
+  onSubmit?: (input: { agentId: string; text: string; files?: File[] }) => void
+  onClose?: () => void
+  busy?: boolean
+  error?: string | null
+  returnFocus?: HTMLElement | null
+  initialAgentId?: string
+  agents?: readonly AgentProfile[]
+}) {
+  const [open, setOpen] = useState(true)
+  const [drafts, setDrafts] = useState<QuickAskDrafts>({})
+  return <QuickAsk open={open} theme="day" agents={props.agents ?? agents} initialAgentId={props.initialAgentId ?? 'a1'}
+    drafts={drafts} onDraft={(agentId, text) => setDrafts(current => writeQuickAskDraft(current, agentId, text))}
+    onClose={() => { props.onClose?.(); setOpen(false) }}
+    onSubmit={props.onSubmit ?? (() => {})} busy={props.busy} error={props.error} returnFocus={props.returnFocus}/>
+}
+
+const dialog = () => document.querySelector<HTMLElement>('[data-testid="quick-ask-dialog"]')
+const textarea = () => document.querySelector<HTMLTextAreaElement>('[data-testid="quick-ask-dialog"] textarea')!
+const selector = () => document.querySelector<HTMLButtonElement>('[data-testid="quick-ask-agent-select"]')!
+
+describe('QuickAsk', () => {
+  it('focuses the question input, isolates drafts per assistant, and leaves Shift+Tab as a normal exit', async () => {
+    await act(async () => { root.render(<Harness/>) })
+    expect(dialog()?.querySelector('h2')?.textContent).toBe('快问')
+    expect(selector().textContent).toContain('Alpha')
+    expect(selector().textContent).not.toContain('Gamma')
+    expect(document.activeElement).toBe(textarea())
+
+    await type(textarea(), 'question for Alpha')
+    const tab = await press(textarea(), 'Tab')
+    expect(tab.defaultPrevented).toBe(true)
+    expect(selector().textContent).toContain('Beta')
+    expect(textarea().value).toBe('')
+
+    await type(textarea(), 'question for Beta')
+    await press(textarea(), 'Tab')
+    expect(selector().textContent).toContain('Alpha')
+    expect(textarea().value).toBe('question for Alpha')
+
+    const shiftTab = await press(textarea(), 'Tab', { shiftKey: true })
+    expect(shiftTab.defaultPrevented).toBe(false)
+    expect(selector().textContent).toContain('Alpha')
+    const buttonTab = await press(selector(), 'Tab')
+    expect(buttonTab.defaultPrevented).toBe(false)
+
+    await act(async () => { root.render(<Harness agents={[agents[0]]}/>) })
+    const singleTab = await press(textarea(), 'Tab')
+    expect(singleTab.defaultPrevented).toBe(false)
+  })
+
+  it('lists assistants, selects one, closes the picker before the dialog, and restores focus', async () => {
+    const opener = document.createElement('button')
+    opener.textContent = 'opener'
+    document.body.append(opener)
+    opener.focus()
+    const onClose = vi.fn()
+    await act(async () => { root.render(<Harness onClose={onClose} returnFocus={opener}/>) })
+
+    await act(async () => { selector().click() })
+    const options = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="option"]'))
+    expect(options).toHaveLength(2)
+    const beta = options.find(row => row.textContent?.includes('Beta'))!
+    await act(async () => { beta.click() })
+    expect(document.querySelector('[data-testid="quick-ask-picker"]')).toBeNull()
+    expect(selector().textContent).toContain('Beta')
+    expect(document.activeElement).toBe(textarea())
+
+    await act(async () => { selector().click() })
+    const pickerEscape = await press(selector(), 'Escape')
+    expect(pickerEscape.defaultPrevented).toBe(true)
+    expect(document.querySelector('[data-testid="quick-ask-picker"]')).toBeNull()
+    expect(dialog()).not.toBeNull()
+    expect(onClose).not.toHaveBeenCalled()
+    expect(document.activeElement).toBe(selector())
+
+    await press(document, 'Escape')
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+    expect(onClose).toHaveBeenCalledTimes(1)
+    expect(dialog()).toBeNull()
+    expect(document.activeElement).toBe(opener)
+  })
+
+  it('keeps IME composition from switching, submitting or dismissing, and submits the exact text with Ctrl+Enter', async () => {
+    const onSubmit = vi.fn()
+    const onClose = vi.fn()
+    await act(async () => { root.render(<Harness onSubmit={onSubmit} onClose={onClose}/>) })
+
+    await type(textarea(), '  ask exactly  ')
+    const tab = await press(textarea(), 'Tab', { isComposing: true, keyCode: 229 })
+    expect(tab.defaultPrevented).toBe(false)
+    expect(selector().textContent).toContain('Alpha')
+    const ctrlEnter = await press(textarea(), 'Enter', { ctrlKey: true, isComposing: true, keyCode: 229 })
+    expect(ctrlEnter.defaultPrevented).toBe(false)
+    expect(onSubmit).not.toHaveBeenCalled()
+    await press(textarea(), 'Escape', { isComposing: true, keyCode: 229 })
+    expect(onClose).not.toHaveBeenCalled()
+    expect(dialog()).not.toBeNull()
+
+    await press(textarea(), 'Enter', { ctrlKey: true })
+    expect(onSubmit).toHaveBeenCalledExactlyOnceWith({ agentId: 'a1', text: '  ask exactly  ' })
+  })
+
+  it('only submits a confirmed capture to the selected assistant and clears it on switch, connection change and close', async () => {
+    const onSubmit = vi.fn()
+    const fileA = new File(['a'], 'alpha.png', { type: 'image/png' })
+    const fileB = new File(['b'], 'beta.png', { type: 'image/png' })
+    function CaptureHarness() {
+      const [open, setOpen] = useState(true)
+      const [drafts, setDrafts] = useState<QuickAskDrafts>({})
+      const [connection, setConnection] = useState('account-a')
+      return <>
+        <button type="button" data-testid="capture-switch-connection" onClick={() => setConnection('account-b')}>switch connection</button>
+        <button type="button" data-testid="capture-reopen" onClick={() => setOpen(true)}>reopen</button>
+        <QuickAsk open={open} theme="day" agents={agents} initialAgentId="a1" connection={connection}
+          drafts={drafts} onDraft={(agentId, text) => setDrafts(current => writeQuickAskDraft(current, agentId, text))}
+          onClose={() => setOpen(false)} onSubmit={onSubmit}/>
+      </>
+    }
+    await act(async () => { root.render(<CaptureHarness/>) })
+    const submit = () => document.querySelector<HTMLButtonElement>('[data-testid="quick-ask-submit"]')!
+    expect(captureMock.props?.file).toBeNull()
+    expect(captureMock.props?.disabled).toBe(false)
+    expect(submit().disabled).toBe(true)
+
+    await act(async () => { captureMock.props!.onFile(fileA) })
+    expect(captureMock.props?.file).toBe(fileA)
+    expect(submit().disabled).toBe(false)
+    expect(localStorage.length).toBe(0)
+
+    await press(textarea(), 'Tab')
+    expect(captureMock.props?.file).toBeNull()
+    expect(submit().disabled).toBe(true)
+    await press(textarea(), 'Tab')
+    expect(captureMock.props?.file).toBeNull()
+
+    await act(async () => { captureMock.props!.onFile(fileA) })
+    expect(captureMock.props?.file).toBe(fileA)
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-testid="capture-switch-connection"]')!.click() })
+    expect(captureMock.props?.file).toBeNull()
+
+    await act(async () => { captureMock.props!.onFile(fileA) })
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-testid="quick-ask-close"]')!.click() })
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-testid="capture-reopen"]')!.click() })
+    expect(captureMock.props?.file).toBeNull()
+
+    await act(async () => { captureMock.props!.onFile(fileB) })
+    await type(textarea(), 'ask with image')
+    await act(async () => { submit().click() })
+    expect(onSubmit).toHaveBeenCalledExactlyOnceWith({ agentId: 'a1', text: 'ask with image', files: [fileB] })
+    expect(localStorage.length).toBe(0)
+
+    await press(textarea(), 'Tab')
+    expect(captureMock.props?.file).toBeNull()
+    await press(textarea(), 'Tab')
+    await act(async () => { captureMock.props!.onFile(fileA) })
+    await act(async () => { submit().click() })
+    expect(onSubmit).toHaveBeenLastCalledWith({ agentId: 'a1', text: 'ask with image', files: [fileA] })
+  })
+
+  it('disables handoff for blank text or busy state and announces errors', async () => {
+    const onSubmit = vi.fn()
+    await act(async () => { root.render(<Harness onSubmit={onSubmit} error="creation failed"/>) })
+    const submit = () => document.querySelector<HTMLButtonElement>('[data-testid="quick-ask-submit"]')!
+    expect(submit().disabled).toBe(true)
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain('creation failed')
+
+    await type(textarea(), 'hello')
+    expect(submit().disabled).toBe(false)
+    expect(submit().textContent).toBe('交给 Alpha')
+    await act(async () => { submit().click() })
+    expect(onSubmit).toHaveBeenCalledExactlyOnceWith({ agentId: 'a1', text: 'hello' })
+
+    await act(async () => { root.render(<Harness onSubmit={onSubmit} busy/>) })
+    expect(submit().disabled).toBe(true)
+    expect(submit().textContent).toBe('正在新建…')
+    expect(textarea().disabled).toBe(true)
+    expect(selector().disabled).toBe(true)
+    expect(captureMock.props?.disabled).toBe(true)
+  })
+})
+
+describe('LoomApp quick ask wiring', () => {
+  it('hands a confirmed capture through the real composer draft and never sends it', async () => {
+    const image = new File(['png'], 'picked.png', { type: 'image/png' })
+    serviceMock.createThreadForAgent.mockResolvedValue('thread-image')
+    const client = { request: vi.fn(async (method: string) => method === 'mcp.config.get' ? { servers: [], configDigest: '0' } : Promise.reject(new Error('unused'))) }
+    await act(async () => {
+      root.render(<LoomApp environment={{ client } as unknown as BusinessEnvironment}/>)
+    })
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-testid="quick-ask-trigger"]')!.click() })
+    expect(captureMock.props?.file).toBeNull()
+    await act(async () => { captureMock.props!.onFile(image) })
+    expect(captureMock.props?.file).toBe(image)
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-testid="quick-ask-submit"]')!.click() })
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+    expect(serviceMock.createThreadForAgent).toHaveBeenCalledExactlyOnceWith(client, 'a1')
+    expect(shellData.openConversation).toHaveBeenCalledExactlyOnceWith('thread-image')
+    expect(shellData.send).not.toHaveBeenCalled()
+    expect(sessionStorage.getItem('loom.native.compose:thread-image') ?? '').toBe('')
+    expect(localStorage.length).toBe(0)
+  })
+
+  it('opens from the rail entry shortcut and hands off once into a new thread draft without sending', async () => {
+    const client = {
+      request: vi.fn(async (method: string) => {
+        if (method === 'mcp.config.get') return { servers: [], configDigest: '0' }
+        throw new Error('unused')
+      })
+    }
+    serviceMock.createThreadForAgent.mockResolvedValue('thread-new')
+    await act(async () => {
+      root.render(<LoomApp environment={{ client } as unknown as BusinessEnvironment}/>)
+    })
+    const trigger = document.querySelector<HTMLButtonElement>('[data-testid="quick-ask-trigger"]')!
+    expect(trigger).not.toBeNull()
+    expect(trigger.disabled).toBe(false)
+    trigger.focus()
+
+    const mac = /Mac|iPhone|iPad|iPod/i.test(navigator.platform)
+    const shortcut = new KeyboardEvent('keydown', { key: 'k', shiftKey: true, [mac ? 'metaKey' : 'ctrlKey']: true, bubbles: true, cancelable: true })
+    await act(async () => { window.dispatchEvent(shortcut) })
+    expect(shortcut.defaultPrevented).toBe(true)
+    expect(dialog()).not.toBeNull()
+
+    await type(textarea(), 'quick handoff')
+    const submit = document.querySelector<HTMLButtonElement>('[data-testid="quick-ask-submit"]')!
+    await act(async () => { submit.click() })
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+
+    expect(serviceMock.createThreadForAgent).toHaveBeenCalledTimes(1)
+    expect(serviceMock.createThreadForAgent).toHaveBeenCalledWith(client, 'a1')
+    expect(shellData.openConversation).toHaveBeenCalledExactlyOnceWith('thread-new')
+    expect(sessionStorage.getItem('loom.native.compose:thread-new')).toBe('quick handoff')
+    expect(sessionStorage.getItem('loom.native.compose:thread-1')).toBeNull()
+    expect(shellData.send).not.toHaveBeenCalled()
+    expect(dialog()).toBeNull()
+  })
+
+  it('hands a matching single-assistant thread draft to a new thread without clearing the independent QuickAsk draft', async () => {
+    shellData.snapshot = singleSnapshot
+    sessionStorage.setItem('loom.native.compose:thread-1', 'original draft')
+    serviceMock.createThreadForAgent.mockResolvedValue('thread-new-task')
+    const client = { request: vi.fn(async (method: string) => method === 'mcp.config.get' ? { servers: [], configDigest: '0' } : Promise.reject(new Error('unused'))) }
+    await act(async () => {
+      root.render(<LoomApp environment={{ client } as unknown as BusinessEnvironment}/>)
+    })
+    const trigger = document.querySelector<HTMLButtonElement>('[data-testid="quick-ask-trigger"]')!
+    await act(async () => { trigger.click() })
+    await type(textarea(), '另起一个任务：查天气')
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-testid="quick-ask-close"]')!.click() })
+    expect(dialog()).toBeNull()
+
+    await act(async () => { conversationMock.onStartNewTask?.('另起一个任务：查天气') })
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+    expect(serviceMock.createThreadForAgent).toHaveBeenCalledTimes(1)
+    expect(serviceMock.createThreadForAgent).toHaveBeenCalledWith(client, 'a1')
+    expect(shellData.openConversation).toHaveBeenCalledExactlyOnceWith('thread-new-task')
+    expect(sessionStorage.getItem('loom.native.compose:thread-new-task')).toBe('另起一个任务：查天气')
+    expect(sessionStorage.getItem('loom.native.compose:thread-1')).toBe('original draft')
+    expect(shellData.send).not.toHaveBeenCalled()
+
+    await act(async () => { trigger.click() })
+    expect(textarea().value).toBe('另起一个任务：查天气')
+  })
+
+  it('refuses a group thread or mismatched snapshot for onStartNewTask', async () => {
+    shellData.snapshot = {
+      ...singleSnapshot,
+      members: [{ agentId: 'a1', membershipStatus: 'active' }, { agentId: 'a2', membershipStatus: 'active' }]
+    } as unknown as ThreadSnapshot
+    const client = { request: vi.fn(async (method: string) => method === 'mcp.config.get' ? { servers: [], configDigest: '0' } : Promise.reject(new Error('unused'))) }
+    await act(async () => {
+      root.render(<LoomApp environment={{ client } as unknown as BusinessEnvironment}/>)
+    })
+    expect(conversationMock.onStartNewTask).not.toBeNull()
+    await act(async () => { conversationMock.onStartNewTask?.('另起一个任务：查天气') })
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+    expect(serviceMock.createThreadForAgent).not.toHaveBeenCalled()
+    expect(shellData.openConversation).not.toHaveBeenCalled()
+  })
+
+  it('shows hidden-dialog errors in the visible notice when onStartNewTask creation fails', async () => {
+    shellData.snapshot = singleSnapshot
+    serviceMock.createThreadForAgent.mockRejectedValue(new Error('raw secret create failure'))
+    const client = { request: vi.fn(async (method: string) => method === 'mcp.config.get' ? { servers: [], configDigest: '0' } : Promise.reject(new Error('unused'))) }
+    await act(async () => {
+      root.render(<LoomApp environment={{ client } as unknown as BusinessEnvironment}/>)
+    })
+    expect(dialog()).toBeNull()
+    await act(async () => { conversationMock.onStartNewTask?.('另起一个任务：查天气') })
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+    expect(shellData.openConversation).not.toHaveBeenCalled()
+    expect(shellData.send).not.toHaveBeenCalled()
+    const notice = document.querySelector('[role="alert"]')?.textContent ?? ''
+    expect(notice).toContain('会话创建结果暂时不可用，请重试。')
+    expect(notice).not.toContain('raw secret')
+  })
+
+  it('keeps the created thread draft and shows a fixed notice when opening fails', async () => {
+    serviceMock.createThreadForAgent.mockResolvedValue('thread-keep')
+    shellData.openConversation.mockRejectedValueOnce(new Error('raw secret open failure'))
+    const client = { request: vi.fn(async (method: string) => method === 'mcp.config.get' ? { servers: [], configDigest: '0' } : Promise.reject(new Error('unused'))) }
+    await act(async () => {
+      root.render(<LoomApp environment={{ client } as unknown as BusinessEnvironment}/>)
+    })
+    const trigger = document.querySelector<HTMLButtonElement>('[data-testid="quick-ask-trigger"]')!
+    await act(async () => { trigger.click() })
+    await type(textarea(), 'keep this draft')
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-testid="quick-ask-submit"]')!.click() })
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+    expect(sessionStorage.getItem('loom.native.compose:thread-keep')).toBe('keep this draft')
+    expect(serviceMock.createThreadForAgent).toHaveBeenCalledTimes(1)
+    expect(shellData.send).not.toHaveBeenCalled()
+    expect(document.querySelector('[data-testid="quick-ask-dialog"]')).toBeNull()
+    const notice = document.querySelector('[role="alert"]')?.textContent ?? ''
+    expect(notice).toContain('会话已创建，但暂时无法打开。请刷新会话列表后重试。')
+    expect(notice).not.toContain('raw secret')
+  })
+
+  it('preserves a confirmed capture in the recoverable thread draft when opening fails', async () => {
+    const image = new File(['png'], 'keep.png', { type: 'image/png' })
+    serviceMock.createThreadForAgent.mockResolvedValue('thread-keep-image')
+    shellData.openConversation.mockRejectedValueOnce(new Error('raw secret open failure'))
+    const client = { request: vi.fn(async (method: string) => method === 'mcp.config.get' ? { servers: [], configDigest: '0' } : Promise.reject(new Error('unused'))) }
+    await act(async () => {
+      root.render(<LoomApp environment={{ client } as unknown as BusinessEnvironment}/>)
+    })
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-testid="quick-ask-trigger"]')!.click() })
+    await act(async () => { captureMock.props!.onFile(image) })
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-testid="quick-ask-submit"]')!.click() })
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+    expect(serviceMock.createThreadForAgent).toHaveBeenCalledTimes(1)
+    expect(shellData.send).not.toHaveBeenCalled()
+    expect(document.querySelector('[data-testid="quick-ask-dialog"]')).toBeNull()
+    expect(localStorage.length).toBe(0)
+    const notice = document.querySelector('[role="alert"]')?.textContent ?? ''
+    expect(notice).toContain('会话已创建，但暂时无法打开。请刷新会话列表后重试。')
+    expect(notice).not.toContain('raw secret')
+  })
+
+  it('keeps Ctrl+K search and quick-ask shortcuts conflict-free', async () => {
+    const client = { request: vi.fn(async (method: string) => method === 'mcp.config.get' ? { servers: [], configDigest: '0' } : Promise.reject(new Error('unused'))) }
+    await act(async () => { root.render(<LoomApp environment={{ client } as unknown as BusinessEnvironment}/>) })
+    const plainK = new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true })
+    await act(async () => { window.dispatchEvent(plainK) })
+    expect(plainK.defaultPrevented).toBe(true)
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull()
+    expect(dialog()).toBeNull()
+    await press(document, 'Escape')
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+    const mac = /Mac|iPhone|iPad|iPod/i.test(navigator.platform)
+    const quick = new KeyboardEvent('keydown', { key: 'k', shiftKey: true, [mac ? 'metaKey' : 'ctrlKey']: true, bubbles: true, cancelable: true })
+    await act(async () => { window.dispatchEvent(quick) })
+    expect(quick.defaultPrevented).toBe(true)
+    expect(dialog()).not.toBeNull()
+  })
+
+  it('does not open over another dialog while leaving the existing search shortcut intact', async () => {
+    const client = { request: vi.fn(async (method: string) => method === 'mcp.config.get' ? { servers: [], configDigest: '0' } : Promise.reject(new Error('unused'))) }
+    await act(async () => {
+      root.render(<LoomApp environment={{ client } as unknown as BusinessEnvironment}/>)
+    })
+    const search = new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true })
+    await act(async () => { window.dispatchEvent(search) })
+    expect(search.defaultPrevented).toBe(true)
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull()
+    expect(document.querySelector('[data-testid="quick-ask-dialog"]')).toBeNull()
+    expect(document.querySelector<HTMLButtonElement>('[data-testid="quick-ask-trigger"]')!.disabled).toBe(true)
+
+    const mac = /Mac|iPhone|iPad|iPod/i.test(navigator.platform)
+    const quick = new KeyboardEvent('keydown', { key: 'k', shiftKey: true, [mac ? 'metaKey' : 'ctrlKey']: true, bubbles: true, cancelable: true })
+    await act(async () => { window.dispatchEvent(quick) })
+    expect(quick.defaultPrevented).toBe(false)
+    expect(document.querySelector('[data-testid="quick-ask-dialog"]')).toBeNull()
+  })
+})

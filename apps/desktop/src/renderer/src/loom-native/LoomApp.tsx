@@ -27,6 +27,8 @@ import { ConfirmDialog, FormMessage, SurfaceDialog } from './Controls'
 import { panelFor, modeFor, readPanelPreference } from './workspace-panel'
 import { searchWorkspace } from './workspace-search'
 import { WorkspaceSearch } from './WorkspaceSearch'
+import { QuickAsk } from './QuickAsk'
+import { clearQuickAskDraft, createQuickAskHandoff, emptyQuickAskDrafts, quickAskAgents, quickAskShortcutMatches, writeQuickAskDraft } from './quick-ask'
 import type { WorkspaceDestination } from './workspace-destinations'
 import { PanelResizeHandle } from './PanelResizeHandle'
 import type { SettingsLeaveGuard } from './settings-navigation'
@@ -45,7 +47,7 @@ import { formatThreadTitle } from '../camp-title'
 import { displayAgentCopy } from '../seed-copy'
 import { useAppUpdates } from '../useAppUpdates'
 import { UpdateRailBadge, updateApiForShell } from './UpdateRailBadge'
-import { readThreadSnapshot, type SendRecipients, type SteerTarget } from './service'
+import { createThreadForAgent, readThreadSnapshot, type SendRecipients, type SteerTarget } from './service'
 import { readRuntimeSetup, type RuntimeSetupRead } from './runtime-setup-service'
 import type { RuntimeSaved } from './ComposerModelPicker'
 import type { MemberRuntimeConfiguration, ThreadSnapshot } from '@contracts'
@@ -423,6 +425,12 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
   const [tab, setTab] = useState<InspectorTab>('details')
   const [theme, setTheme] = useState<'day' | 'night'>(() => sessionStorage.getItem('loom.native.theme') === 'night' ? 'night' : 'day')
   const [modal, setModal] = useState<'search' | 'history' | null>(null)
+  const [quickAskOpen, setQuickAskOpen] = useState(false)
+  const [quickAskDrafts, setQuickAskDrafts] = useState(emptyQuickAskDrafts)
+  const [quickAskBusy, setQuickAskBusy] = useState(false)
+  const [quickAskError, setQuickAskError] = useState<string | null>(null)
+  const quickAskOpener = useRef<HTMLElement | null>(null)
+  const [quickAskHandoff] = useState(createQuickAskHandoff)
   const [newRoom, setNewRoom] = useState(false)
   const [settingsSection, setSettingsSection] = useState<SettingsSectionId | null>(initialSettingsSection)
   // Re-read the passive catalogue when leaving settings (probe/provider changes), not for every draft or render.
@@ -564,6 +572,13 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
   const toggleReview = () => { if (inspectorOpen && detail && !detail.file) setRightDetail(null); else showDetail(null) }
   const currentArtifact = useMemo(() => artifact === null ? null : refreshArtifactSelection(artifact, data.bundles), [artifact, data.bundles])
   const activeAgent = data.agents.find(agent => agent.agentId === (active?.agentId || data.snapshot?.thread.defaultLeadAgentId)) ?? null
+  const quickAskActiveMembers = data.snapshot?.thread.id === active?.threadId
+    ? data.snapshot?.members.filter(member => member.membershipStatus === 'active') ?? []
+    : []
+  const quickAskSingleAgentId = active?.threadId && quickAskActiveMembers.length === 1
+    && quickAskActiveMembers[0]?.agentId === activeAgent?.agentId ? activeAgent?.agentId ?? null : null
+  const quickAskContextRef = useRef({ client: environment.client, threadId: quickAskSingleAgentId ? active?.threadId ?? null : null, agentId: quickAskSingleAgentId })
+  quickAskContextRef.current = { client: environment.client, threadId: quickAskSingleAgentId ? active?.threadId ?? null : null, agentId: quickAskSingleAgentId }
   // 群里叠成员头像用的是「已经读过的」成员名单：挂一行不发请求（Mikka CachedGroupAvatar，
   // `components/nav/group-avatar.tsx:44-47`）。没读过的群仍退回标题首字母。
   const [groupRosters, setGroupRosters] = useState<Record<string, readonly string[]>>({})
@@ -914,6 +929,78 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
       consumeRecovery: { original: failed }
     }).finally(() => { retryingFailed.current.delete(key) })
   }
+  const setQuickAskDraft = (agentId: string, text: string) => {
+    setQuickAskDrafts(current => writeQuickAskDraft(current, agentId, text))
+  }
+  const handoffQuickAsk = async (
+    input: { agentId: string; text: string; files?: readonly File[] },
+    options: { clearQuickAskDraft?: boolean; context?: { client: BusinessEnvironment['client']; threadId?: string | null; agentId: string } } = {}
+  ) => {
+    if (quickAskHandoff.busy) return
+    const client = options.context?.client ?? environment.client
+    const expectedThreadId = options.context?.threadId ?? null
+    const expectedAgentId = options.context?.agentId ?? input.agentId
+    const files = input.files ? [...input.files] : []
+    const fromQuickAsk = !options.context
+    setQuickAskBusy(true)
+    setQuickAskError(null)
+    try {
+      const result = await quickAskHandoff.handoff(input, quickAskAgents(data.agents), {
+        createThread: agentId => createThreadForAgent(client, agentId),
+        fillDraft: (threadId, text, attachedFiles) => {
+          // Only the brand-new thread's key receives the handoff draft and its
+          // confirmed files. The current thread's draft/files/quote are untouched.
+          updateComposer({ type: 'edit', key: threadId, patch: attachedFiles?.length ? { text, files: [...attachedFiles] } : { text } })
+        },
+        clearDraft: (agentId, expectedText) => {
+          setQuickAskDrafts(current => clearQuickAskDraft(current, agentId, expectedText))
+        },
+        openConversation: threadId => openCreatedConversation(threadId)
+      }, {
+        clearQuickAskDraft: options.clearQuickAskDraft !== false,
+        scopeKey: client,
+        isCurrent: () => {
+          const current = quickAskContextRef.current
+          if (current.client !== client) return false
+          if (expectedThreadId && (current.threadId !== expectedThreadId || current.agentId !== expectedAgentId)) return false
+          return true
+        }
+      })
+      if (result.status === 'done') {
+        setQuickAskOpen(false)
+        return
+      }
+      if (result.status === 'stale' || result.status === 'busy') return
+      if (result.status === 'invalid') {
+        setNotice(result.message)
+        if (fromQuickAsk) setQuickAskError(result.message)
+        return
+      }
+      if (result.status === 'create-failed') {
+        if (fromQuickAsk) setQuickAskError(result.message)
+        else setNotice(result.message)
+        return
+      }
+      if (fromQuickAsk) setQuickAskOpen(false)
+      setNotice(result.message)
+      void Promise.resolve().then(() => data.refresh?.()).catch(() => undefined)
+    } catch {
+      const message = t('会话创建结果暂时不可用，请重试。')
+      setNotice(message)
+      if (fromQuickAsk) setQuickAskError(message)
+    } finally {
+      setQuickAskBusy(false)
+    }
+  }
+  const startNewTaskFromDraft = (text: string) => {
+    if (!text.trim()) return
+    const context = quickAskContextRef.current
+    if (!context.threadId || !context.agentId) return
+    void handoffQuickAsk({ agentId: context.agentId, text }, {
+      clearQuickAskDraft: false,
+      context: { client: context.client, threadId: context.threadId, agentId: context.agentId }
+    })
+  }
   const openWork = (mode: InspectorMode = 'work', item?: WorkItem) => leaveSettings(() => safeInspectorAction(() => { setSettingsSection(null)
     leaveAutomations(() => {
       setAutomationsOpen(false); setCanvasOpen(false); setCapabilityDirty(false); setRightDetail(null); setInspectorMode(mode); setInspectorOpen(true); setExpanded(false)
@@ -927,13 +1014,42 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
     })
   }))
 
+  // Quick ask only opens from a clean workspace surface: never over unsaved
+  // settings/capability edits or another dialog, and never while IME is composing.
+  const quickAskUnavailable = Boolean(modal !== null || newRoom || studioOpen || libraryOpen || membersThreadId !== null
+    || boardOpen || pendingOpen || runSurfaceOpen || threadAction !== null || artifact !== null
+    || pendingInspectorAction !== null || pendingAutomationLeave !== null || settingsSection !== null
+    || automationsOpen || capabilityDirty)
+  const openQuickAsk = (opener?: HTMLElement | null): boolean => {
+    if (quickAskOpen || quickAskUnavailable) return false
+    if (typeof document !== 'undefined' && Array.from(document.querySelectorAll('[data-slot="dialog"], [role="dialog"], [role="alertdialog"]')).some(dialog => dialog.getAttribute('data-state') !== 'closed')) return false
+    quickAskOpener.current = opener ?? (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement ? document.activeElement : null)
+    setQuickAskError(null)
+    setQuickAskOpen(true)
+    return true
+  }
+  const quickAskActionRef = useRef({ open: quickAskOpen, openQuickAsk })
+  quickAskActionRef.current = { open: quickAskOpen, openQuickAsk }
+  useEffect(() => () => { quickAskHandoff.invalidate() }, [quickAskHandoff])
+  const closeQuickAsk = () => {
+    quickAskHandoff.invalidate()
+    setQuickAskOpen(false)
+    setQuickAskError(null)
+  }
   // The shortcut listener outlives any single render; read the live settings
   // entry so `Cmd/Ctrl+,` cannot reopen with a stale settings/draft closure.
   const openSettingsRef = useRef(openSettings)
   openSettingsRef.current = openSettings
   useEffect(() => {
     document.title = 'LOOM'
+    const platform = typeof navigator !== 'undefined' ? navigator.platform : ''
     const handler = (event: KeyboardEvent) => {
+      if (event.defaultPrevented) return
+      if (event.key.toLowerCase() === 'k' && event.shiftKey && (event.metaKey || event.ctrlKey) && !event.altKey) {
+        if (quickAskShortcutMatches(event, platform) && quickAskActionRef.current.openQuickAsk()) event.preventDefault()
+        return
+      }
+      if (quickAskActionRef.current.open) return
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); setQuery(''); setModal('search') }
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'b') { event.preventDefault(); setSidebarOpen(value => !value) }
       if ((event.metaKey || event.ctrlKey) && event.key === ',') { event.preventDefault(); openSettingsRef.current() }
@@ -1056,6 +1172,7 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
   }
   const surfaceLoading = <span role="status" className="ln-loading">{t('正在加载…')}</span>
   const shortcutKey = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl'
+  const startNewTaskProps = { onStartNewTask: startNewTaskFromDraft }
   return <SharePortProvider port={environment.shares ?? null} theme={theme}><div className={`ln-app ${expanded && inspectorOpen ? 'ln-inspector-expanded' : ''}`} data-theme={theme} data-loom-frontend="native-v2">
     <BotBoard open={boardOpen} agents={data.agents} conversations={data.conversations} missions={data.missions} bundles={data.bundles} error={data.error} refresh={data.refresh} theme={theme} onClose={()=>setBoardOpen(false)} onCreate={()=>{setBoardOpen(false);manageAssistant(undefined,true)}} onDetails={row=>{setBoardOpen(false);manageAssistant(row.key,false)}} onOpen={card=>{
       // 协作面板只读：跳到工作项所在的群与任务；candidateId 只喂看板本地「已看」标记，不在这里写状态。
@@ -1078,6 +1195,7 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
       <IconButton icon="branch" label={t('运行与成果')} active={runSurfaceOpen} onClick={openRunSurface}/>
       <IconButton icon="canvas" label={t('无限画布')} active={canvasOpen} onClick={openCanvas}/>
       <IconButton icon="files" label={railLabel('工作目录','Workspace folders')} active={settingsSection === 'workspace'} onClick={() => leaveSettings(() => openSettings('workspace'))}/>
+      <button type="button" className={`ln-icon-button ${quickAskOpen ? 'is-active' : ''}`} data-icon="sparkle" data-testid="quick-ask-trigger" aria-label={t('快问')} title={`${t('快问')} (${shortcutKey} Shift+K)`} aria-haspopup="dialog" aria-expanded={quickAskOpen} aria-keyshortcuts="Control+Shift+K Meta+Shift+K" disabled={quickAskUnavailable} onClick={event => { if (quickAskOpen) closeQuickAsk(); else openQuickAsk(event.currentTarget) }}><Icon name="sparkle"/></button>
       <RailBottom>{pendingCount>0&&<><IconButton icon="inbox" label={t('待发送')} active={pendingOpen} onClick={() => setPendingOpen(true)}/><small aria-label={t('待发送 {0} 条', pendingCount)}>{pendingCount}</small></>}{environment.admin && <IconButton icon="lock" label={t('用户与权限')} active={settingsSection === 'users'} onClick={() => leaveSettings(() => openSettings('users'))}/>}<UpdateRailBadge snapshot={shellUpdates.snapshot} onOpen={() => leaveSettings(() => openSettings('about'))}/><ProfileMenu theme={theme} shortcutKey={shortcutKey} cloudUser={environment.cloudPeople?.current ?? null} onSettings={() => openSettings()} onHistory={() => setModal('history')} onLogout={onLogout}/></RailBottom>
     </nav>
       <section ref={frameRef} className="ln-frame" aria-label={t('LOOM 工作空间')}>
@@ -1091,7 +1209,7 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
           automationsOpen={automationsOpen} onOpenAutomations={openAutomations}/>}{sidebarOpen && <PanelResizeHandle side="sidebar" frame={frameRef} widths={panelWidths} sidebarOpen={sidebarOpen} inspectorOpen={inspectorOpen} onResize={resizePanel}/> }
         {!automationsOpen && <SetupChecklist agents={data.agents} hasWorkspaceDefault={typeof localStorage !== 'undefined' && readWorkspaceDefault(localStorage) !== null} hasMcpConnection={hasMcpConnection} onOpenSettings={openSettings} onCreateAssistant={() => manageAssistant(undefined, true)}/>}
         {automationsOpen ? <Suspense fallback={surfaceLoading}><AutomationWorkspace theme={theme} environment={environment} agents={data.agents} onDirtyChange={setAutomationDirty} onOpenThread={id => openConversationById(id)}/></Suspense> : <>
-        <ConversationView reviewExpanded={Boolean(inspectorOpen && detail && !detail.file)} onToggleReview={toggleReview} onBatchApprove={()=>void decidePending('approve')} onBatchReject={()=>void decidePending('reject')} onOpenDelivery={showDetail} client={environment.client} runtimeCatalog={runtimeCatalog?.client === environment.client ? runtimeCatalog.value : null} onModelCatalogRetry={() => setModelCatalogEpoch(value => value + 1)} onRuntimeSaved={onRuntimeSaved} onCapabilitiesChanged={onCapabilitiesChanged} firstRunThreadId={data.firstRunThreadId} item={active} agents={runtimeAgents} snapshot={data.snapshot} bundles={data.bundles} loading={data.loading} sending={sending} draft={draft.text} files={draft.files} quote={draft.quote ?? null} onRemoveQuote={() => patchDraft({ quote: null })} error={composerError?.message ?? piQuestions.error} errorDiagnostic={composerError?.diagnostic ?? null} questions={piQuestions.questions} onAnswerQuestion={piQuestions.answer} onDraft={text => patchDraft({ text })} onFiles={files => patchDraft({ files })} outgoing={visibleOutgoing} pendingConfirmationIds={pendingConfirmationIds} errorRecovery={composerError?.recovery ?? null} onRecoverFailed={recoverBlocked ? undefined : () => updateComposer({ type: 'recover', key: draftKey })} onRetryFailed={() => retryFailed(draftKey)} onSend={(recipients, explicitRetry) => { void send(recipients, explicitRetry) }} onPrompt={sendPrompt} onRetryRun={retryLastRun} onStopRun={run => { void stopRun(run) }} stoppingRunIds={stoppingRunIds} onConfigureRuntime={() => manageAssistant(activeAgent?.agentId)} onOpenRuntimeSetup={() => openSettings('runtime')} onProfile={() => manageAssistant(activeAgent?.agentId)} onWorkspaceManager={() => openSettings('workspace')} theme={theme} onEditAssistant={manageAssistant} onManageMembers={showMembers} onArtifact={setArtifact} onShowSidebar={() => setSidebarOpen(true)} sidebarHidden={!sidebarOpen} onShowWork={() => openWork()} inspectorHidden={!inspectorOpen} onAttachment={(messageId,attachmentId) => { void openAttachment(messageId,attachmentId) }} onPreviewAttachment={previewAttachment} approvalBusy={approvalBusy} onResolveApproval={(approvalId,optionId) => { void resolveApproval(approvalId,optionId) }} onOpenTaskCitation={openTaskCitation} computerAgents={environment.workbench?.computer.agents ?? null}/>
+        <ConversationView {...startNewTaskProps} reviewExpanded={Boolean(inspectorOpen && detail && !detail.file)} onToggleReview={toggleReview} onBatchApprove={()=>void decidePending('approve')} onBatchReject={()=>void decidePending('reject')} onOpenDelivery={showDetail} client={environment.client} runtimeCatalog={runtimeCatalog?.client === environment.client ? runtimeCatalog.value : null} onModelCatalogRetry={() => setModelCatalogEpoch(value => value + 1)} onRuntimeSaved={onRuntimeSaved} onCapabilitiesChanged={onCapabilitiesChanged} firstRunThreadId={data.firstRunThreadId} item={active} agents={runtimeAgents} snapshot={data.snapshot} bundles={data.bundles} loading={data.loading} sending={sending} draft={draft.text} files={draft.files} quote={draft.quote ?? null} onRemoveQuote={() => patchDraft({ quote: null })} error={composerError?.message ?? piQuestions.error} errorDiagnostic={composerError?.diagnostic ?? null} questions={piQuestions.questions} onAnswerQuestion={piQuestions.answer} onDraft={text => patchDraft({ text })} onFiles={files => patchDraft({ files })} outgoing={visibleOutgoing} pendingConfirmationIds={pendingConfirmationIds} errorRecovery={composerError?.recovery ?? null} onRecoverFailed={recoverBlocked ? undefined : () => updateComposer({ type: 'recover', key: draftKey })} onRetryFailed={() => retryFailed(draftKey)} onSend={(recipients, explicitRetry) => { void send(recipients, explicitRetry) }} onPrompt={sendPrompt} onRetryRun={retryLastRun} onStopRun={run => { void stopRun(run) }} stoppingRunIds={stoppingRunIds} onConfigureRuntime={() => manageAssistant(activeAgent?.agentId)} onOpenRuntimeSetup={() => openSettings('runtime')} onProfile={() => manageAssistant(activeAgent?.agentId)} onWorkspaceManager={() => openSettings('workspace')} theme={theme} onEditAssistant={manageAssistant} onManageMembers={showMembers} onArtifact={setArtifact} onShowSidebar={() => setSidebarOpen(true)} sidebarHidden={!sidebarOpen} onShowWork={() => openWork()} inspectorHidden={!inspectorOpen} onAttachment={(messageId,attachmentId) => { void openAttachment(messageId,attachmentId) }} onPreviewAttachment={previewAttachment} approvalBusy={approvalBusy} onResolveApproval={(approvalId,optionId) => { void resolveApproval(approvalId,optionId) }} onOpenTaskCitation={openTaskCitation} computerAgents={environment.workbench?.computer.agents ?? null}/>
         {inspectorOpen && <PanelResizeHandle side="inspector" frame={frameRef} widths={panelWidths} sidebarOpen={sidebarOpen} inspectorOpen={inspectorOpen} onResize={resizePanel}/>}
         {inspectorOpen && <Inspector key={capabilityEpoch} detail={detail}
           allowNodeModeChange={Boolean(selectedThreadId && data.snapshot?.members.filter(m => m.membershipStatus === 'active').length === 1 &&
@@ -1142,6 +1260,9 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
       onRefreshWork={data.refresh}
       onClose={() => setRunSurfaceOpen(false)} onCreateWork={() => { setRunSurfaceOpen(false); beginWork() }}
       onArtifact={selection => { setRunSurfaceOpen(false); setArtifact(selection) }}/>
+    <QuickAsk open={quickAskOpen} theme={theme} agents={data.agents} initialAgentId={activeAgent?.agentId ?? null} connection={environment.client}
+      drafts={quickAskDrafts} onDraft={setQuickAskDraft} onClose={closeQuickAsk}
+      onSubmit={input => { void handoffQuickAsk(input) }} busy={quickAskBusy} error={quickAskError} returnFocus={quickAskOpener.current}/>
     {artifact && <Suspense fallback={surfaceLoading}><ArtifactView key={`${artifact.bundle.mission.missionId}:${artifact.artifact.artifactId}:${artifact.candidate?.candidateId ?? "none"}`} theme={theme} fallbackFocus={runSurfaceOpener.current} selection={currentArtifact?.selection ?? artifact} contextAvailable={currentArtifact?.contextAvailable ?? false} onQuote={quote => {
       const threadId = artifact.bundle.mission.threadId
       setArtifact(null)
