@@ -86,8 +86,8 @@ function memberRuntimeFacts(agent: AgentProfile | undefined): { kind: string | n
 
 function MemberRuntimeLine({ agent }: { agent: AgentProfile | undefined }) {
   const facts = memberRuntimeFacts(agent)
-  const selection = agent?.runtimeConfiguration?.model
-  const model = selection && (modelShortName(selection) ?? uiAttribute('引擎默认'))
+  const runtime = agent?.runtimeConfiguration
+  const model = runtime && (modelShortName(runtime.model, runtime.adapterKind) ?? uiAttribute('引擎默认'))
   const meta = facts.kind ? MEMBER_RUNTIME_META[facts.kind] : undefined
   return <span className="ln-member-runtime-line">
     <span className={`ln-member-runtime-badge${facts.kind ? ` is-${facts.kind}` : ' is-missing'}`} aria-label={uiAttribute('AI 引擎：{0}', facts.runtimeLabel)}>
