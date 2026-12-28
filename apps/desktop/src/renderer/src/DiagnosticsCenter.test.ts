@@ -1,10 +1,12 @@
 // @vitest-environment happy-dom
 import { readFileSync } from 'node:fs'
-import { act, createElement } from 'react'
+import { resolve } from 'node:path'
+import { act, createElement, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import type { DiagnosticCheck } from '@contracts'
+import { ThreadClientProvider, type ThreadClient } from './camp-client'
 import { LegacyEnvironmentIssue } from './LegacyEnvironmentIssue'
 import { safeErrorText } from './runtime-error-log'
 import {
@@ -21,6 +23,13 @@ import {
 } from './DiagnosticsCenter'
 
 ;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+const testClient = {
+  request: async () => { throw new Error('DiagnosticsCenter test client must not send requests') }
+} as unknown as ThreadClient
+const renderWithClient = (children: ReactNode): string => renderToStaticMarkup(
+  createElement(ThreadClientProvider, { client: testClient, children })
+)
 
 const observedAt = '2026-08-09T08:00:00Z'
 
@@ -43,7 +52,7 @@ function check(overrides: Partial<DiagnosticCheck>): DiagnosticCheck {
 
 describe('DiagnosticsCenter projections', () => {
   it('keeps the production actions inside the native settings composition', () => {
-    const markup = renderToStaticMarkup(createElement(DiagnosticsCenter, { onNavigate: () => undefined }))
+    const markup = renderWithClient(createElement(DiagnosticsCenter, { onNavigate: () => undefined }))
     // 分区标题由设置页画；本区的层级/动作/加载态全部由 loom-native 原语给出。
     expect(markup).not.toContain('settings-page-heading')
     expect(markup).not.toContain('<h1')
@@ -260,7 +269,7 @@ describe('DiagnosticsCenter projections', () => {
   })
 
   it('explains what marking old variables does and keeps their values closed by default', () => {
-    const render = (status: DiagnosticCheck['status']) => renderToStaticMarkup(createElement(LegacyEnvironmentIssue, {
+    const render = (status: DiagnosticCheck['status']) => renderWithClient(createElement(LegacyEnvironmentIssue, {
       check: check({ subjectKind: 'legacy_runtime_environment', subjectId: 'codex-cli', status,
         facts: [{ key: 'variableCount', value: '3' }] }),
       disabled: false,
@@ -391,7 +400,7 @@ describe('DiagnosticsCenter projections', () => {
   })
 
   it('keeps diagnostic details full-width below the row with right-aligned actions and no stale summary branches', () => {
-    const css = readFileSync(new URL('./diagnostics-avatar.css', import.meta.url), 'utf8')
+    const css = readFileSync(resolve(process.cwd(), 'apps/desktop/src/renderer/src/diagnostics-avatar.css'), 'utf8')
     expect(css).not.toMatch(/\.ln-settings-row-control:has\(/)
     expect(css).not.toContain('.diagnostics-details > summary')
     expect(css).not.toContain('.diagnostics-details summary')
