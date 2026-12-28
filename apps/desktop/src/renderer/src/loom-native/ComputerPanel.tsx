@@ -94,7 +94,13 @@ export function createComputerFramePump(options: {
 }
 
 /** A user-consented live Host view. Capture and input are separate grants.
- * No automatic reacquisition, invisible heartbeat, credential or screenshot storage. */
+ * No automatic reacquisition, invisible heartbeat, credential or screenshot storage.
+ * Revoking an assistant grant, stopping this view/control session and handing human
+ * control back stay distinct actions (Mikka lib/computer/store.ts takeover/handback,
+ * MIT commit 533d43cb; Rokbot desktop/src/main/cua-driver.ts emergencyStop, MIT
+ * commit 018a2183). No background-input mode is offered because the Host protocol
+ * publishes no such capability; agent input shares the physical gate and is refused
+ * while a person holds takeover. */
 export function ComputerPanel({ port, client, agent = null, theme = 'day', scopes, retryDiscovery, openSettings, onAvailabilityChange, allowModeChange }: { allowModeChange?: boolean; port?: ComputerPort; client?: ThreadClient; agent?: AgentProfile | null; theme?: 'day' | 'night'; scopes?: readonly ComputerShareScope[]; retryDiscovery?: () => void | Promise<void>; openSettings?: () => void; onAvailabilityChange?: (ready: boolean) => void }) {
   const [status, setStatus] = useState<ComputerStatus | null>(null)
   const [view, setView] = useState<ComputerView | null>(null)
@@ -109,6 +115,7 @@ export function ComputerPanel({ port, client, agent = null, theme = 'day', scope
   const viewRef = useRef<ComputerView | null>(null)
   const controlRef = useRef<ComputerControl | null>(null)
   const epoch = useRef(0)
+  const statusRead = useRef(0)
   const nextSequence = useRef(0)
   const inputQueue = useRef(Promise.resolve())
   const objectUrl = useRef<string | null>(null)
@@ -132,7 +139,7 @@ export function ComputerPanel({ port, client, agent = null, theme = 'day', scope
     if (previous) wakeFrame.current?.()
     if (previous && port) {
       try { await port.release({ viewId: previous.viewId, controlId: previous.controlId, generation: previous.generation }) }
-      catch (cause) { if (notify) setError(uiAttribute("已停止输入，尚未确认权限已撤销。{0}", hostFeatureError(cause))) }
+      catch (cause) { if (notify) setError(uiAttribute("已停止输入，尚未确认已交还控制。{0}", hostFeatureError(cause))) }
     }
   }, [port])
   const stop = useCallback(async (notify = true) => {
@@ -148,13 +155,27 @@ export function ComputerPanel({ port, client, agent = null, theme = 'day', scope
     }
   }, [port])
   const refreshStatus = useCallback(async () => {
-    if (!port) return
+    if (!port) { setBusy(false); return }
+    const ticket = ++statusRead.current
     setBusy(true); setError('')
-    try { const value = await port.status(); setStatus(value); setStatusCheckFailed(false); clockSkew.current = value.serverTime - Date.now(); if (!value.ready && value.reason) setError(hostFeatureError({ code: value.reason })) }
-    catch (cause) { setStatusCheckFailed(true); setError(hostFeatureError(cause)) }
-    finally { setBusy(false) }
+    try {
+      const value = await port.status()
+      if (ticket !== statusRead.current) return
+      setStatus(value); setStatusCheckFailed(false); clockSkew.current = value.serverTime - Date.now()
+      if (!value.ready && value.reason) setError(hostFeatureError({ code: value.reason }))
+    } catch (cause) {
+      if (ticket !== statusRead.current) return
+      setStatusCheckFailed(true); setError(hostFeatureError(cause))
+    }
+    finally { if (ticket === statusRead.current) setBusy(false) }
   }, [port])
-  useEffect(() => { void refreshStatus() }, [refreshStatus])
+  useEffect(() => {
+    // A late status read from the previous computer must never paint its device here.
+    statusRead.current++
+    setStatus(null); setStatusCheckFailed(false)
+    void refreshStatus()
+    return () => { statusRead.current++ }
+  }, [refreshStatus])
   useEffect(() => { if (status || statusCheckFailed) onAvailabilityChange?.(!statusCheckFailed && status?.ready === true) }, [status, statusCheckFailed, onAvailabilityChange])
   useEffect(() => {
     const leave = () => { if (document.visibilityState === 'hidden') void stop(false) }
@@ -163,6 +184,13 @@ export function ComputerPanel({ port, client, agent = null, theme = 'day', scope
     window.addEventListener('pagehide', unload)
     return () => { document.removeEventListener('visibilitychange', leave); window.removeEventListener('pagehide', unload); void stop(false) }
   }, [stop])
+  const currentDeviceId = status?.device?.deviceId ?? null
+  useEffect(() => {
+    // If the reported device changes while a view is open, end the old view instead of
+    // letting its frames or input stand for the new computer.
+    const current = viewRef.current
+    if (current && currentDeviceId !== null && current.deviceId !== currentDeviceId) void stop(false)
+  }, [currentDeviceId, stop])
   useEffect(() => {
     if (!view || !port) return
     const abort = new AbortController()
@@ -232,7 +260,7 @@ export function ComputerPanel({ port, client, agent = null, theme = 'day', scope
       const next = await port.startView(status.device.deviceId)
       if (ticket !== epoch.current || document.visibilityState !== 'visible') { await port.stop(next.viewId); return }
       viewRef.current = next; setView(next); clockSkew.current = next.serverTime - Date.now()
-    } catch (cause) { setError(hostFeatureError(cause)) }
+    } catch (cause) { if (ticket === epoch.current) setError(hostFeatureError(cause)) }
     finally { setBusy(false) }
   }
   const acquire = async () => {
@@ -247,7 +275,7 @@ export function ComputerPanel({ port, client, agent = null, theme = 'day', scope
       controlRef.current = next; setControl(next); screen.current?.focus()
       // Control just began: read the screen now instead of waiting out the view cadence.
       wakeFrame.current?.()
-    } catch (cause) { setError(hostFeatureError(cause)) }
+    } catch (cause) { if (ticket === epoch.current) setError(hostFeatureError(cause)) }
     finally { setBusy(false) }
   }
   const send = useCallback((event: ComputerEvent) => {
@@ -323,10 +351,10 @@ export function ComputerPanel({ port, client, agent = null, theme = 'day', scope
         if (point) send({ kind: 'pointer', action: 'click', button: 'right', ...point })
       }}/>{pendingApproval && targetRect && <span aria-hidden="true" className="ln-computer-approval-target" style={{ left: `${targetRect.x}%`, top: `${targetRect.y}%`, width: `${targetRect.w}%`, height: `${targetRect.h}%` }}/>}{pendingApproval && targetPoint && <span aria-hidden="true" className="ln-computer-cursor" style={{ left: `${targetPoint.x}%`, top: `${targetPoint.y}%` }}><svg viewBox="0 0 16 16" focusable="false"><path d="M0 0 L15 6.5 L7.5 8.5 L5.5 15 Z"/></svg></span>}</div> : <div className="ln-computer-placeholder"><Icon name="computer" size={43}/><strong>{view ? uiAttribute("正在连接屏幕…") : !port ? uiAttribute("此设备暂不支持查看屏幕") : status?.ready ? uiAttribute("查看这台电脑的屏幕") : uiAttribute("电脑连接未就绪")}</strong><span>{view ? uiAttribute("请稍候") : status?.ready ? uiAttribute("点击下方按钮开始查看") : uiAttribute("请检查电脑连接")}</span></div>}
     </div>
-    <div className="ln-computer-actions">{!view ? <button type="button" className="ln-action is-primary" disabled={busy || !port || !access.view || !status?.ready || !status.device} onClick={() => { void beginView() }}>{uiAttribute("允许本次查看屏幕")}</button> : <><button type="button" className="ln-action" onClick={() => { void stop() }}>{uiAttribute("断开画面")}</button>{control ? <button type="button" className="ln-action is-danger" onClick={() => { void dropControl() }}>{uiAttribute("交还助手 · {0}秒", seconds)}</button> : access.control ? <button type="button" className="ln-action is-primary" disabled={busy || !frame} onClick={() => { void acquire() }}>{uiAttribute("接管电脑")}</button> : <button type="button" className="ln-action" disabled aria-disabled="true">{copy.takeoverReadOnly}</button>}</>}</div>
+    <div className="ln-computer-actions">{!view ? <button type="button" className="ln-action is-primary" disabled={busy || !port || !access.view || !status?.ready || !status.device} onClick={() => { void beginView() }}>{uiAttribute("允许本次查看屏幕")}</button> : <>{control ? <button type="button" className="ln-action is-danger" data-action="emergency-stop" onClick={() => { void stop() }}>{uiAttribute("紧急停止")}</button> : <button type="button" className="ln-action" data-action="stop-view" onClick={() => { void stop() }}>{uiAttribute("断开画面")}</button>}{control ? <button type="button" className="ln-action is-danger" data-action="handback" onClick={() => { void dropControl() }}>{uiAttribute("交还助手 · {0}秒", seconds)}</button> : access.control ? <button type="button" className="ln-action is-primary" data-action="takeover" disabled={busy || !frame} onClick={() => { void acquire() }}>{uiAttribute("接管电脑")}</button> : <button type="button" className="ln-action" disabled aria-disabled="true">{copy.takeoverReadOnly}</button>}</>}</div>
     {control && <div className="ln-computer-inputs"><p>{uiAttribute("点击画面后可打字。按 Esc 交还助手；离开页面或五分钟后自动停止。")}</p><div className="ln-computer-keys">{[['Enter','enter'],['Tab','tab'],['Esc','escape'],['⌫','backspace'],['↑','up'],['↓','down']].map(([label,key]) => <button key={key} type="button" className="ln-action" onClick={() => send({ kind: 'key', key: key! })}>{label}</button>)}</div><form onSubmit={event => { event.preventDefault(); if (text.trim()) { send({ kind: 'text', text }); setText('') } }}><input value={text} onChange={event => setText(event.target.value)} maxLength={2048} placeholder={uiAttribute("向电脑输入文字…")} aria-label={uiAttribute("发送到电脑的文字")} autoComplete="off"/><button type="submit" className="ln-action" disabled={!text}>{uiAttribute("输入")}</button></form></div>}
     {frame && <small className="ln-computer-footnote">{frame.width} × {frame.height} · {view?.platform} · {computerFrameAgeText(interfaceLanguage === 'en', frameAgeSeconds)} {uiAttribute("· 查看授权仅限本次连接")}</small>}
     {client && access.agent && <ComputerAgentAccess key={agent?.agentId} allowModeChange={allowModeChange} port={port?.agents}
-      client={client} agent={agent} device={status?.device ?? null} nodeId={status?.nodeId} onTarget={setPendingApproval} theme={theme}/>}
+      client={client} agent={agent} device={status?.device ?? null} nodeId={status?.nodeId} humanControl={control !== null} onTarget={setPendingApproval} theme={theme}/>}
   </section>
 }

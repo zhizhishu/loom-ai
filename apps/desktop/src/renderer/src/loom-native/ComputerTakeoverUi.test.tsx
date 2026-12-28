@@ -2,8 +2,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { ComputerAgentApprovalCards, ComputerAgentModeControls, ComputerShareScopeBadges, createDeviceShare, revokeDeviceShare } from './ComputerAgentAccess'
-import type { ComputerFrame, ComputerShareGrant, ComputerShareListing, ComputerShareScope, ComputerSharingPort, ComputerSharedNode } from './host-services'
+import { ComputerAgentApprovalCards, ComputerAgentModeControls, ComputerShareScopeBadges, computerAgentGrantDeadline, computerAgentGrantMatchesDevice, computerAgentGrantUsable, createDeviceShare, revokeDeviceShare } from './ComputerAgentAccess'
+import type { ComputerAgentGrant, ComputerFrame, ComputerShareGrant, ComputerShareListing, ComputerShareScope, ComputerSharingPort, ComputerSharedNode } from './host-services'
 import { COMPUTER_MIN_FRAME_INTERVAL_MS, ComputerPanel, computerFrameAgeText, computerFrameIntervalMs, createComputerFramePump } from './ComputerPanel'
 import { SharedDeviceList, computerTarget, localComputerGate } from './ComputerWorkspace'
 
@@ -62,6 +62,33 @@ describe('computer takeover UI', () => {
     const send = source.slice(source.indexOf('const send = useCallback('), source.indexOf('}, [port, dropControl])'))
     expect(send).toContain("if (ticket === epoch.current && controlRef.current?.controlId === id && document.visibilityState === 'visible') wakeFrame.current?.()")
     expect(send.split('wakeFrame.current?.').length - 1).toBe(1)
+  })
+})
+
+describe('device-bound assistant permissions', () => {
+  it('matches grants by assistant, node and device, and uses the real visible deadline', () => {
+    const base: ComputerAgentGrant = { grantId: 'g', assistantId: 'solo', deviceId: 'screen', nodeId: 'node-a',
+      serverId: null, scope: 'view', expiresAt: 1000, validForSeconds: 1, state: 'active' }
+    expect(computerAgentGrantMatchesDevice(base, 'solo', 'screen', 'node-a')).toBe(true)
+    expect(computerAgentGrantMatchesDevice(base, 'solo', 'screen', 'node-b')).toBe(false)
+    expect(computerAgentGrantMatchesDevice(base, 'solo', 'other', 'node-a')).toBe(false)
+    expect(computerAgentGrantMatchesDevice({ ...base, nodeId: null }, 'solo', 'screen', undefined)).toBe(true)
+    expect(computerAgentGrantDeadline({ ...base, visibleUntil: 500 } as ComputerAgentGrant)).toBe(500)
+    expect(computerAgentGrantUsable({ ...base, visibleUntil: 500 } as ComputerAgentGrant, 499)).toBe(true)
+    expect(computerAgentGrantUsable({ ...base, visibleUntil: 500 } as ComputerAgentGrant, 500)).toBe(false)
+    expect(computerAgentGrantUsable({ ...base, state: 'revoked' }, 1)).toBe(false)
+  })
+
+  it('keeps revoke, stop-this-session and human handback distinct, with no fake background mode', () => {
+    const panel = readFileSync(new URL('./ComputerPanel.tsx', import.meta.url), 'utf8')
+    const access = readFileSync(new URL('./ComputerAgentAccess.tsx', import.meta.url), 'utf8')
+    expect(panel).toContain('data-action="emergency-stop"')
+    expect(panel).toContain('data-action="handback"')
+    expect(panel).toContain('humanControl={control !== null}')
+    expect(access).toContain('data-action="revoke-grant"')
+    expect(access).toContain('当前电脑不支持后台操作')
+    expect(panel).not.toContain('backgroundMode')
+    expect(access).not.toContain('backgroundMode')
   })
 })
 
