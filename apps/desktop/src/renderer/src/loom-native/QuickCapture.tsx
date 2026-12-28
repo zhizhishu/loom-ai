@@ -2,6 +2,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type KeyboardEvent,
@@ -46,8 +47,13 @@ import {
  * track stops immediately. The full screenshot is component-private until the user confirms
  * a crop; only the cropped PNG File leaves through `onFile`. Cancel, failure, disabled,
  * confirmed-file changes (assistant switch), dialog close/unmount and late streams all take
- * the same stop/release path. Nothing is uploaded, written to disk or sent automatically;
- * no Electron desktopCapturer or IPC bridge is used.
+ * the same stop/release path. The optional `scope` token is owned by the caller (current
+ * connection/open/assistant); changing it also invalidates in-flight picker, stream and
+ * crop results and clears a confirmed file still bound to the previous scope. A confirmed
+ * file stays available as a reference only while the caller passes it for the current
+ * scope, and is cleared through the existing PendingAttachments remove control. Nothing is
+ * uploaded, written to disk or sent automatically; no Electron desktopCapturer or IPC bridge
+ * is used.
  *
  * Interaction reference: rokbot `packages/web-ui/src/components/workspace/SpotlightShell.tsx`
  * (MIT, see LICENSES.md); LOOM keeps its own dialog, state and draft handoff contract.
@@ -82,6 +88,8 @@ export type QuickCaptureProps = {
   onFile(file: File | null): void
   disabled?: boolean
   file: File | null
+  /** Caller-owned scope token (current connection/open/assistant); changes invalidate captures. */
+  scope?: unknown
 }
 
 function describeCaptureNotice(notice: CaptureNotice, t: Translate): { text: string; error: boolean } | null {
@@ -123,7 +131,7 @@ function previewSize(frame: CaptureFrameSize, availableWidth: number): CaptureFr
   }
 }
 
-export function QuickCapture({ onFile, disabled = false, file }: QuickCaptureProps) {
+export function QuickCapture({ onFile, disabled = false, file, scope }: QuickCaptureProps) {
   const t = useUiText()
   const instructionsId = useId()
   const captureAvailable = availableDisplayCapture() !== null
@@ -139,6 +147,7 @@ export function QuickCapture({ onFile, disabled = false, file }: QuickCapturePro
   const previewUrlRef = useRef<string | null>(null)
   const streamRef = useRef<MediaStream | null>(null)
   const generationRef = useRef(0)
+  const scopeRef = useRef(scope)
   const lastFileRef = useRef(file)
   const svgRef = useRef<SVGSVGElement | null>(null)
   const stageRef = useRef<HTMLDivElement | null>(null)
@@ -172,17 +181,30 @@ export function QuickCapture({ onFile, disabled = false, file }: QuickCapturePro
     setSelection(null)
   }, [clearPrivate])
 
-  // Dialog close / unmount / assistant switch (key remount) all release here without setState.
-  useEffect(() => () => { clearPrivate() }, [clearPrivate])
+  // Dialog close / unmount releases private pixels and any live stream without setState.
+  useLayoutEffect(() => () => { clearPrivate() }, [clearPrivate])
 
-  useEffect(() => {
+  // Account, assistant or dialog scope change: invalidate in-flight picker/stream/crop results
+  // before paint, release the unconfirmed preview, and clear a confirmed file still bound to
+  // the previous scope through the caller's existing clear path.
+  useLayoutEffect(() => {
+    if (Object.is(scopeRef.current, scope)) return
+    scopeRef.current = scope
+    releasePreview()
+    setPhase('idle')
+    setNotice(null)
+    if (file && file === lastFileRef.current) onFile(null)
+  }, [scope, file, onFile, releasePreview])
+
+  // Disabled (busy/closed) releases only the unconfirmed preview. A confirmed draft stays.
+  useLayoutEffect(() => {
     if (!disabled) return
     releasePreview()
     setPhase('idle')
     setNotice(null)
   }, [disabled, releasePreview])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (lastFileRef.current === file) return
     lastFileRef.current = file
     releasePreview()
@@ -313,6 +335,7 @@ export function QuickCapture({ onFile, disabled = false, file }: QuickCapturePro
     setNotice(null)
     try {
       const nextFile = await cropFrameToFile(currentFrame, selection)
+      // Scope/disabled/file changes and unmount bump the generation; a late crop cannot cross.
       if (generation !== generationRef.current) return
       releasePreview()
       setPhase('idle')
@@ -459,6 +482,9 @@ export function QuickCapture({ onFile, disabled = false, file }: QuickCapturePro
 
   return <div data-testid="quick-capture">
     {file && <div data-testid="quick-capture-confirmed">
+      <p className="ln-computer-target-hint" data-testid="quick-capture-keep-hint">
+        {t('仅使用这张已确认的截图。移除附件即可清除，交给助手时只加入新对话草稿。')}
+      </p>
       <PendingAttachments files={[file]} onRemove={() => { if (!disabled) onFile(null) }}/>
     </div>}
     {frame && previewUrl && safeSelection && display

@@ -141,13 +141,14 @@ async function mount(node: ReactElement) {
   }
 }
 
-function Harness({ disabled = false, initialFile = null, onFile }: {
+function Harness({ disabled = false, initialFile = null, scope, onFile }: {
   disabled?: boolean
   initialFile?: File | null
+  scope?: unknown
   onFile?: (file: File | null) => void
 }) {
   const [file, setFile] = useState<File | null>(initialFile)
-  return <QuickCapture file={file} disabled={disabled} onFile={next => {
+  return <QuickCapture file={file} disabled={disabled} scope={scope} onFile={next => {
     onFile?.(next)
     setFile(next)
   }}/>
@@ -508,6 +509,113 @@ describe('QuickCapture release on assistant switch, close and pending picker', (
     expect(urls.revoke).toHaveBeenCalledWith('blob:quick-capture-preview')
     expect(dom.created.every(element => element.width === 0 && element.height === 0)).toBe(true)
     expect(onFile).not.toHaveBeenCalled()
+  })
+
+  it('clears a confirmed screenshot and late crop when the scope changes for the same assistant (account switch)', async () => {
+    const { dom, urls, stop, getDisplayMedia } = setupCaptureEnvironment()
+    const onFile = vi.fn()
+    const scopeA = { account: 'a', assistant: 'same' }
+    const scopeB = { account: 'b', assistant: 'same' }
+    const { root } = await mount(<Harness scope={scopeA} onFile={onFile}/>)
+    await startCapture()
+    expect(previewSvg()).not.toBeNull()
+    await act(async () => {
+      confirmButton()!.click()
+      await tick()
+    })
+    expect(onFile).toHaveBeenCalledTimes(1)
+    const confirmed = onFile.mock.calls[0][0] as File
+    expect(document.querySelector('[data-testid="quick-capture-confirmed"]')?.textContent)
+      .toContain(CAPTURE_FILE_NAME)
+    expect(document.querySelector('[data-testid="quick-capture-keep-hint"]')?.textContent)
+      .toContain('移除附件即可清除')
+    expect(urls.revoke).toHaveBeenCalledWith('blob:quick-capture-preview')
+
+    // Same assistant, different account/connection: the old confirmed file must not survive.
+    await act(async () => { root.render(<Harness scope={scopeB} onFile={onFile}/>) })
+    expect(onFile).toHaveBeenLastCalledWith(null)
+    expect(document.querySelector('[data-testid="quick-capture-confirmed"]')).toBeNull()
+    expect(previewSvg()).toBeNull()
+    expect(stop).toHaveBeenCalledTimes(1)
+    expect(getDisplayMedia).toHaveBeenCalledTimes(1)
+    expect(dom.created.every(element => element.width === 0 && element.height === 0)).toBe(true)
+    expect(confirmed).toBeInstanceOf(File)
+  })
+
+  it('drops a late stream and a late crop after scope change or unmount without crossing accounts', async () => {
+    const pending = deferred<MediaStream>()
+    stubMediaDevices({ getDisplayMedia: vi.fn(() => pending.promise) })
+    const onFile = vi.fn()
+    const { root } = await mount(<Harness scope={{ account: 'a' }} onFile={onFile}/>)
+    await act(async () => { startButton()!.click() })
+    await act(async () => { root.render(<Harness scope={{ account: 'b' }} onFile={onFile}/>) })
+    const { stream, stop } = fakeStream()
+    await act(async () => { pending.resolve(stream); await tick() })
+    expect(stop).toHaveBeenCalledTimes(1)
+    expect(onFile).not.toHaveBeenCalled()
+    expect(previewSvg()).toBeNull()
+    await root.unmount()
+
+    // Late crop: scope changes while the crop canvas is still encoding.
+    const pendingBlob: Array<(blob: Blob | null) => void> = []
+    const setup = setupCaptureEnvironment({
+      toBlob: (call) => {
+        if (call === 1) return new Blob(['png'], { type: 'image/png' })
+        return new Blob(['late'], { type: 'image/png' })
+      }
+    })
+    const baseToBlob = HTMLCanvasElement.prototype.toBlob
+    Object.defineProperty(HTMLCanvasElement.prototype, 'toBlob', {
+      configurable: true,
+      writable: true,
+      value: function (this: HTMLCanvasElement, callback: BlobCallback, type?: string) {
+        // dom.created[0] is the full frame; dom.created[1] is the crop canvas.
+        if (this !== setup.dom.created[1]) {
+          baseToBlob.call(this, callback, type)
+          return
+        }
+        pendingBlob.push(callback)
+      }
+    })
+    const cropOnFile = vi.fn()
+    const cropScopeA = { account: 'a' }
+    const cropScopeB = { account: 'b' }
+    const cropRoot = await mount(<Harness scope={cropScopeA} onFile={cropOnFile}/>)
+    await startCapture()
+    expect(previewSvg()).not.toBeNull()
+    await act(async () => { confirmButton()!.click() })
+    expect(pendingBlob).toHaveLength(1)
+    expect(cropOnFile).not.toHaveBeenCalled()
+    await act(async () => { cropRoot.root.render(<Harness scope={cropScopeB} onFile={cropOnFile}/>) })
+    await act(async () => {
+      for (const callback of pendingBlob.splice(0)) callback(new Blob(['late'], { type: 'image/png' }))
+      await tick()
+    })
+    expect(cropOnFile).not.toHaveBeenCalled()
+    expect(previewSvg()).toBeNull()
+    expect(setup.stop).toHaveBeenCalledTimes(1)
+    expect(setup.urls.revoke).toHaveBeenCalledWith('blob:quick-capture-preview')
+  })
+
+  it('keeps the already confirmed draft when disabled but still releases unconfirmed preview and streams', async () => {
+    const confirmed = new File(['confirmed'], CAPTURE_FILE_NAME, { type: 'image/png' })
+    const { dom, urls } = setupCaptureEnvironment()
+    const onFile = vi.fn()
+    const { root } = await mount(<QuickCapture file={confirmed} onFile={onFile}/>)
+    await act(async () => { root.render(<QuickCapture file={confirmed} disabled onFile={onFile}/>) })
+    expect(onFile).not.toHaveBeenCalled()
+    expect(document.querySelector('[data-testid="quick-capture-confirmed"]')?.textContent)
+      .toContain(CAPTURE_FILE_NAME)
+    expect(dom.created.every(element => element.width === 0 && element.height === 0)).toBe(true)
+    expect(urls.revoke).not.toHaveBeenCalled()
+    const remove = document.querySelectorAll<HTMLButtonElement>('[data-testid="quick-capture-confirmed"] button')
+    expect(remove).toHaveLength(1)
+    await act(async () => { remove[0]!.click() })
+    expect(onFile).not.toHaveBeenCalled()
+    await act(async () => { root.render(<QuickCapture file={confirmed} onFile={onFile}/>) })
+    const enabledRemove = document.querySelectorAll<HTMLButtonElement>('[data-testid="quick-capture-confirmed"] button')
+    await act(async () => { enabledRemove[0]!.click() })
+    expect(onFile).toHaveBeenLastCalledWith(null)
   })
 
   it('releases the private preview when disabled or when the confirmed file prop changes (assistant switch)', async () => {
