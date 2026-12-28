@@ -765,7 +765,6 @@ fn child_arguments(
 
 #[derive(Debug)]
 struct SubagentPlan {
-    child_call_id: String,
     depth: u8,
     prompt: String,
     max_summary_chars: usize,
@@ -864,7 +863,6 @@ fn derive_plan(input: SubagentPlanInput<'_>) -> SubagentResult<SubagentPlan> {
         );
     }
     Ok(SubagentPlan {
-        child_call_id: input.call_id.to_string(),
         depth,
         prompt,
         max_summary_chars: input.request.max_summary_chars,
@@ -1239,16 +1237,11 @@ fn observe_child_event(state: &mut ChildOutputState, message: &Value) {
 fn truncate_summary(text: &str, max_chars: usize) -> (String, bool) {
     let max_chars = max_chars.clamp(1, SUBAGENT_MAX_SUMMARY_CHARS);
     let mut summary = String::new();
-    let mut chars = 0usize;
-    for character in text.chars() {
-        if chars >= max_chars {
-            break;
-        }
+    for character in text.chars().take(max_chars) {
         if summary.len().saturating_add(character.len_utf8()) > SUBAGENT_MAX_SUMMARY_BYTES {
             break;
         }
         summary.push(character);
-        chars += 1;
     }
     let truncated = summary.len() < text.len();
     (summary, truncated)
@@ -1475,7 +1468,7 @@ fn reject_and_audit(
 enum ChildStdoutEvent {
     Line(Vec<u8>),
     Malformed,
-    BudgetExceeded(&'static str),
+    BudgetExceeded,
     ReadError,
     Eof,
 }
@@ -1493,16 +1486,12 @@ fn spawn_stdout_reader(
                 Ok(Some(record)) => {
                     total_bytes = total_bytes.saturating_add(record.len().saturating_add(1));
                     if total_bytes > SUBAGENT_MAX_STDOUT_BYTES {
-                        let _ = tx
-                            .send(ChildStdoutEvent::BudgetExceeded("stdout_bytes"))
-                            .await;
+                        let _ = tx.send(ChildStdoutEvent::BudgetExceeded).await;
                         return;
                     }
                     events = events.saturating_add(1);
                     if events > SUBAGENT_MAX_EVENTS {
-                        let _ = tx
-                            .send(ChildStdoutEvent::BudgetExceeded("stdout_events"))
-                            .await;
+                        let _ = tx.send(ChildStdoutEvent::BudgetExceeded).await;
                         return;
                     }
                     match serde_json::from_slice::<Value>(&record) {
@@ -1527,7 +1516,7 @@ fn spawn_stdout_reader(
                         error.downcast_ref::<PiTransportFailure>(),
                         Some(PiTransportFailure::FrameTooLarge { .. })
                     ) {
-                        ChildStdoutEvent::BudgetExceeded("stdout_line")
+                        ChildStdoutEvent::BudgetExceeded
                     } else {
                         ChildStdoutEvent::ReadError
                     };
@@ -1590,7 +1579,7 @@ fn child_tree_alive(child: &mut RuntimeProcess, process_group_id: Option<i32>) -
                 .map_or(true, |empty| !empty),
             RuntimeProcess::Remote(_) => true,
         };
-        captured_alive || process_group_id.map_or(true, process_group_exists)
+        captured_alive || process_group_id.is_none_or(process_group_exists)
     }
     #[cfg(all(unix, not(any(target_os = "macos", target_os = "linux"))))]
     {
@@ -2267,9 +2256,9 @@ async fn drive_child(mut task: ChildTask, outcome_tx: oneshot::Sender<ChildOutco
             PromptGate::TimedOut => (SubagentStatus::TimedOut, "timed_out"),
         };
         let confirmed = finish_child(&mut child, process_group_id, true, false).await;
-        let _ = stdout_handle.abort();
+        stdout_handle.abort();
         let _ = timeout(Duration::from_millis(250), &mut stdout_handle).await;
-        let _ = stderr_handle.abort();
+        stderr_handle.abort();
         let _ = timeout(Duration::from_millis(250), &mut stderr_handle).await;
         let usage = SubagentUsage::default();
         finish_slot(&mut task, confirmed).await;
@@ -2365,7 +2354,7 @@ async fn drive_child(mut task: ChildTask, outcome_tx: oneshot::Sender<ChildOutco
                             break;
                         }
                     }
-                    Some(ChildStdoutEvent::BudgetExceeded(_)) => {
+                    Some(ChildStdoutEvent::BudgetExceeded) => {
                         state.budget_hit = true;
                         break;
                     }
@@ -2396,7 +2385,7 @@ async fn drive_child(mut task: ChildTask, outcome_tx: oneshot::Sender<ChildOutco
                     state.invalid_output = true;
                 }
             }
-            Ok(Some(ChildStdoutEvent::BudgetExceeded(_))) => {
+            Ok(Some(ChildStdoutEvent::BudgetExceeded)) => {
                 state.budget_hit = true;
                 break;
             }
@@ -2408,7 +2397,7 @@ async fn drive_child(mut task: ChildTask, outcome_tx: oneshot::Sender<ChildOutco
             Err(_) => break,
         }
     }
-    let _ = stdout_handle.abort();
+    stdout_handle.abort();
     let _ = timeout(Duration::from_millis(250), &mut stdout_handle).await;
 
     // Keep the stderr handle until it either finishes or is explicitly aborted and awaited; a bare
@@ -3287,8 +3276,9 @@ mod tests {
             max_summary_chars: 512,
         };
         let child_log = workspace.join("child-guard.jsonl");
+        let call_id = "11111111-2222-3333-4444-555555555555";
         let plan = derive_plan(SubagentPlanInput {
-            call_id: "11111111-2222-3333-4444-555555555555",
+            call_id,
             request: &request,
             parent_grant: &parent,
             host_cwd: &workspace,
@@ -3303,7 +3293,7 @@ mod tests {
         assert_eq!(plan.depth, 1);
         assert_eq!(plan.deadline_epoch_ms, now + 30_000);
         assert_eq!(plan.max_summary_chars, 512);
-        assert_eq!(plan.child_grant.run_id, plan.child_call_id);
+        assert_eq!(plan.child_grant.run_id, call_id);
         assert_eq!(plan.child_grant.bot_id, parent.bot_id);
         assert_eq!(plan.child_grant.execution_epoch, parent.execution_epoch);
         assert_eq!(plan.child_grant.workspace_real, parent.workspace_real);

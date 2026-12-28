@@ -3310,7 +3310,7 @@ mod tests {
                         .unwrap()
                         .as_slice()
                 );
-                assert!(args[..16].chunks_exact(2).all(|pair| pair[0] == "-c"));
+                assert!(args[..16].iter().step_by(2).all(|flag| flag == "-c"));
                 assert!(
                     !args
                         .iter()

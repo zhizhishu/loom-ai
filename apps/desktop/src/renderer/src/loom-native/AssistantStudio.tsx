@@ -1,5 +1,6 @@
 import { LearnedSkillsPanel } from './LearnedSkillsPanel'
-import { explicitModelSelection, modelMenuValue, modelShortName, type RuntimeSaved } from './ComposerModelPicker'
+import { explicitModelSelection, modelMenuValue, type RuntimeSaved } from './ComposerModelPicker'
+import { isExplicitModel, modelChoices, modelDisplayName, modelShortName, modelSourceLabel } from './composer-model-label'
 import { BotMemoryTab } from './BotMemoryTab'
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import './assistant-studio.css'
@@ -284,8 +285,21 @@ export function AssistantStudio({ open, environment, agents, initialAgentId, ini
     } catch (cause) { if (ticket === generation.current) setError(cause instanceof Error ? cause.message : uiAttribute('还不能确认头像是否已保存，请刷新后查看')) }
     finally { if (ticket === generation.current) setAvatarBusy(false) }
   }
-  const explicitModel = runtime?.model.mode === 'explicit' ? runtime.model : null
-  const selectedModel = option?.models.find(model => model.id === explicitModel?.modelId && (!explicitModel?.dshSource || model.runtimeMetadata?.dshSource === explicitModel.dshSource)) ?? null
+  const explicitModel = runtime && isExplicitModel(runtime.model, runtime.adapterKind) ? runtime.model : null
+  const selectableModels = modelChoices(option?.models ?? [], runtime?.adapterKind)
+  const selectedModel = option?.models.find(model => model.id === explicitModel?.modelId && (runtime?.adapterKind === 'deepseek-harness'
+    ? (model.runtimeMetadata?.dshSource ?? 'native') === (explicitModel.dshSource ?? 'native') : !explicitModel?.dshSource || model.runtimeMetadata?.dshSource === explicitModel.dshSource)) ?? null
+  const savedRuntime = latest?.runtimeConfiguration
+  const savedKind = savedRuntime?.adapterKind
+  const savedSelection = savedRuntime?.model
+  const savedModels = modelChoices(options.find(value => value.kind === savedKind)?.models ?? [], savedKind)
+  const savedModel = isExplicitModel(savedSelection, savedKind)
+    ? savedModels.find(model => model.id === savedSelection.modelId && (savedKind === 'deepseek-harness'
+      ? (model.runtimeMetadata?.dshSource ?? 'native') === (savedSelection.dshSource ?? 'native') : !savedSelection.dshSource || model.runtimeMetadata?.dshSource === savedSelection.dshSource))
+    : undefined
+  const savedModelLabel = savedModel
+    ? [modelDisplayName(savedModel, savedKind), modelSourceLabel(savedModel, savedModels, savedKind)].filter(Boolean).join(' · ')
+    : modelShortName(savedSelection, savedKind)
   const switchRuntime = (kind: string) => {
     if (!local) return
     const value = options.find(row => row.kind === kind)
@@ -379,8 +393,8 @@ export function AssistantStudio({ open, environment, agents, initialAgentId, ini
       {!local ? <QuickNewBotForm environment={environment} agents={agents} theme={theme} submitLabel={uiAttribute('创建助手')}
       onCancel={() => guard(onClose)} onDirtyChange={setCapDirty} onBusyChange={setChildBusy}
       onCreated={async (created, threadId) => { choose(created); setCreatedGuide(created.agentId); await onRefresh(); if (threadId && onCreatedConversation) { onClose(); await onCreatedConversation(threadId) } }}/> : <><div className="ln-studio-identity"><Avatar agent={local} name={identity.name || uiAttribute('新助手')} size={48}/><div><h3>{local ? displayAgentName(local) : uiAttribute('新助手')}</h3><p>{local ? displayAgentRole(local) || uiAttribute('还没填写职责') : uiAttribute('先写下你想让助手做的事')}</p><button type="button" className="ln-action" style={{ borderRadius: 999, maxWidth: '100%' }}
-        aria-label={uiAttribute('{0} · 模型', displayAgentName(local))} title={latest?.runtimeConfiguration?.model.mode === 'explicit' ? latest.runtimeConfiguration.model.modelId : undefined}
-        onClick={() => { if (tab !== 'runtime') guard(() => setTab('runtime')) }}>{modelShortName(latest?.runtimeConfiguration?.model) ?? uiAttribute('引擎默认')}</button></div></div>
+        aria-label={uiAttribute('{0} · 模型', displayAgentName(local))} title={savedModelLabel ?? undefined}
+        onClick={() => { if (tab !== 'runtime') guard(() => setTab('runtime')) }}>{savedModelLabel ?? uiAttribute('引擎默认')}</button></div></div>
       <nav className="ln-segment-tabs ln-studio-tabs" aria-label={uiAttribute("助手配置分区")}>{(['identity','capabilities','memory','runtime','learned'] as const).map((value,index) => <button type="button" key={value} data-testid={`assistant-tab-${value}`} className={tab === value ? 'is-selected' : ''} disabled={!local && value !== 'identity'} onClick={() => guard(() => setTab(value))}>{[uiAttribute('资料'),uiAttribute('能力'),uiAttribute('记忆'),uiAttribute('引擎'),uiAttribute('学到')][index]}</button>)}</nav>
       <div className="ln-studio-content">
         {runtimeConflict && latest && <div className="ln-review-card" role="status">{uiAttribute('引擎设置已在别处更改。你的草稿仍保留，不能覆盖新设置。')}
@@ -439,12 +453,12 @@ export function AssistantStudio({ open, environment, agents, initialAgentId, ini
             <label className="ln-field"><span>{<UiText zh={"模型"} />}</span><ChoiceMenu label={uiAttribute("助手模型")} theme={theme} disabled={busy} value={selectedModel ? modelMenuValue(selectedModel) : explicitModel ? '__missing' : '__default'} onChange={id => setRuntime(current => {
               if (!current) return current
               if (id === '__default') return { ...current, model: { mode: 'runtime_default' } }
-              const next = option.models.find(row => modelMenuValue(row) === id)
+              const next = selectableModels.find(row => modelMenuValue(row) === id)
               return next ? { ...current, model: explicitModelSelection(next) } : current
             })} choices={[
               { value:'__default', label:uiAttribute('使用引擎默认模型'), description:uiAttribute('不会更改这台电脑的默认模型') },
-              ...option.models.filter(model => !model.hidden && !model.deprecated).map(model => ({ value:modelMenuValue(model), label:[model.displayName || model.id, model.runtimeMetadata?.dshSource].filter(Boolean).join(' · ') }))
-            ]}/>{runtime.model.mode === 'explicit' && !selectedModel && <small>{uiAttribute('已选模型 {0} 不在当前列表里，不会自动切换', runtime.model.modelId)}</small>}</label>
+              ...selectableModels.map(model => ({ value:modelMenuValue(model), label:[modelDisplayName(model, runtime.adapterKind), modelSourceLabel(model, selectableModels, runtime.adapterKind)].filter(Boolean).join(' · ') }))
+            ]}/>{explicitModel && !selectedModel && <small>{uiAttribute('已选模型 {0} 不在当前列表里，不会自动切换', modelShortName(runtime.model, runtime.adapterKind) ?? uiAttribute('引擎默认'))}</small>}</label>
             {explicitModel && selectedModel?.options.map(modelOption => <label className="ln-field" key={modelOption.key}><span>{modelOption.label}</span><ChoiceMenu theme={theme} label={modelOption.label} value={String(explicitModel.options[modelOption.key] ?? modelOption.defaultValue ?? '')} disabled={busy} onChange={value => setRuntime(current => current?.model.mode === 'explicit' ? { ...current, model: { ...current.model, options: { ...current.model.options, [modelOption.key]:value } } } : current)} choices={modelOption.values.map(choice => ({value:choice.value,label:choice.label}))}/></label>)}
             <div className="ln-panel-title"><h3>{<UiText zh={"权限与确认方式"} />}</h3></div>
             {option.permissionOptions.length ? option.permissionOptions.map(permissionField) : <FormMessage>{<UiText zh={"这个引擎没有可调整的权限选项"} />}</FormMessage>}

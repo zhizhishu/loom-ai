@@ -78,15 +78,19 @@ describe('composer address names the group, not the lead assistant', () => {
 
   it('mentions replace the recipient dropdown: @ names who answers, no @ leaves it to the server', () => {
     const group = view(snapshot('发版群', [member('a1', 'Nova'), member('a2', 'Iris')]))
-    expect(group).toContain('ln-composer-hint')
-    expect(group).toContain('@名字')
-    expect(group).toContain('Nova、Iris')
+    expect(group).toContain('aria-label="提及助手"')
+    expect(group).not.toContain('ln-composer-hint')
+    expect(group).not.toContain('Nova、Iris')
+    expect(group).not.toContain('data-testid="composer-model"')
+    expect(group).not.toContain('data-testid="composer-thinking"')
+    expect(group).not.toContain('ln-permission-chip')
     // 收件人 chip（"{name} 默认" 下拉）已移除。
     expect(group).not.toContain('ln-recipient-control')
     expect(group).not.toContain('默认')
     const direct = view(snapshot('与 Nova 的对话', [member('a1', 'Nova')]), item({ title: '与 Nova 的对话' }))
     expect(direct).not.toContain('ln-composer-hint')
     expect(direct).not.toContain('ln-recipient-control')
+    expect(direct).not.toContain('aria-label="提及助手"')
   })
 
   it('shows the group as stacked member portraits, not one assistant avatar', () => {

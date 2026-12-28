@@ -37,6 +37,7 @@ import {
   runtimeCampFilesRootForDataDirectory
 } from './lib/runtime-camp-files-root.mjs'
 import { debugCorePath } from './lib/core-binary-paths.mjs'
+import { pidAlive } from './lib/process-helpers.mjs'
 import {
   DEFAULT_TWO_WORKER_PROMPT,
   assertNoSecrets,
@@ -908,20 +909,6 @@ export async function stopCoreOrFail(core, when) {
   const gone = await core.exited()
   assert.equal(gone.gone, true, `Core must have exited ${when}: ${JSON.stringify(gone)}`)
   return gone
-}
-
-// `kill(pid, 0)` is the only portable liveness probe Node exposes: ESRCH is proof of absence, EPERM
-// means the pid exists and only the signal was refused.
-function pidAlive(pid) {
-  if (!pid) return false
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch (error) {
-    if (error?.code === 'ESRCH') return false
-    if (error?.code === 'EPERM') return true
-    throw error
-  }
 }
 
 // Windows and POSIX report a failed tree kill differently; liveness is judged by the caller's bounded

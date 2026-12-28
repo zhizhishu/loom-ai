@@ -29,6 +29,7 @@ import {
   readNodeRows,
   screenPoint,
   scrollWheelEvent,
+  startScreenTouch,
   toPngDataUrl
 } from '../src/loom/computer.mjs'
 import { createControlSeat } from '../src/loom/computer-seat.mjs'
@@ -725,8 +726,7 @@ export default function ComputerScreen() {
             <Pressable
               style={StyleSheet.absoluteFill}
               onTouchStart={event => {
-                // A new gesture starts its own measurement; the previous latch is gone.
-                touchRef.current = { x: event.nativeEvent.pageX, y: event.nativeEvent.pageY, swiped: false }
+                touchRef.current = startScreenTouch(event.nativeEvent)
               }}
               onTouchMove={event => {
                 // Any move beyond the slop latches this gesture as a scroll, and the latch
@@ -734,8 +734,8 @@ export default function ComputerScreen() {
                 latchSwipe(touchRef.current, { x: event.nativeEvent.pageX, y: event.nativeEvent.pageY })
               }}
               onPress={event => {
-                // Consulted directly, so a click never depends on onPressOut running first.
-                const swiped = touchRef.current !== null && touchRef.current.swiped === true
+                // A fast release can arrive without a final move. Accessibility presses have no touch start.
+                const swiped = latchSwipe(touchRef.current, { x: event.nativeEvent.pageX, y: event.nativeEvent.pageY })
                 touchRef.current = null
                 // A swipe must never send a click, and no held pointer is ever faked:
                 // the pointer events this screen sends are clicks only.

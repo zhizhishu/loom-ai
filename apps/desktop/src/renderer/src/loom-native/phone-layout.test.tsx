@@ -226,9 +226,14 @@ describe('phone CSS keeps the five flows usable at 390x844', () => {
     // 任务进度：任务卡按内容长高，标题和时间可换行，不再被 60px 固定高裁掉。
     expect(phone).toMatch(/\.ln-task-card\{height:auto;min-height:56px\}/)
     expect(phone).toMatch(/\.ln-task-firstline\{flex-wrap:wrap;row-gap:2px\}/)
-    // 覆盖层只留一层：准备清单封顶高度，抽屉打开时整块让位。
-    expect(phone).toMatch(/\.ln-setup-checklist\{width:calc\(100% - 24px\);top:8px;max-height:min\(60dvh,420px\);overflow:auto\}/)
-    expect(phone).toMatch(/\.ln-frame:has\(\.ln-sidebar\) \.ln-setup-checklist,\.ln-frame:has\(\.ln-inspector\) \.ln-setup-checklist\{display:none\}/)
+    // 引导随抽屉断点折叠，按真实高度占位；抽屉打开时不保留空行。
+    const guide = mediaBlocks(read('apps/desktop/src/renderer/src/loom-native/first-run.css'), '@media(max-width:800px)')
+    expect(guide).toContain('.ln-frame:has(>.ln-setup-checklist){flex-direction:column}')
+    const landscape = mediaBlocks(guide, '@media(min-width:480px) and (max-height:500px)')
+    expect(landscape).toContain('.ln-frame:has(>.ln-setup-checklist){flex-direction:row}')
+    expect(guide).toContain('.ln-frame:has(>.ln-sidebar,>.ln-inspector)>.ln-setup-checklist{display:none}')
+    expect(guide).toContain('.ln-setup-checklist[data-compact]{position:static;transform:none;flex:none;margin:8px 12px 4px;width:auto')
+    expect(guide).toContain('max-height:clamp(58px,35%,360px);overflow:auto')
     // 输入区底边至少留 8px；Home 条更高时取安全区。
     expect(at390).toMatch(/\.ln-app:has\(\.ln-composer-area\)\s*\{[^}]*padding-bottom:\s*0/)
     expect(at390).toMatch(/\.ln-composer-area\s*\{[^}]*padding(?:-bottom)?:[^}]*max\(\s*8px\s*,\s*env\(safe-area-inset-bottom/)

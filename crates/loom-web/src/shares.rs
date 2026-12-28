@@ -210,12 +210,12 @@ async fn run_share_operation(
     session: &Session,
     method: &str,
     mut params: Value,
-) -> Result<Value, Response> {
+) -> Result<Value, (StatusCode, &'static str)> {
     let role = super::session_role(state, session)
-        .ok_or_else(|| error(StatusCode::UNAUTHORIZED, "session_required"))?;
+        .ok_or((StatusCode::UNAUTHORIZED, "session_required"))?;
     params["ownerUserId"] = Value::String(share_operation_owner_id(state, session));
     let editor = DraftClient::verified_web(&session.client_id)
-        .map_err(|_| error(StatusCode::UNAUTHORIZED, "session_required"))?;
+        .map_err(|_| (StatusCode::UNAUTHORIZED, "session_required"))?;
     let reply = match role {
         UserRole::Owner => {
             state
@@ -230,7 +230,7 @@ async fn run_share_operation(
                 .await
                 .map_err(|failure| {
                     eprintln!("loom-web: share tenant unavailable: {failure:#}");
-                    error(StatusCode::SERVICE_UNAVAILABLE, "tenant_unavailable")
+                    (StatusCode::SERVICE_UNAVAILABLE, "tenant_unavailable")
                 })?;
             tenant
                 .core
@@ -252,21 +252,16 @@ async fn run_share_operation(
                     "resource_not_found" => StatusCode::NOT_FOUND,
                     _ => StatusCode::FORBIDDEN,
                 };
-                return Err(error(status, "share_object_not_allowed"));
+                return Err((status, "share_object_not_allowed"));
             }
-            reply.result.ok_or_else(|| {
-                error(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "share_object_not_allowed",
-                )
-            })
+            reply.result.ok_or((
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "share_object_not_allowed",
+            ))
         }
         Err(failure) => {
             eprintln!("loom-web: share operation failed: {failure:#}");
-            Err(error(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "share_object_not_allowed",
-            ))
+            Err((StatusCode::SERVICE_UNAVAILABLE, "share_object_not_allowed"))
         }
     }
 }
@@ -337,7 +332,7 @@ async fn share_create(
     let params = json!({"source": body.source, "expiresInDays": expires_in_days});
     let result = match run_share_operation(&state, &session, method, params).await {
         Ok(result) => result,
-        Err(response) => return response,
+        Err((status, code)) => return error(status, code),
     };
     let share_id = result["share"]["id"].as_str().map(str::to_owned);
     // The reply's `token` carries the once-only plaintext; it becomes the
@@ -376,7 +371,7 @@ pub(crate) async fn list_shares(
 ) -> Response {
     let result = match run_share_operation(&state, &session, "shares.list", json!({})).await {
         Ok(result) => result,
-        Err(response) => return response,
+        Err((status, code)) => return error(status, code),
     };
     // The arm wraps the rows itself; no tokens ever appear in them.
     let rows = match result.get("shares").and_then(Value::as_array) {
@@ -398,7 +393,7 @@ pub(crate) async fn revoke_share(
     let params = json!({"shareId": share_id});
     let result = match run_share_operation(&state, &session, "shares.revoke", params).await {
         Ok(result) => result,
-        Err(response) => return response,
+        Err((status, code)) => return error(status, code),
     };
     let revoked = result["revoked"].as_i64().unwrap_or(0);
     if revoked > 0 {

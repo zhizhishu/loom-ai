@@ -223,6 +223,24 @@ impl Call {
     fn spent(&self) -> bool {
         Instant::now() >= self.work
     }
+
+    /// Pair this operation's deadline with the epoch fence that admitted it.
+    fn admit(self, cancel: &AtomicU64, epoch: u64) -> Admission<'_> {
+        Admission {
+            cancel,
+            epoch,
+            call: self,
+        }
+    }
+}
+
+/// One admitted operation: the epoch fence it was admitted under and the single
+/// deadline shared by every phase.
+#[derive(Clone, Copy)]
+struct Admission<'a> {
+    cancel: &'a AtomicU64,
+    epoch: u64,
+    call: Call,
 }
 
 /// The trusted owner of one sidecar. Every field comes from the operator's
@@ -515,7 +533,8 @@ impl ShowerProvider {
         if cancel.load(Ordering::SeqCst) != epoch {
             return Err(ComputerCodeV1::Cancelled);
         }
-        let (link, prepared) = self.worker(cancel, epoch, call)?;
+        let admission = call.admit(cancel, epoch);
+        let (link, prepared) = self.worker(admission)?;
         if prepared {
             // The `info` that just proved this fresh sidecar *is* this
             // operation's answer: no second probe is sent, and the device is
@@ -525,17 +544,8 @@ impl ShowerProvider {
             }
         }
         // A repeat probe is bounded by what is left of the caller's own budget.
-        let budget = call.fit(self.budgets.ensure)?;
-        let reply = self.exchange(
-            &*link,
-            cancel,
-            epoch,
-            budget,
-            "info",
-            Map::new(),
-            Settle::Ready,
-            call,
-        )?;
+        let budget = admission.call.fit(self.budgets.ensure)?;
+        let reply = self.exchange(&*link, admission, budget, "info", Map::new(), Settle::Ready)?;
         let device = device_from(&reply)?;
         if let Ok(mut cached) = self.device.lock() {
             *cached = Some(device.clone());
@@ -556,13 +566,11 @@ impl ShowerProvider {
         extra.insert("maxWidth".to_owned(), json!(max_width));
         extra.insert("maxHeight".to_owned(), json!(max_height));
         let reply = self.call(
-            cancel,
-            epoch,
+            call.admit(cancel, epoch),
             self.budgets.op,
             "frame",
             extra,
             Settle::Ready,
-            call,
         )?;
         let body = reply.get("frame").ok_or(ComputerCodeV1::CaptureFailed)?;
         let (mime, bytes) = frame_bytes(body)?;
@@ -623,39 +631,33 @@ impl ShowerProvider {
         let mut extra = Map::new();
         extra.insert("input".to_owned(), normalized);
         self.call(
-            cancel,
-            epoch,
+            call.admit(cancel, epoch),
             self.budgets.op,
             "input",
             extra,
             Settle::Ready,
-            call,
         )
         .map(|_| ())
     }
 
     fn release(&self, cancel: &AtomicU64, epoch: u64, call: Call) -> Result<(), ComputerCodeV1> {
         self.call(
-            cancel,
-            epoch,
+            call.admit(cancel, epoch),
             self.budgets.op,
             "release",
             Map::new(),
             Settle::Closed,
-            call,
         )
         .map(|_| ())
     }
 
     fn call(
         &self,
-        cancel: &AtomicU64,
-        epoch: u64,
+        admission: Admission<'_>,
         budget: Duration,
         op: &str,
         extra: Map<String, Value>,
         settle: Settle,
-        call: Call,
     ) -> Result<Value, ComputerCodeV1> {
         let _gate = self
             .op
@@ -663,21 +665,21 @@ impl ShowerProvider {
             .map_err(|_| ComputerCodeV1::VirtualScreenUnavailable)?;
         // Fenced again now that the gate is held: a request that waited here
         // must not start, write or spawn for a socket that has been replaced.
-        if cancel.load(Ordering::SeqCst) != epoch {
+        if admission.cancel.load(Ordering::SeqCst) != admission.epoch {
             return Err(ComputerCodeV1::Cancelled);
         }
         // Waiting for this gate, and everything before it, is charged to the
         // caller's own budget: a spent budget refuses here, before a write or a
         // spawn, instead of producing a late operation.
-        if call.spent() {
+        if admission.call.spent() {
             return Err(ComputerCodeV1::Timeout);
         }
-        let (link, _) = self.worker(cancel, epoch, call)?;
+        let (link, _) = self.worker(admission)?;
         // Fitted again now that the sidecar is ready: a cold start may consume most
         // of the window, and the action must never be handed a budget that outlives
         // the operation as a whole.
-        let budget = call.fit(budget)?;
-        self.exchange(&*link, cancel, epoch, budget, op, extra, settle, call)
+        let budget = admission.call.fit(budget)?;
+        self.exchange(&*link, admission, budget, op, extra, settle)
     }
 
     /// The prepared sidecar for this owner, spawning and preparing it once. The
@@ -685,9 +687,7 @@ impl ShowerProvider {
     /// the device, so no redundant probe is sent for the same operation.
     fn worker(
         &self,
-        cancel: &AtomicU64,
-        epoch: u64,
-        call: Call,
+        admission: Admission<'_>,
     ) -> Result<(Arc<dyn Transport>, bool), ComputerCodeV1> {
         let _lifecycle = self
             .lifecycle
@@ -705,20 +705,20 @@ impl ShowerProvider {
             // An exited sidecar can never answer again: reap it before a
             // replacement is prepared, so two processes never share one owner.
             self.take_worker();
-            self.close(&*link, call);
+            self.close(&*link, admission.call);
         }
         // Last check before a process exists: a replaced socket must not spawn a
         // sidecar at all, and neither may a budget that is already spent — the
         // caller stopped waiting, so nothing may start on its behalf.
-        if cancel.load(Ordering::SeqCst) != epoch {
+        if admission.cancel.load(Ordering::SeqCst) != admission.epoch {
             return Err(ComputerCodeV1::Cancelled);
         }
-        if call.spent() {
+        if admission.call.spent() {
             return Err(ComputerCodeV1::Timeout);
         }
         let link = (self.factory)(&self.launch)?;
-        if let Err(code) = self.prepare(&link, cancel, epoch, call) {
-            self.close(&*link, call);
+        if let Err(code) = self.prepare(&link, admission) {
+            self.close(&*link, admission.call);
             return Err(code);
         }
         *self
@@ -741,31 +741,25 @@ impl ShowerProvider {
     fn prepare(
         &self,
         link: &Arc<dyn Transport>,
-        cancel: &AtomicU64,
-        epoch: u64,
-        call: Call,
+        admission: Admission<'_>,
     ) -> Result<(), ComputerCodeV1> {
-        let prepare = call.fit(self.budgets.prepare)?;
+        let prepare = admission.call.fit(self.budgets.prepare)?;
         let prepared = self.exchange(
             &**link,
-            cancel,
-            epoch,
+            admission,
             prepare,
             "prepare",
             Map::new(),
             Settle::Prepared,
-            call,
         )?;
-        let ensure = call.fit(self.budgets.ensure)?;
+        let ensure = admission.call.fit(self.budgets.ensure)?;
         let info = self.exchange(
             &**link,
-            cancel,
-            epoch,
+            admission,
             ensure,
             "info",
             Map::new(),
             Settle::Ready,
-            call,
         )?;
         let device = device_from(&info).or_else(|_| device_from(&prepared))?;
         if let Ok(mut cached) = self.device.lock() {
@@ -778,13 +772,11 @@ impl ShowerProvider {
     fn exchange(
         &self,
         link: &dyn Transport,
-        cancel: &AtomicU64,
-        epoch: u64,
+        admission: Admission<'_>,
         budget: Duration,
         op: &str,
         extra: Map<String, Value>,
         settle: Settle,
-        call: Call,
     ) -> Result<Value, ComputerCodeV1> {
         let id = format!("n{}", self.ids.fetch_add(1, Ordering::SeqCst) + 1);
         let mut request = extra;
@@ -796,7 +788,7 @@ impl ShowerProvider {
         // outcome this node never learned.
         let mut confirmed = false;
         let outcome = match link.write(line) {
-            Ok(()) => self.await_reply(link, cancel, epoch, budget, &id, settle, &mut confirmed),
+            Ok(()) => self.await_reply(link, admission, budget, &id, settle, &mut confirmed),
             Err(code) => Err(code),
         };
         match outcome {
@@ -811,8 +803,8 @@ impl ShowerProvider {
             // and the close are paid for out of the operation's own budget.
             Err(code) => {
                 self.cancel(link);
-                self.await_grace(link, &id, call);
-                self.retire(link, call);
+                self.await_grace(link, &id, admission.call);
+                self.retire(link, admission.call);
                 Err(code)
             }
         }
@@ -821,8 +813,7 @@ impl ShowerProvider {
     fn await_reply(
         &self,
         link: &dyn Transport,
-        cancel: &AtomicU64,
-        epoch: u64,
+        admission: Admission<'_>,
         budget: Duration,
         id: &str,
         settle: Settle,
@@ -830,7 +821,7 @@ impl ShowerProvider {
     ) -> Result<Value, ComputerCodeV1> {
         let deadline = Instant::now() + budget;
         loop {
-            if cancel.load(Ordering::SeqCst) != epoch {
+            if admission.cancel.load(Ordering::SeqCst) != admission.epoch {
                 return Err(ComputerCodeV1::Cancelled);
             }
             if link.exited() {
@@ -1234,11 +1225,10 @@ fn read_lines(stdout: ChildStdout, sink: mpsc::SyncSender<Value>, dead: Arc<Atom
 fn read_line_capped(reader: &mut impl BufRead, cap: usize) -> Option<Vec<u8>> {
     let mut line = Vec::new();
     loop {
-        let available = match reader.fill_buf() {
-            Ok(available) if available.is_empty() => return None,
-            Ok(available) => available,
-            Err(_) => return None,
-        };
+        let available = reader.fill_buf().ok()?;
+        if available.is_empty() {
+            return None;
+        }
         let split = available.iter().position(|byte| *byte == b'\n');
         let take = split.unwrap_or(available.len());
         if line.len() + take > cap {
@@ -1541,10 +1531,10 @@ mod tests {
     fn wait_for_op(sidecar: &Arc<MockSidecar>, op: &str) -> Arc<testing::MockLink> {
         let started = Instant::now();
         loop {
-            if let Some(link) = sidecar.current() {
-                if link.ops().iter().any(|sent| sent == op) {
-                    return link;
-                }
+            if let Some(link) = sidecar.current()
+                && link.ops().iter().any(|sent| sent == op)
+            {
+                return link;
             }
             assert!(started.elapsed() < Duration::from_secs(10), "no {op} sent");
             std::thread::sleep(Duration::from_millis(5));

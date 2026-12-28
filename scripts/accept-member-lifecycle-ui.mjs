@@ -5,6 +5,8 @@ import { basename, join, resolve } from 'node:path'
 import { spawn } from 'node:child_process'
 import { seedCompletedOnboardingForAcceptance } from './lib/dev-desktop.mjs'
 import { appExecutablePath, resolvePackageGeneration } from './lib/package-generation.mjs'
+import { evaluate, waitForTarget } from './lib/cdp-ui.mjs'
+import { runProcess } from './lib/run-process.mjs'
 
 const root = resolve(import.meta.dirname, '..')
 const appPath = resolve(
@@ -2242,20 +2244,6 @@ async function capture(cdp, path) {
   await writeFile(path, Buffer.from(result.result.data, 'base64'))
 }
 
-async function evaluate(cdp, expression, awaitPromise = false) {
-  const response = await cdp.send('Runtime.evaluate', {
-    expression,
-    awaitPromise,
-    returnByValue: true
-  })
-  if (response.result?.exceptionDetails) {
-    throw new Error(response.result.exceptionDetails.exception?.description
-      ?? response.result.exceptionDetails.text
-      ?? `Evaluation failed: ${expression}`)
-  }
-  return response.result?.result?.value
-}
-
 async function waitForSelector(cdp, selector, timeoutMs = 10_000) {
   await waitForExpression(
     cdp,
@@ -2277,22 +2265,6 @@ async function waitForExpression(cdp, expression, timeoutMs = 10_000) {
   }
   if (await evaluate(cdp, expression)) return
   throw new Error(`Expression did not become true within ${timeoutMs}ms: ${expression}`)
-}
-
-async function waitForTarget(port, stderr) {
-  const startedAt = Date.now()
-  while (Date.now() - startedAt < 20_000) {
-    try {
-      const targets = await fetch(`http://127.0.0.1:${port}/json`)
-        .then((response) => response.json())
-      const target = targets.find((candidate) => candidate.type === 'page')
-      if (target) return target
-    } catch {
-      // Electron is still starting.
-    }
-    await wait(150)
-  }
-  throw new Error(`Electron DevTools target did not appear. ${stderr.join('')}`)
 }
 
 async function connectCdp(url, stderr = []) {
@@ -2370,26 +2342,6 @@ async function historicalProfile(databasePath, agentId) {
   const [profile] = JSON.parse(output)
   assert(profile, `Historical Profile ${agentId} was not retained`)
   return profile
-}
-
-function runProcess(command, args) {
-  return new Promise((resolveRun, rejectRun) => {
-    const child = spawn(command, args, {
-      cwd: root,
-      stdio: ['ignore', 'pipe', 'pipe']
-    })
-    const stdout = []
-    const stderr = []
-    child.stdout.on('data', (chunk) => stdout.push(String(chunk)))
-    child.stderr.on('data', (chunk) => stderr.push(String(chunk)))
-    child.once('error', rejectRun)
-    child.once('close', (code, signal) => {
-      if (code === 0) resolveRun(stdout.join(''))
-      else rejectRun(
-        new Error(`${command} exited with ${code ?? signal}: ${stderr.join('')}`)
-      )
-    })
-  })
 }
 
 function assert(condition, message) {

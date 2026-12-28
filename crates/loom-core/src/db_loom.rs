@@ -418,27 +418,6 @@ mod tests {
             .to_string()
     }
 
-    fn projection_version(database: &Database) -> i64 {
-        database
-            .connection()
-            .query_row(
-                "SELECT projection_schema_version FROM loom_data_contract WHERE singleton=1",
-                [],
-                |row| row.get(0),
-            )
-            .unwrap()
-    }
-
-    fn migration_receipts(database: &Database, version: i64) -> i64 {
-        database
-            .connection()
-            .query_row(
-                "SELECT COUNT(*) FROM schema_migration WHERE version=?1",
-                [version],
-                |row| row.get(0),
-            )
-            .unwrap()
-    }
     #[test]
     fn candidate_schema_guards_close_verdict_sets_and_freeze_recorded_deliveries() {
         let mut database = crate::test_support::seeded_runtime_database_owned();

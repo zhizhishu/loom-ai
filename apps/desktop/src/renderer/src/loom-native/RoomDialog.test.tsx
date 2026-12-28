@@ -3,7 +3,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { BusinessEnvironment } from '../business-environment'
-import type { ThreadSnapshot } from './types'
+import type { AgentProfile, ThreadSnapshot } from './types'
 import { RoomMembersDialog } from './RoomDialog'
 
 ;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -21,7 +21,7 @@ afterEach(async () => {
   host.remove()
 })
 
-async function renderRoom(ids = ['a', 'b'], cloudPeople?: unknown) {
+async function renderRoom(ids = ['a', 'b'], cloudPeople?: unknown, agents: AgentProfile[] = []) {
   const snapshot = {
     thread: { id: 't', title: '茶话会', version: 8, defaultLeadAgentId: 'a', membershipGeneration: 2 },
     members: ids.map(agentId => ({ agentId, displayName: agentId.toUpperCase(), membershipStatus: 'active', profilePresence: 'present' }))
@@ -48,7 +48,7 @@ async function renderRoom(ids = ['a', 'b'], cloudPeople?: unknown) {
     onRefresh: vi.fn(async () => {}), onDeleteRoom: vi.fn(async (_threadId: string, _version: number) => {})
   }
   await act(async () => {
-    root.render(<RoomMembersDialog open theme="night" environment={environment} agents={[]} snapshot={snapshot} {...handlers}/>)
+    root.render(<RoomMembersDialog open theme="night" environment={environment} agents={agents} snapshot={snapshot} {...handlers}/>)
   })
   return { request, ...handlers }
 }
@@ -62,6 +62,19 @@ function button(label: string, container = '.ln-room-dialog') {
 const click = async (el: HTMLElement) => { await act(async () => { el.click() }) }
 
 describe('RoomMembersDialog', () => {
+  it('displays legacy DSH pairs by model name without changing the saved route', async () => {
+    const model = { mode: 'explicit', modelId: '["provider","org/flash"]', options: {} }
+    const agents = [
+      { agentId: 'a', runtimeConfiguration: { adapterKind: 'deepseek-harness', model } },
+      { agentId: 'b', runtimeConfiguration: { adapterKind: 'pi', model: { mode: 'runtime_default' } } }
+    ] as unknown as AgentProfile[]
+    await renderRoom(['a', 'b'], undefined, agents)
+    const labels = document.querySelectorAll('.ln-member-runtime-line small')
+    expect(Array.from(labels, label => label.textContent)).toEqual(['flash', '引擎默认'])
+    expect(labels[0].getAttribute('title')).toBe('flash')
+    expect(model.modelId).toBe('["provider","org/flash"]')
+  })
+
   it('names the successor before issuing either command and hands over on one confirmation', async () => {
     const { request, onRefresh } = await renderRoom()
     await click(button('移出'))

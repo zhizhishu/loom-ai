@@ -1,8 +1,7 @@
 @layer components {
 /* Workspace-native review surfaces. All selectors stay within these components. */
-.ln-permission-wrap { position: relative; display: inline-flex; flex: none; max-width: 100%; }
 .ln-permission-chip { white-space: nowrap; flex: none; }
-.ln-permission-chip,
+.ln-composer-picker.is-model { user-select: none; -webkit-touch-callout: none; touch-action: manipulation; }
 .ln-review-actions button, .ln-review-toolbar .ln-batch-reject,
 .ln-review-dock .ln-batch-reject, .ln-review-toolbar .ln-batch-approve,
 .ln-review-dock .ln-batch-approve {
@@ -11,7 +10,7 @@
   background: var(--ln-card); color: var(--ln-text); font: inherit; font-size: 12px;
   font-weight: 600; line-height: 1.4; cursor: pointer; transition: background .15s, transform .15s;
 }
-.ln-permission-wrap .ln-permission-chip[data-mode=full], .ln-review-actions button.is-primary,
+.ln-review-actions button.is-primary,
 .ln-review-dock .ln-batch-approve, .ln-review-toolbar .ln-batch-approve {
   background: #235bcb; border-color: transparent; color: white;
 }
@@ -20,16 +19,6 @@
 .ln-review-risk[data-risk="moderate"] { background: color-mix(in srgb, #d97706 14%, var(--ln-bg)); color: color-mix(in srgb, #b45309 80%, var(--ln-text)); }
 .ln-review-risk[data-risk="safe"] { background: color-mix(in srgb, #059669 13%, var(--ln-bg)); color: color-mix(in srgb, #047857 80%, var(--ln-text)); }
 .ln-review-item[data-risk="sensitive"] { border-color: color-mix(in srgb, #e11d48 34%, var(--ln-line)); }
-.ln-permission-wrap .ln-permission-chip[data-mode=error] { border-style: dashed; }
-.ln-permission-dot { width: 7px; height: 7px; border-radius: 50%; background: #acf9cc; box-shadow: 0 0 0 3px #ffffff24; }
-.ln-permission-wrap [aria-busy=true] svg { animation: ln-review-turn 1.2s linear infinite; }
-.ln-permission-confirm {
-  position: absolute; z-index: 15; inset: auto auto calc(100% + 8px) 0; width: min(290px, 75vw);
-  display: grid; gap: .6rem; padding: .9rem; border: 1px solid var(--ln-line);
-  border-radius: 16px; box-shadow: 0 6px 32px #10182324; background: var(--ln-bg); color: var(--ln-text);
-  font-size: 13px; white-space: normal; overflow-wrap: anywhere;
-}
-.ln-permission-confirm > span:not(.ln-review-actions) { color: var(--ln-muted); }
 .ln-review-dock {
   container-type: inline-size; display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; width: 100%; min-width: 0; box-sizing: border-box;
   margin-block: .4rem; padding: .42rem .55rem; border-radius: 17px;
@@ -92,24 +81,21 @@
 [data-theme="day"] :is(.ln-review-dock,.ln-review-toolbar) .ln-batch-reject,
 [data-theme="day"] .ln-review-item .ln-review-actions button:not(.is-primary) { color: #273345; border: 1px solid #65758a; background: #fff; }
 .ln-review-grant-error { font-size: 12px; color: var(--ln-muted); }
-.ln-review-confirm { display: grid; gap: .4rem; padding: .7rem; background: var(--ln-card); border-radius: 12px; font-size: 13px; }
 .ln-review-clear { padding: 1rem .1rem; color: var(--ln-muted); }
-:is(.ln-permission-wrap, .ln-review-dock, .ln-review-drawer) button:disabled { opacity: .57; cursor: default; }
-:is(.ln-permission-wrap, .ln-review-dock, .ln-review-drawer) button:focus-visible { outline: 2px solid var(--ln-focus); outline-offset: 2px; }
-.ln-review-actions button:enabled:active, .ln-permission-chip:enabled:active { transform: translateY(1px); }
+:is(.ln-review-dock, .ln-review-drawer) button:disabled { opacity: .57; cursor: default; }
+:is(.ln-review-dock, .ln-review-drawer) button:focus-visible { outline: 2px solid var(--ln-focus); outline-offset: 2px; }
+.ln-review-actions button:enabled:active { transform: translateY(1px); }
 @container (max-width: 420px) {
   .ln-review-dock .ln-review-open { flex-basis: 100%; }
   .ln-review-dock-actions { margin-inline-start: auto; }
 }
 @media (max-width: 620px) {
-  .ln-permission-chip { min-height: 44px; }
   .ln-review-drawer { padding: .7rem; }
   .ln-review-item { padding: .75rem; }
 }
 @keyframes ln-review-rise { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: translateY(0); } }
-@keyframes ln-review-turn { to { transform: rotate(1turn); } }
 @media (prefers-reduced-motion: reduce) {
-  .ln-review-dock, .ln-permission-wrap [aria-busy=true] svg { animation: none; }
-  :is(.ln-permission-wrap, .ln-review-dock, .ln-review-drawer) button { transition: none; }
+  .ln-review-dock { animation: none; }
+  :is(.ln-review-dock, .ln-review-drawer) button { transition: none; }
 }
 }

@@ -4393,7 +4393,7 @@ mod slow_tests {
     fn structured_draft_save_uses_exact_monotonic_revisions() {
         let directory =
             std::env::temp_dir().join(format!("loom-draft-revision-test-{}", Uuid::new_v4()));
-        let mut database = Database::open(&directory).unwrap();
+        let mut database = crate::test_support::fresh_schema_database_at(&directory);
         let camp_id = "loomcamp_01h47kvsy5fk1shh6w1g60eecf";
         insert_test_camp(&database, camp_id);
         let store = ThreadAttachmentStore::new(&directory);
@@ -4436,7 +4436,7 @@ mod slow_tests {
             )
             .unwrap();
         assert_eq!(second.revision, 2);
-        database
+        let updated = database
             .connection()
             .execute(
                 r#"
@@ -4448,6 +4448,7 @@ mod slow_tests {
                 [],
             )
             .unwrap();
+        assert_eq!(updated, 1);
         let renamed = store.load_draft(&database, camp_id).unwrap();
         assert_eq!(renamed.body, "让@Test Beta（已改名）");
         assert_eq!(renamed.revision, second.revision);
@@ -4559,7 +4560,7 @@ mod slow_tests {
     fn reply_mutations_keep_reference_and_recipient_resolution_in_one_exact_draft() {
         let directory =
             std::env::temp_dir().join(format!("loom-draft-reply-test-{}", Uuid::new_v4()));
-        let mut database = Database::open(&directory).unwrap();
+        let mut database = crate::test_support::fresh_schema_database_at(&directory);
         let camp_id = "loomcamp_01h47kvsy5fk1shh6w1g60eecf";
         insert_test_camp(&database, camp_id);
         insert_test_member(&database, camp_id, "agent_2");
@@ -4745,7 +4746,7 @@ mod slow_tests {
             "loom-draft-unavailable-reply-test-{}",
             Uuid::new_v4()
         ));
-        let mut database = Database::open(&directory).unwrap();
+        let mut database = crate::test_support::fresh_schema_database_at(&directory);
         let camp_id = "loomcamp_01h47kvsy5fk1shh6w1g60eecf";
         insert_test_camp(&database, camp_id);
         insert_test_member(&database, camp_id, "agent_2");
@@ -4797,7 +4798,7 @@ mod slow_tests {
             "loom-draft-continuation-source-test-{}",
             Uuid::new_v4()
         ));
-        let database = Database::open(&directory).unwrap();
+        let database = crate::test_support::fresh_schema_database_at(&directory);
         let camp_id = "loomcamp_01h47kvsy5fk1shh6w1g60eecf";
         insert_test_camp(&database, camp_id);
         insert_test_member(&database, camp_id, "agent_1");
@@ -4886,7 +4887,7 @@ mod slow_tests {
             "loom-draft-continuation-dismiss-test-{}",
             Uuid::new_v4()
         ));
-        let mut database = Database::open(&directory).unwrap();
+        let mut database = crate::test_support::fresh_schema_database_at(&directory);
         let camp_id = "loomcamp_01h47kvsy5fk1shh6w1g60eecf";
         insert_test_camp(&database, camp_id);
         insert_test_member(&database, camp_id, "agent_1");
@@ -4949,7 +4950,7 @@ mod slow_tests {
             "loom-draft-continuation-repair-test-{}",
             Uuid::new_v4()
         ));
-        let mut database = Database::open(&directory).unwrap();
+        let mut database = crate::test_support::fresh_schema_database_at(&directory);
         let camp_id = "loomcamp_01h47kvsy5fk1shh6w1g60eecf";
         insert_test_camp(&database, camp_id);
         insert_test_member(&database, camp_id, "agent_1");
@@ -5010,7 +5011,7 @@ mod slow_tests {
             "loom-draft-source-attachment-continuation-repair-test-{}",
             Uuid::new_v4()
         ));
-        let mut database = Database::open(&directory).unwrap();
+        let mut database = crate::test_support::fresh_schema_database_at(&directory);
         let camp_id = "loomcamp_01h47kvsy5fk1shh6w1g60eecf";
         insert_test_camp(&database, camp_id);
         insert_test_member(&database, camp_id, "agent_1");
@@ -5089,7 +5090,7 @@ mod slow_tests {
             "loom-draft-continuation-blank-unavailable-test-{}",
             Uuid::new_v4()
         ));
-        let mut database = Database::open(&directory).unwrap();
+        let mut database = crate::test_support::fresh_schema_database_at(&directory);
         let camp_id = "loomcamp_01h47kvsy5fk1shh6w1g60eecf";
         insert_test_camp(&database, camp_id);
         insert_test_member(&database, camp_id, "agent_1");
@@ -5159,7 +5160,7 @@ mod slow_tests {
             "loom-draft-continuation-reply-priority-test-{}",
             Uuid::new_v4()
         ));
-        let mut database = Database::open(&directory).unwrap();
+        let mut database = crate::test_support::fresh_schema_database_at(&directory);
         let camp_id = "loomcamp_01h47kvsy5fk1shh6w1g60eecf";
         insert_test_camp(&database, camp_id);
         insert_test_member(&database, camp_id, "agent_1");

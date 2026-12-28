@@ -682,7 +682,7 @@ mod tests {
         let entry = open_snapshot_entry(&root, &receipt.snapshot_id, "a.txt").unwrap();
         assert_eq!(entry.sha256.len(), 64);
         assert_eq!(entry.byte_size, 4);
-        fs::remove_dir_all(&root).unwrap();
+        crate::camp_attachment::remove_managed_attachment_tree(&root).unwrap();
     }
 
     #[cfg(unix)]

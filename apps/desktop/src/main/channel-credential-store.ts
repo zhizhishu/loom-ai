@@ -185,6 +185,12 @@ function requireApplied(result: StoredCommandResult): void {
   if (result.status !== 'applied') throw new Error('channel_storage_command_not_applied')
 }
 
+export function sessionRevisionFrom(result: StoredCommandResult): number {
+  const revision = asPositiveInteger(asRecord(result.payload)?.sessionRevision)
+  if (revision === null) throw new Error('channel_developer_session_response_invalid')
+  return revision
+}
+
 function parsePublishedCredentials(value: unknown): readonly PublishedChannelCredential[] {
   if (!Array.isArray(value)) throw new Error('channel_credential_response_invalid')
   const seen = new Set<string>()

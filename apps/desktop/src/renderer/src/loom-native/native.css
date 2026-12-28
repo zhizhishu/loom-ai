@@ -341,7 +341,7 @@
 .ln-group-avatar>.ln-avatar{border-radius:50%;box-shadow:0 0 0 1.5px var(--ln-bg)}
 .ln-group-avatar>.ln-avatar+.ln-avatar{margin-left:calc(var(--ln-avatar-size,23px)*-.34)}
 
-/* 群里的说话对象是 @ 出来的，不需要收件人下拉；只留一行说明。 */
+/* Transient composer notices, not a permanent list of group members. */
 .ln-composer-hint{margin:0 0 4px;padding:0 2px;font-size:11px;color:var(--ln-muted)}
 .ln-composer-hint strong{font-weight:600}
 
@@ -384,9 +384,6 @@ a.ln-openui-chip{color:var(--ln-blue);text-decoration:underline;text-underline-o
   /* 窄屏下 markdown 表格/代码只在自己的框里左右滚动。 */
   .ln-markdown table,.ln-markdown pre{max-width:100%}
   .ln-identity-pill{flex:0 1 auto;min-width:0;padding-right:8px}
-  /* 准备清单是覆盖层：手机上封顶高度，且抽屉打开时整块让位，不穿过半透明侧栏。 */
-  .ln-setup-checklist{width:calc(100% - 24px);top:8px;max-height:min(60dvh,420px);overflow:auto}
-  .ln-frame:has(.ln-sidebar) .ln-setup-checklist,.ln-frame:has(.ln-inspector) .ln-setup-checklist{display:none}
 }
 
 @media(max-width:520px){.ln-message{gap:6px}.ln-message-avatar{width:24px;height:24px;flex-basis:24px}.ln-message-body{max-width:calc(100% - 30px)}.ln-message.is-group-start .ln-message-actions,.ln-message.is-group-middle .ln-message-actions{left:30px}.ln-message.is-user.is-group-start .ln-message-actions,.ln-message.is-user.is-group-middle .ln-message-actions{right:30px}.ln-empty-starters{grid-template-columns:1fr}.ln-send-error{position:absolute;z-index:8;left:9px;right:9px;bottom:calc(100% - 4px);max-height:38dvh;overflow:auto;margin-bottom:0!important;box-shadow:0 4px 18px #0002}}

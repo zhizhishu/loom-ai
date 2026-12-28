@@ -1,6 +1,5 @@
 use std::{
     collections::{HashMap, VecDeque},
-    ffi::OsString,
     fs::{self, OpenOptions},
     io::Write,
     path::{Path, PathBuf},
@@ -932,12 +931,19 @@ pub(crate) fn bundled_cli_executable() -> Result<PathBuf> {
         .context("loom-core executable has no parent directory")?;
     // The bundled Agent CLI ships beside the Core as the `loom` program. Its
     // `--version` first field stays the frozen `loom` contract token.
-    let name: OsString = if cfg!(windows) {
-        "loom.exe".into()
-    } else {
-        "loom".into()
-    };
-    Ok(directory.join(name))
+    let name = if cfg!(windows) { "loom.exe" } else { "loom" };
+    let sibling = directory.join(name);
+    // Cargo puts the test executable under a hashed build directory. The CLI
+    // regression builds the actual binary in the workspace's debug profile.
+    #[cfg(all(test, target_os = "linux", feature = "slow-tests"))]
+    if !sibling.is_file() {
+        return Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/debug")
+            .join(name)
+            .canonicalize()
+            .context("build the workspace loom CLI before running Linux integration tests");
+    }
+    Ok(sibling)
 }
 
 pub(crate) struct BuiltinToolDiscovery {

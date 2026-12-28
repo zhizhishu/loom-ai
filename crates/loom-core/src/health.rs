@@ -346,6 +346,12 @@ pub fn catalog_refresh_evidence_current(
         && snapshot.stale_at.is_none()
         && snapshot.last_successful_probe_at.is_some()
         && loom_core::agent_runtime_adapter::validate_machine_ready_snapshot(kind, snapshot).is_ok()
+        // Legacy Hermes snapshots used a managed prompt instead of the first payload.
+        && (kind != AdapterKind::HermesCli
+            || !snapshot
+                .capabilities
+                .iter()
+                .any(|c| c == "context.charter.managed_system_prompt"))
         && (kind != AdapterKind::ZcodeApp
             || loom_core::zcode::supported_version(snapshot.reported_version.as_deref()))
         && required
@@ -3406,12 +3412,10 @@ fn command_candidate_names(command: &str) -> Vec<OsString> {
 
 #[cfg(test)]
 pub fn find_codex() -> Option<PathBuf> {
-    for environment_key in ["LOOM_CODEX_BIN"] {
-        if let Some(path) = env::var_os(environment_key).map(PathBuf::from)
-            && path.is_file()
-        {
-            return Some(path);
-        }
+    if let Some(path) = env::var_os("LOOM_CODEX_BIN").map(PathBuf::from)
+        && path.is_file()
+    {
+        return Some(path);
     }
 
     if let Some(paths) = env::var_os("PATH") {

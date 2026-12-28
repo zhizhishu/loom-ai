@@ -25,6 +25,7 @@ import { packagedCorePath, stagedCorePath } from './lib/core-binary-paths.mjs'
 import { appExecutablePath, resolvePackageGeneration } from './lib/package-generation.mjs'
 import { hostSidecarTargetKey } from './lib/sidecar-targets.mjs'
 import { coreDataDirectoryArguments } from './lib/runtime-camp-files-root.mjs'
+import { clickWithPointer, evaluate, waitForTarget } from './lib/cdp-ui.mjs'
 
 const root = resolve(import.meta.dirname, '..')
 // The default is the current packaged App. The program names of the App that is
@@ -450,21 +451,6 @@ async function assertNotificationPreferenceRecovery(cdp) {
   15_000, true)
 }
 
-/** 真实指针点击：先移入再按下/抬起，Radix 菜单这类靠 pointerdown 开合的原生控件才会响应。 */
-async function clickWithPointer(cdp, expression, description) {
-  const point = await evaluate(cdp, `(() => {
-    const node = ${expression}
-    if (!node || node.disabled) return null
-    const box = node.getBoundingClientRect()
-    if (box.width <= 0 || box.height <= 0) return null
-    return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
-  })()`)
-  assert(point, `Could not find ${description}`)
-  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: point.x, y: point.y })
-  await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: point.x, y: point.y, button: 'left', clickCount: 1 })
-  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: point.x, y: point.y, button: 'left', clickCount: 1 })
-}
-
 async function request(cdp, method, params = {}) {
   return evaluate(cdp,
     `window.loom.request(${JSON.stringify(method)}, ${JSON.stringify(params)})`, true)
@@ -678,20 +664,6 @@ async function capture(cdp, path) {
   await writeFile(path, Buffer.from(result.result.data, 'base64'))
 }
 
-async function evaluate(cdp, expression, awaitPromise = false) {
-  const response = await cdp.send('Runtime.evaluate', {
-    expression,
-    awaitPromise,
-    returnByValue: true
-  })
-  if (response.result?.exceptionDetails) {
-    throw new Error(response.result.exceptionDetails.exception?.description
-      ?? response.result.exceptionDetails.text
-      ?? `Evaluation failed: ${expression}`)
-  }
-  return response.result?.result?.value
-}
-
 async function waitForSelector(cdp, selector, timeoutMs = 10_000) {
   await waitForExpression(cdp, `Boolean(document.querySelector(${JSON.stringify(selector)}))`, timeoutMs)
 }
@@ -704,21 +676,6 @@ async function waitForExpression(cdp, expression, timeoutMs = 10_000, awaitPromi
   }
   if (await evaluate(cdp, expression, awaitPromise)) return
   throw new Error(`Expression did not become true within ${timeoutMs}ms: ${expression}`)
-}
-
-async function waitForTarget(port, stderr) {
-  const startedAt = Date.now()
-  while (Date.now() - startedAt < 20_000) {
-    try {
-      const targets = await fetch(`http://127.0.0.1:${port}/json`).then((response) => response.json())
-      const target = targets.find((candidate) => candidate.type === 'page')
-      if (target) return target
-    } catch {
-      // Electron is still starting.
-    }
-    await wait(150)
-  }
-  throw new Error(`Electron DevTools target did not appear. ${stderr.join('')}`)
 }
 
 async function connectCdp(url) {

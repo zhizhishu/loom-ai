@@ -95,7 +95,7 @@ export function createComputerFramePump(options: {
 
 /** A user-consented live Host view. Capture and input are separate grants.
  * No automatic reacquisition, invisible heartbeat, credential or screenshot storage. */
-export function ComputerPanel({ port, client, agent = null, theme = 'day', scopes, retryDiscovery, openSettings, onAvailabilityChange }: { port?: ComputerPort; client?: ThreadClient; agent?: AgentProfile | null; theme?: 'day' | 'night'; scopes?: readonly ComputerShareScope[]; retryDiscovery?: () => void | Promise<void>; openSettings?: () => void; onAvailabilityChange?: (ready: boolean) => void }) {
+export function ComputerPanel({ port, client, agent = null, theme = 'day', scopes, retryDiscovery, openSettings, onAvailabilityChange, allowModeChange }: { allowModeChange?: boolean; port?: ComputerPort; client?: ThreadClient; agent?: AgentProfile | null; theme?: 'day' | 'night'; scopes?: readonly ComputerShareScope[]; retryDiscovery?: () => void | Promise<void>; openSettings?: () => void; onAvailabilityChange?: (ready: boolean) => void }) {
   const [status, setStatus] = useState<ComputerStatus | null>(null)
   const [view, setView] = useState<ComputerView | null>(null)
   const [control, setControl] = useState<ComputerControl | null>(null)
@@ -104,7 +104,7 @@ export function ComputerPanel({ port, client, agent = null, theme = 'day', scope
   const [busy, setBusy] = useState(false)
   const [statusCheckFailed, setStatusCheckFailed] = useState(false)
   const [text, setText] = useState('')
-  const [agentApprovals, setAgentApprovals] = useState<ComputerAgentApproval[]>([])
+  const [pendingApproval, setPendingApproval] = useState<ComputerAgentApproval | null>(null)
   const [tick, setTick] = useState(Date.now())
   const viewRef = useRef<ComputerView | null>(null)
   const controlRef = useRef<ComputerControl | null>(null)
@@ -285,24 +285,10 @@ export function ComputerPanel({ port, client, agent = null, theme = 'day', scope
     target.addEventListener('wheel', wheel, { passive: false })
     return () => target.removeEventListener('wheel', wheel)
   }, [control?.controlId, frame?.bounds.x, frame?.bounds.y, frame?.bounds.width, frame?.bounds.height, send])
-  useEffect(() => {
-    if (!port?.agents?.approvalsList || !agent) { setAgentApprovals([]); return }
-    let cancelled = false
-    const load = async () => {
-      try {
-        const result = await port.agents!.approvalsList!(agent.agentId)
-        if (!cancelled) setAgentApprovals(result.items.filter(item => item.assistantId === agent.agentId && item.status === 'pending'))
-      } catch { if (!cancelled) setAgentApprovals([]) }
-    }
-    void load()
-    const timer = setInterval(() => { void load() }, 1000)
-    return () => { cancelled = true; clearInterval(timer) }
-  }, [port?.agents, agent?.agentId])
   const seconds = control ? Math.max(0, Math.ceil((control.totalDeadline - tick - clockSkew.current) / 1000)) : 0
   // Server capture time mapped to the local clock; a Host that sends no timestamp still
   // gets an honest age from the moment the frame reached this window.
   const frameAgeSeconds = frame ? Math.max(0, Math.floor((tick - (frame.capturedAt > 0 ? frame.capturedAt - clockSkew.current : frame.receivedAt)) / 1000)) : 0
-  const pendingApproval = agentApprovals[0]
   const rawRect = pendingApproval?.rect ?? (pendingApproval?.x != null && pendingApproval.y != null ? { x: pendingApproval.x - 16, y: pendingApproval.y - 16, w: 32, h: 32 } : null)
   const targetRect = frame && rawRect && frame.bounds.width > 0 && frame.bounds.height > 0 ? {
     x: ((rawRect.x - frame.bounds.x) / frame.bounds.width) * 100,
@@ -340,6 +326,7 @@ export function ComputerPanel({ port, client, agent = null, theme = 'day', scope
     <div className="ln-computer-actions">{!view ? <button type="button" className="ln-action is-primary" disabled={busy || !port || !access.view || !status?.ready || !status.device} onClick={() => { void beginView() }}>{uiAttribute("允许本次查看屏幕")}</button> : <><button type="button" className="ln-action" onClick={() => { void stop() }}>{uiAttribute("断开画面")}</button>{control ? <button type="button" className="ln-action is-danger" onClick={() => { void dropControl() }}>{uiAttribute("交还助手 · {0}秒", seconds)}</button> : access.control ? <button type="button" className="ln-action is-primary" disabled={busy || !frame} onClick={() => { void acquire() }}>{uiAttribute("接管电脑")}</button> : <button type="button" className="ln-action" disabled aria-disabled="true">{copy.takeoverReadOnly}</button>}</>}</div>
     {control && <div className="ln-computer-inputs"><p>{uiAttribute("点击画面后可打字。按 Esc 交还助手；离开页面或五分钟后自动停止。")}</p><div className="ln-computer-keys">{[['Enter','enter'],['Tab','tab'],['Esc','escape'],['⌫','backspace'],['↑','up'],['↓','down']].map(([label,key]) => <button key={key} type="button" className="ln-action" onClick={() => send({ kind: 'key', key: key! })}>{label}</button>)}</div><form onSubmit={event => { event.preventDefault(); if (text.trim()) { send({ kind: 'text', text }); setText('') } }}><input value={text} onChange={event => setText(event.target.value)} maxLength={2048} placeholder={uiAttribute("向电脑输入文字…")} aria-label={uiAttribute("发送到电脑的文字")} autoComplete="off"/><button type="submit" className="ln-action" disabled={!text}>{uiAttribute("输入")}</button></form></div>}
     {frame && <small className="ln-computer-footnote">{frame.width} × {frame.height} · {view?.platform} · {computerFrameAgeText(interfaceLanguage === 'en', frameAgeSeconds)} {uiAttribute("· 查看授权仅限本次连接")}</small>}
-    {client && access.agent && <ComputerAgentAccess key={agent?.agentId} port={port?.agents} client={client} agent={agent} device={status?.device ?? null} theme={theme}/>}
+    {client && access.agent && <ComputerAgentAccess key={agent?.agentId} allowModeChange={allowModeChange} port={port?.agents}
+      client={client} agent={agent} device={status?.device ?? null} nodeId={status?.nodeId} onTarget={setPendingApproval} theme={theme}/>}
   </section>
 }

@@ -1,6 +1,7 @@
 use anyhow::{Context, Result};
 use rusqlite::{Connection, Transaction, params};
 use serde::Serialize;
+#[cfg(all(test, feature = "slow-tests"))]
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
@@ -17,6 +18,7 @@ pub struct ContextIndexRebuild {
     pub mention_count: usize,
 }
 
+#[cfg(all(test, feature = "slow-tests"))]
 pub(crate) fn camp_message_content_digest(body: &str) -> String {
     format!("sha256:{:x}", Sha256::digest(body.as_bytes()))
 }
@@ -164,8 +166,8 @@ mod slow_tests {
     use super::*;
     use crate::{
         collaboration::{
-            AddThreadMemberCommand, CollaborationService, CreateTaskCommand, CreateThreadCommand,
-            TestThreadMessageAddress, TestThreadMessageCommand,
+            CollaborationService, CreateTaskCommand, CreateThreadCommand, TestThreadMessageAddress,
+            TestThreadMessageCommand,
         },
         command::{ActorRef, CommandEnvelope, CommandResultStatus},
     };
@@ -188,7 +190,8 @@ mod slow_tests {
     fn rebuilt_index_matches_incremental_references_mentions_and_live_fts() {
         let directory =
             std::env::temp_dir().join(format!("loom-context-index-test-{}", Uuid::new_v4()));
-        let mut database = Database::open(&directory).unwrap();
+        let mut database = crate::test_support::fresh_schema_database_at(&directory);
+        crate::task_capability::set(database.connection(), true).unwrap();
         let collaboration = CollaborationService::default();
         let created = collaboration
             .create_camp(
@@ -202,26 +205,11 @@ mod slow_tests {
                 ),
             )
             .unwrap();
+        assert_eq!(created.result.status, CommandResultStatus::Applied);
         let camp_id = created.result.payload["threadId"]
             .as_str()
             .unwrap()
             .to_string();
-        collaboration
-            .add_camp_member(
-                &mut database,
-                &user_envelope(
-                    "add-index-member",
-                    Some(&camp_id),
-                    AddThreadMemberCommand {
-                        camp_id: camp_id.clone(),
-                        agent_id: "agent_1".to_string(),
-                        expected_membership_generation: 1,
-                        capability_overrides: json!({}),
-                        source: None,
-                    },
-                ),
-            )
-            .unwrap();
         let task = collaboration
             .create_task(
                 &mut database,
@@ -237,6 +225,7 @@ mod slow_tests {
                 ),
             )
             .unwrap();
+        assert_eq!(task.result.status, CommandResultStatus::Applied);
         let task_id = task.result.payload["taskId"].as_str().unwrap();
         let message = collaboration
             .send_test_camp_message(

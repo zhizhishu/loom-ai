@@ -11,6 +11,7 @@ import {
   coreDataDirectoryArguments,
   removeEphemeralRuntimeCampFilesRoot
 } from './lib/runtime-camp-files-root.mjs'
+import { run } from './lib/process-helpers.mjs'
 
 const root = resolve(import.meta.dirname, '..')
 const fixtureRoot = await mkdtemp(join(tmpdir(), 'loom-antigravity-runtime-smoke-'))
@@ -336,16 +337,4 @@ async function sendThreadMessage(request, threadId, agentId, body, purpose) {
 
 function isUuid(value) {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value)
-}
-
-async function run(command, args, cwd) {
-  await new Promise((resolveRun, rejectRun) => {
-    const child = spawn(command, args, { cwd, stdio: ['ignore', 'pipe', 'pipe'] })
-    const stderr = []
-    child.stderr.on('data', (chunk) => stderr.push(String(chunk)))
-    child.once('error', rejectRun)
-    child.once('close', (code) => code === 0
-      ? resolveRun()
-      : rejectRun(new Error(`${command} failed (${code}): ${stderr.join('')}`)))
-  })
 }

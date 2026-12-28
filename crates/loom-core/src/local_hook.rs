@@ -11,7 +11,8 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-pub(crate) const SCHEMA_SQL: &str = r#"
+#[cfg(test)]
+const SCHEMA_SQL: &str = r#"
 CREATE TABLE agent_run_local_hook (
     agent_run_id TEXT PRIMARY KEY REFERENCES agent_run(id) ON DELETE CASCADE,
     snapshot_json TEXT NOT NULL CHECK(json_valid(snapshot_json) AND json_type(snapshot_json)='object'),
@@ -32,35 +33,6 @@ CREATE TABLE agent_run_local_hook_event (
     PRIMARY KEY(agent_run_id,execution_epoch,native_session_id,sequence)
 );
 "#;
-
-pub(crate) fn schema_matches(connection: &Connection) -> rusqlite::Result<bool> {
-    let compact = |sql: &str| {
-        sql.chars()
-            .filter(|c| !c.is_whitespace() && *c != ';')
-            .collect::<String>()
-    };
-    for expected in SCHEMA_SQL
-        .split(';')
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        let name = expected
-            .split_whitespace()
-            .nth(2)
-            .expect("static table name");
-        let actual: Option<String> = connection
-            .query_row(
-                "SELECT sql FROM sqlite_master WHERE type='table' AND name=?1",
-                [name],
-                |r| r.get(0),
-            )
-            .optional()?;
-        if !actual.is_some_and(|sql| compact(&sql) == compact(expected)) {
-            return Ok(false);
-        }
-    }
-    Ok(true)
-}
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]

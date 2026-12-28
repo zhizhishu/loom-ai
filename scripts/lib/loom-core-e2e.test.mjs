@@ -18,6 +18,7 @@ import {
   removeEphemeralRuntimeCampFilesRoot,
   runtimeCampFilesRootForDataDirectory
 } from './runtime-camp-files-root.mjs'
+import { pidAlive } from './process-helpers.mjs'
 
 const repository = resolve(import.meta.dirname, '../..')
 // The crate keeps the name `loom-core`, but the artifacts it builds are the
@@ -1440,20 +1441,6 @@ async function stopCoreOrFail(core, when) {
   assert.equal(gone.gone, true,
     `Core must have exited ${when}, before its files are touched: ${JSON.stringify(gone)}`)
   return gone
-}
-
-// `kill(pid, 0)` is the only portable liveness probe Node exposes: ESRCH is proof of absence,
-// while EPERM means the pid exists and only the signal was refused.
-function pidAlive(pid) {
-  if (!pid) return false
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch (error) {
-    if (error?.code === 'ESRCH') return false
-    if (error?.code === 'EPERM') return true
-    throw error
-  }
 }
 
 // Windows and POSIX report a failed tree kill differently, so both branches end in a positive

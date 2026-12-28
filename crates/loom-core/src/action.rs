@@ -5429,6 +5429,16 @@ mod tests {
         }
     }
 
+    fn require_install_dependency_approval(fixture: &mut Fixture) {
+        crate::creation_preferences::execute(
+            &fixture.directory,
+            &mut fixture.database,
+            "preferences.ownerPermissions.set",
+            json!({"key": "install_dependency", "value": "ask"}),
+        )
+        .unwrap();
+    }
+
     fn prepare_envelope(
         fixture: &Fixture,
         action_id: &str,
@@ -7135,6 +7145,7 @@ mod tests {
     #[cfg(feature = "slow-tests")]
     fn expired_runtime_managed_approval_delivers_the_frozen_safe_native_response() {
         let mut fixture = fixture("allow");
+        require_install_dependency_approval(&mut fixture);
         let service = ActionSafetyService::default();
         let mut prepare =
             intercepted_prepare_envelope(&fixture, "action-expired-native", "expired-native");
@@ -7544,13 +7555,7 @@ mod tests {
     #[test]
     fn owner_command_permission_controls_runtime_managed_shell_approval() {
         let mut fixture = fixture("allow");
-        crate::creation_preferences::execute(
-            &fixture.directory,
-            &mut fixture.database,
-            "preferences.ownerPermissions.set",
-            json!({"key": "install_dependency", "value": "ask"}),
-        )
-        .unwrap();
+        require_install_dependency_approval(&mut fixture);
         let service = ActionSafetyService::default();
         let ask_prepare =
             intercepted_prepare_envelope(&fixture, "action-owner-ask", "item-owner-ask");
@@ -7671,13 +7676,7 @@ mod tests {
     #[test]
     fn intercepted_action_is_claimed_only_with_the_leased_authorization_delivery() {
         let mut fixture = fixture("ask");
-        crate::creation_preferences::execute(
-            &fixture.directory,
-            &mut fixture.database,
-            "preferences.ownerPermissions.set",
-            json!({"key": "install_dependency", "value": "ask"}),
-        )
-        .unwrap();
+        require_install_dependency_approval(&mut fixture);
         let service = ActionSafetyService::default();
         let prepare = intercepted_prepare_envelope(&fixture, "action-intercepted", "item-1");
         let prepared = service
@@ -7910,6 +7909,7 @@ mod tests {
     #[cfg(feature = "slow-tests")]
     fn cancel_requested_run_fences_new_action_effects_without_dropping_observations() {
         let mut fixture = fixture("allow");
+        require_install_dependency_approval(&mut fixture);
         let service = ActionSafetyService::default();
 
         let approval_prepare =
@@ -8308,13 +8308,7 @@ mod tests {
     #[test]
     fn restart_preserves_intercepted_approvals_and_authorization_deliveries() {
         let mut fixture = fixture("ask");
-        crate::creation_preferences::execute(
-            &fixture.directory,
-            &mut fixture.database,
-            "preferences.ownerPermissions.set",
-            json!({"key": "install_dependency", "value": "ask"}),
-        )
-        .unwrap();
+        require_install_dependency_approval(&mut fixture);
         let service = ActionSafetyService::default();
         for (action_id, item_id) in [
             ("action-awaiting-user", "item-awaiting-user"),
@@ -8501,6 +8495,7 @@ mod tests {
     #[cfg(feature = "slow-tests")]
     fn runtime_loss_closes_an_unanswered_intercepted_request_and_fails_the_run() {
         let mut fixture = fixture("ask");
+        require_install_dependency_approval(&mut fixture);
         // A native intercepted request follows accepted task input.
         crate::test_support::insert_test_runtime_input(
             &fixture.database,
@@ -8594,6 +8589,7 @@ mod tests {
     #[cfg(feature = "slow-tests")]
     fn runtime_loss_marks_a_dispatched_intercepted_action_unknown() {
         let mut fixture = fixture("allow");
+        require_install_dependency_approval(&mut fixture);
         // A native intercepted request follows accepted task input.
         crate::test_support::insert_test_runtime_input(
             &fixture.database,
@@ -8785,6 +8781,7 @@ mod tests {
     #[cfg(feature = "slow-tests")]
     fn native_request_resolution_is_the_exact_authorization_delivery_ack() {
         let mut fixture = fixture("allow");
+        require_install_dependency_approval(&mut fixture);
         let service = ActionSafetyService::default();
         let prepare =
             intercepted_prepare_envelope(&fixture, "action-request-resolved", "request-resolved");
@@ -8859,13 +8856,18 @@ mod tests {
                         expected_version: action_version,
                         lease_owner: "action-owner".to_string(),
                         lease_seconds: 30,
-                        authorization_delivery_id: Some(delivery_id),
+                        authorization_delivery_id: Some(delivery_id.clone()),
                         authorization_delivery_lease_owner: Some("delivery-owner".to_string()),
                     },
                 ),
             )
             .unwrap();
-        service
+        assert_eq!(claimed.result.status, CommandResultStatus::Accepted);
+        let attempt_id = claimed.result.payload["attemptId"].as_str().unwrap();
+        let action_epoch = claimed.result.payload["actionExecutionEpoch"]
+            .as_i64()
+            .unwrap();
+        let dispatched = service
             .mark_dispatch_started(
                 &mut fixture.database,
                 &system_envelope(
@@ -8874,18 +8876,14 @@ mod tests {
                     "runtime-adapter:codex",
                     MarkActionDispatchStartedCommand {
                         action_id: "action-request-resolved".to_string(),
-                        attempt_id: claimed.result.payload["attemptId"]
-                            .as_str()
-                            .unwrap()
-                            .to_string(),
-                        action_execution_epoch: claimed.result.payload["actionExecutionEpoch"]
-                            .as_i64()
-                            .unwrap(),
+                        attempt_id: attempt_id.to_string(),
+                        action_execution_epoch: action_epoch,
                         lease_owner: "action-owner".to_string(),
                     },
                 ),
             )
             .unwrap();
+        assert_eq!(dispatched.result.status, CommandResultStatus::Applied);
         let confirmed = service
             .confirm_runtime_request_resolved(
                 &mut fixture.database,
@@ -8903,21 +8901,51 @@ mod tests {
             )
             .unwrap();
         assert_eq!(confirmed.result.status, CommandResultStatus::Applied);
-        let state: (String, String) = fixture
-            .database
-            .connection()
-            .query_row(
-                r#"
-                SELECT runtime_delivery_checkpoint.status, agent_run.status
-                FROM runtime_delivery_checkpoint
-                JOIN agent_run ON agent_run.id = runtime_delivery_checkpoint.agent_run_id
-                WHERE runtime_delivery_checkpoint.action_id = 'action-request-resolved'
-                "#,
-                [],
-                |row| Ok((row.get(0)?, row.get(1)?)),
+        // Native resolution acknowledges authorization, not the still-running command.
+        let state = |db: &Database| -> (String, String, String) {
+            db.connection()
+                .query_row(
+                    r#"
+                    SELECT d.status, r.status, a.status
+                    FROM runtime_delivery_checkpoint d
+                    JOIN agent_run r ON r.id = d.agent_run_id
+                    JOIN action_execution a ON a.id = d.action_id
+                    WHERE d.id = ?1
+                    "#,
+                    [&delivery_id],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                )
+                .unwrap()
+        };
+        assert_eq!(
+            state(&fixture.database),
+            ("acked".into(), "waiting".into(), "executing".into())
+        );
+        let recorded = service
+            .record_result(
+                &mut fixture.database,
+                &system_envelope(
+                    "record-request-resolved",
+                    &fixture.camp_id,
+                    "runtime-adapter:codex",
+                    RecordActionResultCommand {
+                        action_id: "action-request-resolved".to_string(),
+                        attempt_id: attempt_id.to_string(),
+                        action_execution_epoch: action_epoch,
+                        outcome: ActionResultOutcome::Succeeded,
+                        result_code: "command_exit_0".to_string(),
+                        result_summary: "Intercepted command completed".to_string(),
+                        result_data: json!({ "exitCode": 0 }),
+                        effect_disposition: "complete".to_string(),
+                    },
+                ),
             )
             .unwrap();
-        assert_eq!(state, ("acked".to_string(), "running".to_string()));
+        assert_eq!(recorded.result.status, CommandResultStatus::Applied);
+        assert_eq!(
+            state(&fixture.database),
+            ("acked".into(), "running".into(), "succeeded".into())
+        );
         // The same native-resolution transaction must close an unanswered
         // request and attribute cancellation to its actual Runtime adapter.
         for component in ["runtime-adapter:codex", "runtime-adapter:claude-code-cli"] {

@@ -1176,9 +1176,7 @@ async fn execute_local_command(
     // An unconfirmed tree outranks everything: the effect may still be running.
     // With the tree confirmed, an I/O failure still leaves the outcome unknown,
     // and only then does a cancellation become the honest terminal state.
-    let terminal = if !confirmed_tree {
-        Terminal::Unknown(RpcErrorCode::UnknownOutcome)
-    } else if io_failed {
+    let terminal = if !confirmed_tree || io_failed {
         Terminal::Unknown(RpcErrorCode::UnknownOutcome)
     } else if let Some(cause) = cancellation {
         Terminal::Cancelled(cause)

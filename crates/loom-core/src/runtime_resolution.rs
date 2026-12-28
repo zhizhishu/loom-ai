@@ -20,6 +20,14 @@ impl TryFrom<&str> for PendingExecutionIntentStatus {
     type Error = anyhow::Error;
 
     fn try_from(value: &str) -> Result<Self> {
+        value.parse()
+    }
+}
+
+impl std::str::FromStr for PendingExecutionIntentStatus {
+    type Err = anyhow::Error;
+
+    fn from_str(value: &str) -> Result<Self> {
         match value {
             "pending" => Ok(Self::Pending),
             "resolving" => Ok(Self::Resolving),
@@ -417,7 +425,7 @@ fn load_intent_from_connection(
                     camp_id,
                     payload_json,
                     dispatch_digest,
-                    status: PendingExecutionIntentStatus::try_from(status.as_str())?,
+                    status: status.parse()?,
                     diagnostic_code,
                     job_id,
                     job_status,

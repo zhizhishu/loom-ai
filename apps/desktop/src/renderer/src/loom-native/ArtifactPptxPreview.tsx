@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { useViewerFullscreen } from './HtmlSandboxViewer'
+import { useViewerFullscreen } from './viewer-fullscreen'
+import './presentation-viewer.css'
 import type { InterfaceLanguage, LoomArtifactPptxPreview } from '@contracts'
 import { uiAttribute, useInterfaceLanguage } from '../interface-language'
 

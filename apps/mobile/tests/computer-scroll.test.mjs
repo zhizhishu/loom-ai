@@ -24,6 +24,7 @@ import {
   screenPoint,
   scrollDetent,
   scrollWheelEvent,
+  startScreenTouch,
   tapWithinSlop
 } from '../src/loom/computer.mjs';
 
@@ -107,6 +108,14 @@ test('a gesture that went out and came back still latches as a swipe', () => {
   assert.equal(latchSwipe(broken, { x: Number.NaN, y: 200 }), true);
 });
 
+test('a release past the tap limit and an extra finger both cancel the click', () => {
+  const first = { pageX: 40, pageY: 20, touches: [{ identifier: 1 }] };
+  const second = { ...first, touches: [...first.touches, { identifier: 2 }] };
+  assert.equal(latchSwipe(startScreenTouch(first), { x: 51, y: 20 }), true);
+  assert.equal(latchSwipe(startScreenTouch(second), { x: 40, y: 20 }), true);
+  assert.equal(latchSwipe(startScreenTouch(first), { x: 50, y: 20 }), false);
+});
+
 test('the screen sends scrolls through the shared builder and guards its own taps', () => {
   const source = fs.readFileSync(path.join(MOBILE_ROOT, 'app/computer.tsx'), 'utf8');
   // Both scroll buttons exist and go through `scroll()`, never a hand-built event.
@@ -123,7 +132,8 @@ test('the screen sends scrolls through the shared builder and guards its own tap
   assert.match(source, /onTouchStart=\{event => \{/);
   assert.match(source, /onTouchMove=\{event => \{/);
   assert.match(source, /latchSwipe\(touchRef\.current, \{ x: event\.nativeEvent\.pageX, y: event\.nativeEvent\.pageY \}\)/);
-  assert.match(source, /const swiped = touchRef\.current !== null && touchRef\.current\.swiped === true/);
+  assert.match(source, /touchRef\.current = startScreenTouch\(event\.nativeEvent\)/);
+  assert.match(source, /const swiped = latchSwipe\(touchRef\.current, \{ x: event\.nativeEvent\.pageX, y: event\.nativeEvent\.pageY \}\)/);
   assert.match(source, /if \(swiped\) return/);
   assert.doesNotMatch(source, /onPressOut=/);
   // No fake drag: this screen never sends a pointer move, and has no drag gesture at all.

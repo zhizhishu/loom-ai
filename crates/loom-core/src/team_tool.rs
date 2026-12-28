@@ -2736,16 +2736,34 @@ mod tests {
         assert!(
             authorize_member_target(fixture.database.connection(), &run, "agent_4", false).is_err()
         );
+        let file_count = || std::fs::read_dir(&tmp).unwrap().count();
+        let empty_count = file_count();
+        let absent = read(&fixture.database, "agent_2");
+        assert_eq!(
+            absent["avatar"],
+            json!({"path":null,"status":"absent","displayCrop":null})
+        );
+        assert_eq!(file_count(), empty_count);
+
+        let seed_png = execution_root.join("fixture-avatar.png");
+        image::DynamicImage::new_rgba8(8, 8)
+            .save(&seed_png)
+            .unwrap();
+        let seed = crate::member_avatar::import_managed_member_avatar(
+            &fixture.directory,
+            Uuid::new_v4(),
+            &seed_png,
+        )
+        .unwrap();
         let full_responsibilities = "😀\n\"中".repeat(2_500);
         fixture
             .database
             .connection()
             .execute(
-                "UPDATE agent_profile SET professional_responsibilities=?1 WHERE id='agent_2'",
-                [&full_responsibilities],
+                "UPDATE agent_profile SET professional_responsibilities=?1,avatar_ref=?2 WHERE id='agent_2'",
+                params![full_responsibilities, seed.avatar_ref],
             )
             .unwrap();
-        let file_count = || std::fs::read_dir(&tmp).unwrap().count();
         let before_count = file_count();
         let before = read(&fixture.database, "agent_2");
         assert_eq!(file_count(), before_count + 1, "one avatar file per read");
@@ -2775,7 +2793,10 @@ mod tests {
 
         validate_schema(&before, &member_get_output_schema()).unwrap();
         assert_eq!(before["avatar"]["status"], "available");
-        assert!(before["avatar"]["displayCrop"].is_null());
+        assert_eq!(
+            before["avatar"]["displayCrop"],
+            json!({"centerX":0.5,"centerY":0.5,"size":1.0})
+        );
         let path = std::path::Path::new(before["avatar"]["path"].as_str().unwrap());
         assert!(path.starts_with(&tmp) && path.is_file());
         std::fs::remove_file(path).unwrap();

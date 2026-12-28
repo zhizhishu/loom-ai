@@ -25,6 +25,9 @@
 //! Unix replaces the launcher process with Node (`exec`). Windows spawns Node,
 //! waits for it, and propagates its full exit code without redirecting stdio.
 
+mod node_script;
+
+use node_script::node_script_argument;
 use std::env;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -129,28 +132,6 @@ fn resolve_inside(root: &Path, relative: &str) -> Result<PathBuf, String> {
         return Err(format!("packaged DSH path escapes its root: {relative}"));
     }
     Ok(canonical)
-}
-
-/// Node's Windows main-module loader rejects the Win32 verbatim prefix even
-/// though Rust canonicalization returns it. Only translate spelling AFTER the
-/// canonical inside-root checks; never change containment or accept device paths.
-fn node_script_argument(path: &Path) -> OsString {
-    #[cfg(windows)]
-    {
-        use std::os::windows::ffi::{OsStrExt, OsStringExt};
-        let units: Vec<u16> = path.as_os_str().encode_wide().collect();
-        let prefix: Vec<u16> = r"\\?\".encode_utf16().collect();
-        let unc: Vec<u16> = r"\\?\UNC\".encode_utf16().collect();
-        if units.starts_with(&unc) {
-            let mut normal: Vec<u16> = r"\\".encode_utf16().collect();
-            normal.extend_from_slice(&units[unc.len()..]);
-            return OsString::from_wide(&normal);
-        }
-        if units.starts_with(&prefix) && units.get(5) == Some(&(b':' as u16)) {
-            return OsString::from_wide(&units[prefix.len()..]);
-        }
-    }
-    path.as_os_str().to_owned()
 }
 
 fn fail(code: u8, message: &str) -> std::process::ExitCode {

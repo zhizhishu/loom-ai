@@ -158,7 +158,7 @@ mod slow_tests {
     fn enter_returns_only_the_post_reconcile_open_projection() {
         let directory =
             std::env::temp_dir().join(format!("loom-camp-open-enter-{}", Uuid::new_v4()));
-        let mut database = Database::open(&directory).unwrap();
+        let mut database = crate::test_support::fresh_schema_database_at(&directory);
         let mut create = CreateThreadCommand::for_test_with_members(
             directory.join("workspace").to_string_lossy().to_string(),
             &["agent_1", "agent_2"],
@@ -537,7 +537,7 @@ mod slow_tests {
     fn enter_returns_pending_projection_without_default_lead_reconciliation() {
         let directory =
             std::env::temp_dir().join(format!("loom-camp-open-pending-{}", Uuid::new_v4()));
-        let mut database = Database::open(&directory).unwrap();
+        let mut database = crate::test_support::fresh_schema_database_at(&directory);
         let mut create = CreateThreadCommand::for_test_with_members(
             directory.join("workspace").to_string_lossy().to_string(),
             &["agent_1", "agent_2"],

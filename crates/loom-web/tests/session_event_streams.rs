@@ -1,19 +1,38 @@
-//! A real HTTP reconnect while the desktop's two VNC permits are already held.
+//! Real HTTP event streams: per-session eviction and device revocation.
 use loom_core::{
     application::{CoreConfig, embedded},
     runtime_discovery::RuntimeSearchEnvironment,
 };
 use loom_web::{
-    ChannelFuture, ChannelHost, ChannelRequest, WebConfig, WebServer, WebSessions, new_token,
+    ChannelFuture, ChannelHost, ChannelRequest, HOST_WEB_PROTOCOL_VERSION, WebConfig, WebServer,
+    WebSessions, new_token,
 };
-use std::{fs, sync::Arc, time::Duration};
-use tokio::time::timeout;
+use serde_json::{Value, json};
+use std::{fs, path::PathBuf, sync::Arc, time::Duration};
+use tokio::{task::JoinHandle, time::timeout};
 
 struct Personal;
 impl ChannelHost for Personal {
     fn call(&self, _: ChannelRequest) -> ChannelFuture<'_> {
         Box::pin(async { Err("unused") })
     }
+}
+
+async fn next_frame(stream: &mut reqwest::Response, pending: &mut Vec<u8>) -> String {
+    loop {
+        if let Some(end) = pending.windows(2).position(|pair| pair == b"\n\n") {
+            return String::from_utf8(pending.drain(..end + 2).collect()).unwrap();
+        }
+        let chunk = stream.chunk().await.unwrap().expect("unexpected SSE EOF");
+        pending.extend_from_slice(&chunk);
+    }
+}
+
+fn event_name(frame: &str) -> Option<&str> {
+    frame
+        .lines()
+        .find_map(|line| line.strip_prefix("event:"))
+        .map(str::trim_start)
 }
 
 async fn open(client: &reqwest::Client, url: &str, token: &str) -> reqwest::Response {
@@ -25,16 +44,13 @@ async fn open(client: &reqwest::Client, url: &str, token: &str) -> reqwest::Resp
     assert_eq!(stream.status(), 200);
     // Consume the initial resync completely so buffered headers/initial data
     // cannot masquerade as liveness after the fifth connection.
-    timeout(Duration::from_secs(5), async {
-        let mut initial = Vec::new();
-        while !initial.windows(2).any(|end| end == b"\n\n") {
-            let chunk = stream.chunk().await.unwrap().expect("missing resync");
-            initial.extend_from_slice(&chunk);
-        }
-        assert!(String::from_utf8_lossy(&initial).contains("resync"));
-    })
+    let initial = timeout(
+        Duration::from_secs(5),
+        next_frame(&mut stream, &mut Vec::new()),
+    )
     .await
     .expect("missing initial SSE frame");
+    assert_eq!(event_name(&initial), Some("resync"));
     stream
 }
 
@@ -46,8 +62,7 @@ async fn assert_live(mut stream: reqwest::Response) {
         .expect("evicted the wrong stream");
 }
 
-#[tokio::test]
-async fn fifth_stream_replaces_first_and_preserves_other_session_and_vnc_permits() {
+async fn start(sessions: Arc<WebSessions>) -> (WebServer, JoinHandle<anyhow::Result<()>>, PathBuf) {
     let root = fs::canonicalize(std::env::temp_dir())
         .unwrap()
         .join(format!("loom-event-streams-{}", uuid::Uuid::new_v4()));
@@ -71,8 +86,6 @@ async fn fifth_stream_replaces_first_and_preserves_other_session_and_vnc_permits
     .unwrap();
     let task = tokio::spawn(runner.run());
     core.wait_ready().await.unwrap();
-    let admin = new_token().unwrap();
-    let sessions = Arc::new(WebSessions::new(&admin).unwrap());
     let server = WebServer::start_with_sessions(
         core,
         WebConfig {
@@ -81,12 +94,20 @@ async fn fifth_stream_replaces_first_and_preserves_other_session_and_vnc_permits
             allow_insecure_lan: false,
             ui_directory: ui,
         },
-        sessions.clone(),
+        sessions,
         Some(Arc::new(Personal)),
         &data,
     )
     .await
     .unwrap();
+    (server, task, root)
+}
+
+#[tokio::test]
+async fn fifth_stream_replaces_first_and_preserves_other_session_and_vnc_permits() {
+    let admin = new_token().unwrap();
+    let sessions = Arc::new(WebSessions::new(&admin).unwrap());
+    let (server, task, root) = start(sessions.clone()).await;
     let issue = || {
         let admission = sessions.authorize_login(&admin).unwrap();
         sessions.issue(admission, new_token().unwrap()).unwrap()
@@ -123,6 +144,109 @@ async fn fifth_stream_replaces_first_and_preserves_other_session_and_vnc_permits
     assert_eq!(session.vnc_streams.available_permits(), 0);
     drop((first_vnc, second_vnc));
 
+    server.shutdown().await;
+    task.abort();
+    let _ = task.await;
+    let _ = fs::remove_dir_all(root);
+}
+
+async fn ok_json(request: reqwest::RequestBuilder) -> Value {
+    let response = request
+        .timeout(Duration::from_secs(15))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    response.json().await.unwrap()
+}
+
+#[tokio::test]
+async fn revoking_paired_device_closes_its_stream_rejects_reopen_and_preserves_owner_stream() {
+    let admin = new_token().unwrap();
+    let (server, task, root) = start(Arc::new(WebSessions::new(&admin).unwrap())).await;
+    let api = format!(
+        "http://{}/api/v1",
+        server.status()["listen"].as_str().unwrap()
+    );
+    let client = reqwest::Client::new();
+    let owner = ok_json(client.post(format!("{api}/login")).json(&json!({
+        "protocolVersion": HOST_WEB_PROTOCOL_VERSION, "administratorToken": admin
+    })))
+    .await;
+    let ticket = server.login_ticket().unwrap();
+    let paired = ok_json(client.post(format!("{api}/login-ticket")).json(&json!({
+        "protocolVersion": HOST_WEB_PROTOCOL_VERSION, "ticket": ticket["ticket"],
+        "deviceLabel": "Fixture phone"
+    })))
+    .await;
+    let owner_token = owner["token"].as_str().unwrap();
+    let phone_token = paired["token"].as_str().unwrap();
+    let phone_id = paired["deviceId"].as_str().unwrap();
+    assert!(owner["deviceId"].as_str().unwrap() != phone_id);
+    assert!(owner_token != phone_token);
+
+    let events = format!("{api}/events");
+    let mut other = open(&client, &events, owner_token).await;
+    let original = open(&client, &events, phone_token).await;
+    let receipt = ok_json(
+        client
+            .post(format!("{api}/devices/{phone_id}/revoke"))
+            .bearer_auth(owner_token),
+    )
+    .await;
+    assert!(receipt["deviceId"].as_str() == Some(phone_id));
+    assert!(receipt["revokedAt"].is_u64());
+
+    timeout(Duration::from_secs(5), original.bytes())
+        .await
+        .expect("revoked stream did not finish")
+        .expect("revoked stream was reset rather than closed");
+    let retry = client
+        .get(&events)
+        .bearer_auth(phone_token)
+        .timeout(Duration::from_secs(5))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(retry.status(), 401);
+    assert_eq!(
+        retry.json::<Value>().await.unwrap()["error"]["code"],
+        "session_required"
+    );
+
+    // Only this write can produce tasksChanged in the fresh fixture. An old
+    // buffered frame, a keep-alive or a successful new connection cannot pass.
+    let request = format!("{api}/request");
+    let before = ok_json(client.post(&request).bearer_auth(owner_token).json(&json!({
+        "operation": "preferences.tasks.get", "params": {}
+    })))
+    .await;
+    let next = !before["result"]["enabled"].as_bool().unwrap();
+    let saved = ok_json(client.post(&request).bearer_auth(owner_token).json(&json!({
+        "operation": "preferences.tasks.set", "params": { "enabled": next }
+    })))
+    .await;
+    assert!(saved["error"].is_null());
+    assert_eq!(saved["result"]["enabled"].as_bool(), Some(next));
+    timeout(Duration::from_secs(5), async {
+        let mut pending = Vec::new();
+        loop {
+            let frame = next_frame(&mut other, &mut pending).await;
+            if event_name(&frame) == Some("invalidate") {
+                let data = frame
+                    .lines()
+                    .find_map(|line| line.strip_prefix("data:"))
+                    .unwrap();
+                if serde_json::from_str::<Value>(data).unwrap()["tasksChanged"] == true {
+                    break;
+                }
+            }
+        }
+    })
+    .await
+    .expect("owner's original stream missed the post-revocation update");
+
+    drop(other);
     server.shutdown().await;
     task.abort();
     let _ = task.await;

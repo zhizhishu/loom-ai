@@ -1,3 +1,27 @@
+/* The retained desktop host is mounted only by this acceptance surface. Restore
+   its measured layout, including the iframe's viewport while viewing source. */
+.file-preview-tabs, .file-preview-tab-strip, .file-preview-tab { display:flex; align-items:center; min-width:0; overflow:hidden; }
+.file-preview-tabs { flex:none; height:38px; }
+.file-preview-tabs svg, .file-preview-html-feedback svg { width:14px; height:14px; }
+.file-preview-retained-host { position:fixed; display:flex; min-width:0; min-height:0; }
+.file-preview-pane, .file-preview-tab-panel, .file-preview-reading-panel, .file-preview-html-version,
+.file-preview-html-stage, .file-preview-html-source, .file-preview-content {
+  display:flex; flex:1 1 0; flex-direction:column; min-width:0; min-height:0; overflow:hidden;
+}
+.file-preview-retained-host[hidden], .file-preview-pane[hidden], .file-preview-tab-panel[hidden],
+.file-preview-html-version[hidden], .file-preview-html-diagnostics[hidden] { display:none; }
+.file-preview-path-row, .file-preview-html-feedback-row, .file-preview-html-actions, .file-preview-view-switch {
+  display:flex; align-items:center; gap:6px; min-width:0; flex-wrap:wrap; overflow-wrap:anywhere;
+}
+.file-preview-path-control, .file-preview-path-button { min-width:0; max-width:100%; overflow-wrap:anywhere; }
+.file-preview-path-tooltip { position:absolute; visibility:hidden; }
+.file-preview-html-actions { margin-left:auto; }
+.file-preview-html-diagnostics { box-sizing:border-box; max-height:min(32vh,260px); min-height:0; overflow:auto; overflow-wrap:anywhere; padding:0 12px 10px; }
+.file-preview-html-diagnostics pre { white-space:pre-wrap; }
+.file-preview-content { position:relative; }
+.file-preview-html { position:absolute; inset:0; width:100%; height:100%; border:0; }
+.file-preview-html[hidden] { display:block; visibility:hidden; pointer-events:none; }
+.file-preview-html-failure { position:absolute; inset:0; background:var(--surface); }
 .execution-preview-host { display: flex; min-width: 0; min-height: 0; flex: 1 1 auto; flex-direction: column; overflow: hidden; background: var(--execution-surface); }
 .changed-file-trigger { display: flex; width: 100%; min-width: 0; align-items: center; gap: 9px; padding: 5px 7px; border: 1px solid transparent; border-radius: 6px; color: var(--evidence-ink); background: transparent; text-align: left; cursor: pointer; }
 .changed-file-trigger:hover, .changed-file-trigger[data-state="open"] { background: var(--file-change-hover); }

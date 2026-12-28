@@ -34,10 +34,11 @@ import {
   type PendingFeishuAttachments
 } from './feishu-inbound-attachments'
 import { canAdvanceFeishuLoginStage, feishuLoginFailureDetail } from '../shared/feishu-login-progress'
-import type {
-  ChannelCredentialStore,
-  FeishuAppCredential,
-  PublishedChannelCredential
+import {
+  sessionRevisionFrom,
+  type ChannelCredentialStore,
+  type FeishuAppCredential,
+  type PublishedChannelCredential
 } from './channel-credential-store'
 import type {
   FeishuDeveloperIdentity,
@@ -2874,18 +2875,6 @@ function feishuConnectionAccount(provider: OpenPlatformProviderKind, identity: F
     tenantName: identity.tenantName,
     brand: identity.brand
   }
-}
-
-function sessionRevisionFrom(result: StoredCommandResult): number {
-  const payload = result.payload
-  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
-    throw new Error('channel_developer_session_response_invalid')
-  }
-  const revision = (payload as Record<string, unknown>).sessionRevision
-  if (!Number.isSafeInteger(revision) || Number(revision) < 1) {
-    throw new Error('channel_developer_session_response_invalid')
-  }
-  return Number(revision)
 }
 
 function pendingFeishuConnection(

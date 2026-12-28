@@ -276,10 +276,10 @@ impl Drop for ManagerInner {
                 if let Some(terminal) = &live.terminal {
                     let _ = terminal.request_close();
                 }
-                if let Ok(mut process) = live.process.try_lock() {
-                    if let Some(process) = process.as_mut() {
-                        let _ = process.terminate_tree();
-                    }
+                if let Ok(mut process) = live.process.try_lock()
+                    && let Some(process) = process.as_mut()
+                {
+                    let _ = process.terminate_tree();
                 }
             }
         }
@@ -1141,15 +1141,15 @@ async fn monitor_pty(live: Arc<LiveProcess>, terminal: Arc<Terminal>, output: Jo
     // No synthetic tree receipt, no release of material guards on leader exit.
     // Explicit close suppresses DeskFleet's Exit event; report only an actually
     // observed reaped status after the queued bytes, never invent success.
-    if !output.await.unwrap_or(false) {
-        if let Ok(Some(code)) = terminal.try_exit() {
-            let _ = live
-                .emit(ProcessOutputBody::Exited {
-                    exit_code: Some(code as i32),
-                    signal: None,
-                })
-                .await;
-        }
+    if !output.await.unwrap_or(false)
+        && let Ok(Some(code)) = terminal.try_exit()
+    {
+        let _ = live
+            .emit(ProcessOutputBody::Exited {
+                exit_code: Some(code as i32),
+                signal: None,
+            })
+            .await;
     }
     live.output_finished.store(true, Ordering::Release);
 }

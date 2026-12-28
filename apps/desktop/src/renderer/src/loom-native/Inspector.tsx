@@ -4,7 +4,7 @@ import { ChatFilePreviewDrawer } from './ChatFilePreviewDrawer'
 import { ArtifactXlsxPreview } from './ArtifactXlsxPreview'
 import type { ChatDeliveredFile } from './chat-file-delivery'
 import type { ActionApprovalView } from '@contracts'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { loomLatestCandidate, type LoomDispatch } from '@contracts'
 import type { ThreadClient } from '../camp-client'
 import type { HostWorkbench } from './host-services'
@@ -16,12 +16,13 @@ import { AgentMarkdown } from './AgentMarkdown'
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from './EmptyState'
 import { ChoiceMenu } from './Controls'
 import { WorkMap } from './WorkMap'
-import { ComputerWorkspace } from './ComputerWorkspace'
 import { modeFor, panelFor, scopedBundles, type WorkspacePanel, type WorkspaceScope } from './workspace-panel'
 import { readArtifactPreview, artifactCandidateFacts, artifactReviewKind, artifactReviewLabel, type ArtifactReviewKind } from './artifact-service'
 import { summarizeAttention, type AttentionFact } from './attention'
 import { ContinueAgentRunButton } from '../ContinueAgentRunButton'
 import { uiAttribute } from '../interface-language'
+
+const ComputerWorkspace = lazy(() => import('./ComputerWorkspace').then(module => ({ default: module.ComputerWorkspace })))
 
 export function relativeDate(value: string): string {
   const date = new Date(value)
@@ -215,7 +216,7 @@ type Props = {
   agents: AgentProfile[]; bundles: WorkBundle[]; agent: AgentProfile | null; mode: InspectorMode; tab: InspectorTab
   onTab(tab: InspectorTab): void; onMode(mode: InspectorMode): void; onClose(): void; onExpand(): void; expanded: boolean
   onArtifact(selection: ArtifactSelection): void; onOpenConversation(threadId: string): void; loading: boolean
-  workbench?: HostWorkbench; client?: ThreadClient; theme?: 'day' | 'night'
+  workbench?: HostWorkbench; client?: ThreadClient; theme?: 'day' | 'night'; allowNodeModeChange?: boolean
   onManageAssistant?(agentId?: string): void; onCapabilityDirty?(dirty: boolean): void; onLibrary?(): void
   threadId?: string | null; conversationTitle?: string; onCreateWork?(): void; onConnectDevice?(): void
   selectedTaskId?: string | null; onTaskSelect?(taskId: string | null): void
@@ -223,7 +224,7 @@ type Props = {
 
 /** One contextual workspace: tabs change the view, never the selected conversation. */
 export function Inspector({ detail, approvals=[], approvalBusy=false, onShowReview, onBack, onResolve, onBatch, grants=[], onGrant, onRevoke, grantsError, onReloadGrants, agents, bundles, questions = [], agent, mode, tab, onMode, onClose, onExpand, expanded,
-  onArtifact, onOpenConversation, loading, client, theme = 'day', onManageAssistant, workbench,
+  onArtifact, onOpenConversation, loading, client, theme = 'day', onManageAssistant, workbench, allowNodeModeChange,
   threadId = null, conversationTitle, onCreateWork, onConnectDevice, selectedTaskId: controlledTaskId, onTaskSelect }: Props) {
   const panel = panelFor(mode, tab)
   const ownerChoices = useMemo(() => ownerFilterChoices(agents), [agents])
@@ -341,7 +342,10 @@ export function Inspector({ detail, approvals=[], approvalBusy=false, onShowRevi
     {searchable && searchOpen && <div className="ln-inspector-search"><Icon name="search" size={15}/><input aria-label={uiAttribute("搜索当前工作空间")} placeholder={panel === 'assets' ? uiAttribute("查找文件…") : uiAttribute("查找工作…")} value={query} onChange={event => setQuery(event.target.value)} autoFocus/><IconButton icon="close" label={uiAttribute("关闭搜索")} onClick={closeSearch}/></div>}
     <div className="ln-inspector-scroll" role="tabpanel" id={`workspace-panel-${panel}`} aria-labelledby={`workspace-tab-${panel}`}>
       {panel === 'computer' ? (agent
-        ? <><div className="ln-dock-agent"><Avatar agent={agent} size={30}/><span><strong>{agent.displayName}</strong><small>{uiAttribute("查看屏幕、手动控制和助手控制需要分别授权")}</small></span>{onManageAssistant && <button type="button" className="ln-text-action" onClick={() => onManageAssistant(agent.agentId)}>{uiAttribute("设置助手")}</button>}</div><ComputerWorkspace workbench={workbench} client={client} agent={agent} theme={theme} onConnectDevice={onConnectDevice}/></>
+        ? <><div className="ln-dock-agent"><Avatar agent={agent} size={30}/><span><strong>{agent.displayName}</strong><small>{uiAttribute("查看屏幕、手动控制和助手控制需要分别授权")}</small></span>{onManageAssistant && <button type="button" className="ln-text-action" onClick={() => onManageAssistant(agent.agentId)}>{uiAttribute("设置助手")}</button>}</div>
+          <Suspense fallback={<p className="ln-native-help" role="status">{uiAttribute('正在加载…')}</p>}>
+            <ComputerWorkspace workbench={workbench} client={client} agent={agent} allowNodeModeChange={allowNodeModeChange} theme={theme} onConnectDevice={onConnectDevice}/>
+          </Suspense></>
         : <Empty className="ln-empty--dock"><EmptyHeader><EmptyMedia variant="icon"><Icon name="computer" size={18}/></EmptyMedia><EmptyTitle>{uiAttribute("还没有可以查看的电脑")}</EmptyTitle><EmptyDescription>{uiAttribute("选择助手后，在「设置 › 设备」里连接电脑。配对后仍需单独授权才能查看或控制屏幕。")}</EmptyDescription></EmptyHeader>{onConnectDevice && <EmptyContent><button type="button" className="ln-action" onClick={onConnectDevice}>{uiAttribute("去连接设备")}</button></EmptyContent>}</Empty>)
         : panel === 'flow' || panel === 'assets' && assetView === 'lineage' ? client ? <WorkMap bundles={currentBundles} agents={agents} client={client} onArtifact={onArtifact} onConversation={onOpenConversation} focusedTaskId={selectedTaskId} onTaskSelect={setSelectedTaskId} initialView={panel === 'assets' ? 'assets' : 'flow'} hideViewTabs onCreateWork={onCreateWork}/> : <Empty className="ln-empty--dock"><EmptyHeader><EmptyMedia variant="icon"><Icon name="branch" size={18}/></EmptyMedia><EmptyTitle>{uiAttribute("流程和成果关系会连在这里")}</EmptyTitle><EmptyDescription>{uiAttribute("当前连接暂时无法显示任务之间的关系")}</EmptyDescription></EmptyHeader>{onCreateWork && <EmptyContent><button type="button" className="ln-action" onClick={onCreateWork}>{uiAttribute("创建一项工作")}</button></EmptyContent>}</Empty>
         : panel === 'assets' ? renderAssets(selectedTaskId ?? undefined)

@@ -13,6 +13,7 @@ import {
   removeEphemeralRuntimeCampFilesRoot
 } from './lib/runtime-camp-files-root.mjs'
 import { querySqliteRows } from './lib/sqlite.mjs'
+import { run, runCapture as capture } from './lib/process-helpers.mjs'
 
 const usage = `Usage: pnpm accept:network-recovery [--help | --check-paths]
 
@@ -640,30 +641,4 @@ function selectNetworkEvent(event) {
 
 function assert(condition, message) {
   if (!condition) throw new Error(message)
-}
-
-async function run(command, args, cwd) {
-  await new Promise((resolveRun, rejectRun) => {
-    const child = spawn(command, args, { cwd, stdio: ['ignore', 'pipe', 'pipe'] })
-    const stderr = []
-    child.stderr.on('data', (chunk) => stderr.push(String(chunk)))
-    child.once('error', rejectRun)
-    child.once('close', (code) => code === 0
-      ? resolveRun()
-      : rejectRun(new Error(`${command} failed (${code}): ${stderr.join('')}`)))
-  })
-}
-
-async function capture(command, args, cwd) {
-  return new Promise((resolveCapture, rejectCapture) => {
-    const child = spawn(command, args, { cwd, stdio: ['ignore', 'pipe', 'pipe'] })
-    const stdout = []
-    const stderr = []
-    child.stdout.on('data', (chunk) => stdout.push(String(chunk)))
-    child.stderr.on('data', (chunk) => stderr.push(String(chunk)))
-    child.once('error', rejectCapture)
-    child.once('close', (code) => code === 0
-      ? resolveCapture(stdout.join(''))
-      : rejectCapture(new Error(`${command} failed (${code}): ${stderr.join('')}`)))
-  })
 }

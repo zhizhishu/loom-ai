@@ -1,9 +1,42 @@
-import { createElement } from 'react'
+// @vitest-environment happy-dom
+import { act, createElement } from 'react'
+import { createRoot } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import type { AgentProfile } from '@contracts'
-import { setupChecklistItemState, setupChecklistRemaining } from './setup-checklist'
+import { SETUP_CHECKLIST_DISMISSED_KEY, setupChecklistItemState, setupChecklistRemaining } from './setup-checklist'
 import { SetupChecklist } from './SetupChecklist'
+
+const originalMatchMedia = window.matchMedia
+const stubCompact = (matches: boolean) => {
+  window.matchMedia = ((query: string) => ({
+    matches, media: query, onchange: null,
+    addEventListener: () => {}, removeEventListener: () => {},
+    addListener: () => {}, removeListener: () => {},
+    dispatchEvent: () => false
+  })) as unknown as typeof window.matchMedia
+}
+
+function mountChecklist() {
+  const host = document.createElement('div')
+  host.dataset.testGuide = ''
+  document.body.append(host)
+  const root = createRoot(host)
+  ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+  act(() => {
+    root.render(createElement(SetupChecklist, {
+      agents: [], hasWorkspaceDefault: false, hasMcpConnection: false,
+      onOpenSettings: () => {}, onCreateAssistant: () => {}
+    }))
+  })
+  return { host, root }
+}
+
+afterEach(() => {
+  window.matchMedia = originalMatchMedia
+  localStorage.removeItem(SETUP_CHECKLIST_DISMISSED_KEY)
+  document.querySelector('[data-test-guide]')?.remove()
+})
 
 const agent = (over: object = {}) => ({
   presence: 'present', removedAt: null, runtimeConfiguration: null,
@@ -45,6 +78,7 @@ describe('setup checklist', () => {
     expect(setupChecklistItemState('runtime', { agents: [agent({ runtimeConfiguration: { adapterKind: 'pi' } })], hasWorkspaceDefault: false, hasMcpConnection: false })).toBe('todo')
   })
   it('renders the required count, optional tag and real settings deep-link targets', () => {
+    stubCompact(false)
     const html = renderToStaticMarkup(createElement(SetupChecklist, {
       agents: [], hasWorkspaceDefault: false, hasMcpConnection: false,
       onOpenSettings: () => {}, onCreateAssistant: () => {}
@@ -59,5 +93,48 @@ describe('setup checklist', () => {
     expect(html).toContain('data-section="connections"')
     expect(html).toContain('data-section="workspace"')
     expect(html).toContain('新建助手')
+  })
+  it('starts as one compact bar on phones and expands/collapses the list', () => {
+    stubCompact(true)
+    const { host, root } = mountChecklist()
+    const toggle = () => host.querySelector<HTMLButtonElement>('.ln-setup-toggle')!
+    expect(toggle().getAttribute('aria-expanded')).toBe('false')
+    expect(toggle().textContent).toContain('开始使用 LOOM')
+    expect(toggle().textContent).toContain('还剩 3 项')
+    expect(host.querySelector('ol')).toBeNull()
+    expect(host.querySelector('.ln-icon-button[aria-label="关闭引导"]')).not.toBeNull()
+    const controls = toggle().getAttribute('aria-controls')
+    expect(controls).toBeTruthy()
+
+    act(() => { toggle().click() })
+    expect(toggle().getAttribute('aria-expanded')).toBe('true')
+    expect(host.querySelector('ol')?.id).toBe(controls)
+    expect(host.textContent).toContain('建立一位助手')
+
+    act(() => { toggle().click() })
+    expect(toggle().getAttribute('aria-expanded')).toBe('false')
+    expect(host.querySelector('ol')).toBeNull()
+    expect(host.querySelector('.ln-icon-button[aria-label="关闭引导"]')).not.toBeNull()
+    act(() => { root.unmount() })
+  })
+  it('keeps dismiss separate from collapse and persists it', () => {
+    stubCompact(true)
+    const { host, root } = mountChecklist()
+    act(() => { host.querySelector<HTMLButtonElement>('.ln-setup-toggle')!.click() })
+    expect(host.querySelector('ol')).not.toBeNull()
+    act(() => { host.querySelector<HTMLButtonElement>('.ln-icon-button[aria-label="关闭引导"]')!.click() })
+    expect(localStorage.getItem(SETUP_CHECKLIST_DISMISSED_KEY)).toBe('1')
+    expect(host.querySelector('.ln-setup-checklist')).toBeNull()
+    act(() => { root.unmount() })
+  })
+  it('keeps the full checklist open by default on desktop', () => {
+    stubCompact(false)
+    const html = renderToStaticMarkup(createElement(SetupChecklist, {
+      agents: [], hasWorkspaceDefault: false, hasMcpConnection: false,
+      onOpenSettings: () => {}, onCreateAssistant: () => {}
+    }))
+    expect(html).not.toContain('ln-setup-toggle')
+    expect(html).toContain('aria-label="关闭引导"')
+    expect(html).toContain('<ol')
   })
 })

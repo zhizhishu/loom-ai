@@ -106,6 +106,13 @@ export function measure(phase, viewportWidth) {
   }
 
   if (phase === 'chat') {
+    // This fixture has two active agents. It must not expose lead-editing controls.
+    const footer = need('.ln-composer-footer')
+    need('button[data-icon="at"]', footer)
+    need('button[data-icon="plus"]', footer)
+    need('.ln-send-button', footer)
+    const unexpected = all('.ln-permission-chip, [data-testid="composer-model"], [data-testid="composer-thinking"]', footer)
+    if (unexpected.length) fail('G1', 'group-composer-controls', unexpected.length)
     const bubble = need('[data-message-id="answer"] .ln-message-with-thinking')
     const thought = need('.ln-thinking-chevron svg', bubble), tool = need('.ln-chat-tools-glyph svg', bubble), p = need('.ln-markdown p', bubble)
     align('reply-left', [rect(thought).left, rect(tool).left, firstText(p)])

@@ -866,7 +866,7 @@ fn decode_vector(raw: &[u8]) -> Option<Vec<f32>> {
         return None;
     }
     let v: Vec<_> = raw
-        .chunks_exact(4)
+        .chunks(4)
         .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
         .collect();
     v.iter().all(|f| f.is_finite()).then_some(v)
