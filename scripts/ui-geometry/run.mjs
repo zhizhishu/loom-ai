@@ -5,6 +5,7 @@ import { measure } from './measure.mjs'
 import { checkLiveFixture } from './live-reload.mjs'
 import { measureOnboarding } from './onboarding.mjs'
 import { checkControls } from './engine-desktop.mjs'
+import { captureGallery } from './workbench-gallery.mjs'
 
 const root = resolve(import.meta.dirname, '../..'), args = process.argv.slice(2)
 const assertions = { G1:'CJK wrapping (L4)', G2:'clipping / frame width (L4)', G3:'left edges / nested reply (L2,L3)', G4:'avatar top (L3)', G5:'cold overlays (L1,L4)', G6:'mobile overflow / targets (L3,L4)', G7:'navigation-order computed styles (L2)' }
@@ -25,7 +26,7 @@ const onboardingScenes = [
   {id:'768x1024-tablet', width:768, height:1024, theme:'night'}
 ]
 
-if (args.some(a => !['--list','--capture'].includes(a))) throw Error('Usage: node scripts/ui-geometry/run.mjs [--list | --capture]')
+if (args.some(a => !['--list','--capture','--gallery'].includes(a))) throw Error('Usage: node scripts/ui-geometry/run.mjs [--list | --capture] [--gallery]')
 if (args.includes('--list')) console.log(JSON.stringify({ assertions, stages, oneOffStages: { G8: liveScene, G9: onboardingScenes.map(s => s.id), G10: controlScenes }, scenes }, null, 2))
 else await run()
 
@@ -34,7 +35,7 @@ async function run() {
   await mkdir(out,{recursive:true})
   const baseline = JSON.parse(await readFile(new URL('./baseline.json',import.meta.url),'utf8'))
   if (!Array.isArray(baseline) || !baseline.every(k => typeof k === 'string') || new Set(baseline).size !== baseline.length) throw Error('Invalid geometry baseline')
-  const report = { assertions, scenes: [], onboarding: [], controls: [], errors: [], newFailures: [], staleBaseline: [] }
+  const report = { assertions, scenes: [], onboarding: [], controls: [], gallery: [], errors: [], newFailures: [], staleBaseline: [] }
   const known = new Set(baseline), found = new Set(), cold = new Map()
   let server, browser, profile
   try {
@@ -207,6 +208,14 @@ async function run() {
         const error = String(err?.stack ?? err)
         report.errors.push({scene:width+'x'+height,stage:'G10',error}); console.error('G10: '+error.slice(0,350))
         await browser.capture(join(out,width+'-G10-error.png')).catch(()=>{})
+      }
+    }
+    if (args.includes('--gallery') || args.includes('--capture')) {
+      try { report.gallery = await captureGallery(browser, origin, out) }
+      catch (err) {
+        const error = String(err?.stack ?? err)
+        if (Array.isArray(err?.gallery)) report.gallery = err.gallery
+        report.errors.push({ scene:'gallery', stage:'gallery', error }); console.error('gallery: '+error.slice(0,350))
       }
     }
   } catch (err) { report.errors.push({ stage:'launch', error:String(err?.stack ?? err) }) }

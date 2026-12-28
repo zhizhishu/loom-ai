@@ -1,0 +1,171 @@
+import { createHash } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+
+const PNG = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])
+const views = [
+  { key: 'desktop', width: 1440, height: 900, theme: 'day' },
+  { key: 'mobile', width: 390, height: 844, theme: 'night' }
+]
+const stages = ['single-collapsed', 'single-expanded', 'foreground-ask', 'multi-collapsed', 'multi-expanded', 'quick-assistant', 'settings']
+
+/** Opt-in photo evidence from the already-launched acceptance browser and local fixture. */
+export async function captureGallery(browser, origin, out) {
+  const q = s => 'document.querySelector(' + JSON.stringify(s) + ')'
+  const present = s => `(() => { const e = ${q(s)}; if (!e) return false; const r = e.getBoundingClientRect(); return e.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) && r.width > 0 && r.height > 0 })()`
+  const waitPresent = s => browser.wait(present(s))
+  const click = async s => {
+    await waitPresent(s)
+    const hit = await browser.evaluate(`(async () => {
+      const e = ${q(s)}
+      e.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' })
+      await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))
+      const r = e.getBoundingClientRect()
+      if (!e.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) || r.width <= 0 || r.height <= 0) return false
+      if (r.left < -1 || r.top < -1 || r.right > innerWidth + 1 || r.bottom > innerHeight + 1) return false
+      const top = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)
+      return Boolean(top && e.contains(top))
+    })()`)
+    if (!hit) throw Error('Gallery target is clipped or covered: ' + s)
+    await browser.click(q(s))
+  }
+  const ctrlShortcut = async (key, code, number) => {
+    const common = { modifiers: 2, key: key.toLowerCase(), code, windowsVirtualKeyCode: number, nativeVirtualKeyCode: number }
+    const text = key === ',' ? ',' : ''
+    await browser.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...common })
+    if (text) await browser.send('Input.dispatchKeyEvent', { type: 'char', ...common, text, unmodifiedText: text })
+    await browser.send('Input.dispatchKeyEvent', { type: 'keyUp', ...common })
+  }
+  const settle = () => browser.evaluate(`(async () => {
+    await document.fonts.ready
+    let timer
+    await Promise.race([
+      Promise.all(document.getAnimations().map(a => a.finished.catch(() => {}))),
+      new Promise(r => { timer = setTimeout(r, 1500) })
+    ])
+    clearTimeout(timer)
+    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))
+    return true
+  })()`)
+  const shot = async (name, view, scenario, state) => {
+    await settle()
+    if (browser.errors.length) throw Error(browser.errors.join('\n'))
+    const file = name + '.png', path = join(out, file)
+    await browser.capture(path)
+    const data = await readFile(path)
+    if (data.length <= 32 || !data.subarray(0, PNG.length).equals(PNG))
+      throw Error('Gallery screenshot was not generated or is not a PNG: ' + path)
+    const width = data.readUInt32BE(16), height = data.readUInt32BE(20)
+    if (width !== view.width || height !== view.height)
+      throw Error('Gallery PNG viewport mismatch for ' + file + ': ' + width + 'x' + height)
+    const focus = await browser.evaluate(`(() => {
+      const e = document.activeElement
+      return e ? { tag: e.localName, testid: e.getAttribute('data-testid'), label: e.getAttribute('aria-label'), text: (e.textContent || '').trim().slice(0, 40), focusVisible: e.matches(':focus-visible') } : null
+    })()`)
+    return { file, sha256: createHash('sha256').update(data).digest('hex'), bytes: data.length,
+      width, height, theme: view.theme, scenario, state, focus }
+  }
+  const open = async (view, scenario) => {
+    browser.errors.length = 0
+    await browser.send('Emulation.setDeviceMetricsOverride', {
+      width: view.width, height: view.height, deviceScaleFactor: 1, mobile: view.width <= 520
+    })
+    const [actualWidth, actualHeight] = await browser.evaluate('[innerWidth, innerHeight]')
+    if (actualWidth !== view.width || actualHeight !== view.height)
+      throw Error('Gallery viewport mismatch: ' + actualWidth + 'x' + actualHeight)
+    const url = origin + '/gallery?' + new URLSearchParams({ scenario, theme: view.theme, id: view.key + '-' + scenario })
+    await browser.send('Page.navigate', { url })
+    await browser.wait('location.href === ' + JSON.stringify(url) + ' && window.galleryProbe === ' + JSON.stringify(scenario === 'single-running' ? 'single' : 'multi'))
+    await waitPresent('.ln-app[data-theme="' + view.theme + '"] [data-message-id="answer"]')
+    await waitPresent('.ln-identity-pill')
+    const liveText = scenario === 'single-running' ? '正在核对检查记录与表格列宽' : '我与审阅助手分头核对'
+    await browser.wait(q('[data-message-id="answer"]') + '?.textContent.includes(' + JSON.stringify(liveText) + ')')
+    if (browser.errors.length) throw Error(browser.errors.join('\n'))
+  }
+  const insert = async (selector, text) => {
+    await click(selector)
+    await browser.send('Input.insertText', { text })
+    await browser.wait(q(selector) + '.value.includes(' + JSON.stringify(text) + ')')
+    await browser.wait('document.activeElement === ' + q(selector))
+  }
+  const toggle = '[data-testid="run-progress-toggle"]'
+  const shots = []
+  try {
+    for (const view of views) {
+      await open(view, 'single-running')
+      await waitPresent(toggle)
+      await browser.wait(q(toggle) + '?.closest(".ln-running-status")?.textContent.includes("正在处理") && ' + q(toggle) + '.getAttribute("aria-expanded") === "false"')
+      await browser.wait('!' + q('.ln-run-list'))
+      shots.push(await shot('gallery-' + view.key + '-single-collapsed', view, 'single-running',
+        'single chat running; progress capsule collapsed; one active assistant'))
+
+      await click(toggle)
+      await waitPresent('[data-testid="foreground-ask"]')
+      await waitPresent('[data-testid="foreground-ask-input"]')
+      await browser.wait(q(toggle) + '.getAttribute("aria-expanded") === "true" && document.activeElement === ' + q(toggle))
+      await browser.wait('document.querySelectorAll(".ln-run-list .ln-run-task").length === 1 && ' + q('[data-testid="foreground-mode-ask"]') + '.getAttribute("aria-pressed") === "true"')
+      await click('[data-testid="foreground-ask-input"]')
+      await browser.wait('document.activeElement === ' + q('[data-testid="foreground-ask-input"]'))
+      shots.push(await shot('gallery-' + view.key + '-single-expanded', view, 'single-running',
+        'single chat running; capsule expanded with foreground ask input focused'))
+
+      await insert('[data-testid="foreground-ask-input"]', '现在进展到哪一步了？')
+      await browser.wait('!' + q('[data-testid="foreground-ask-submit"]').disabled)
+      await click('[data-testid="foreground-ask-submit"]')
+      await waitPresent('[data-testid="foreground-ask-answer"]')
+      await browser.wait(q('[data-testid="foreground-ask-answer"]') + '.textContent.includes("尚未发现阻塞")')
+      await browser.wait(q('[data-testid="foreground-ask-input"]') + '.value === "现在进展到哪一步了？"')
+      shots.push(await shot('gallery-' + view.key + '-foreground-ask', view, 'single-running',
+        'foreground quick ask answered in expanded capsule; question visible with isolated reply'))
+
+      await open(view, 'multi-running')
+      await waitPresent(toggle)
+      await browser.wait(q(toggle) + '.textContent.includes("2 位助手") && ' + q(toggle) + '.getAttribute("aria-expanded") === "false"')
+      await browser.wait('!' + q('.ln-run-list'))
+      shots.push(await shot('gallery-' + view.key + '-multi-collapsed', view, 'multi-running',
+        'multi-assistant running; progress capsule collapsed'))
+
+      await click(toggle)
+      await browser.wait('document.querySelectorAll(".ln-run-list .ln-run-task").length === 2 && ' + q(toggle) + '.getAttribute("aria-expanded") === "true"')
+      await browser.wait('[\"run-a\", \"run-b\"].every(id => ' + q('.ln-run-list') + '?.querySelector(\'[data-run-id="\' + id + \'"]\'))')
+      await browser.wait('!' + q('[data-testid="foreground-ask"]'))
+      shots.push(await shot('gallery-' + view.key + '-multi-expanded', view, 'multi-running',
+        'multi-assistant running; capsule expanded with two assistant rows; no single-chat foreground ask'))
+
+      await open(view, 'single-running')
+      await click('[data-testid="quick-ask-trigger"]')
+      await waitPresent('[data-testid="quick-ask-dialog"]')
+      await browser.wait('document.activeElement === ' + q('[data-testid="quick-ask-dialog"] textarea'))
+      await click('[data-testid="quick-ask-agent-select"]')
+      await waitPresent('[data-testid="quick-ask-picker"]')
+      await browser.wait(q('[data-testid="quick-ask-agent-select"]') + '.getAttribute("aria-expanded") === "true" && document.querySelectorAll("[data-testid=quick-ask-picker] [role=option]").length === 2')
+      await click('[data-testid="quick-ask-picker"] [role="option"]:last-child')
+      await browser.wait('!' + q('[data-testid="quick-ask-picker"]') + ' && ' + q('[data-testid="quick-ask-agent-select"]') + '.textContent.includes("审阅助手")')
+      await browser.wait('document.activeElement === ' + q('[data-testid="quick-ask-dialog"] textarea'))
+      await insert('[data-testid="quick-ask-dialog"] textarea', '请帮我整理今天的会议提纲。')
+      await browser.wait(q('[data-testid="quick-ask-submit"]') + '.textContent.includes("审阅助手") && !' + q('[data-testid="quick-ask-submit"]') + '.disabled')
+      shots.push(await shot('gallery-' + view.key + '-quick-assistant', view, 'single-running',
+        'quick ask dialog open; assistant picker switched to reviewer; draft focused'))
+
+      await click('[data-testid="quick-ask-close"]')
+      await browser.wait('!' + q('[data-testid="quick-ask-dialog"]') + ' && document.activeElement === ' + q('[data-testid="quick-ask-trigger"]'))
+      await browser.evaluate('localStorage.removeItem("loom.settings.section")')
+      await ctrlShortcut(',', 'Comma', 188)
+      await waitPresent('.ln-settings')
+      await waitPresent('h1.ln-settings-title')
+      await waitPresent('#notification-push-bark-server')
+      const current = view.key === 'mobile' ? '.ln-settings-current-item[aria-current="page"]' : '.ln-settings-item.is-active[aria-current="page"]'
+      await waitPresent(current)
+      await browser.wait(q('h1.ln-settings-title') + '.textContent.trim() === "偏好设置" && ' + q(current) + '?.textContent.trim() === "偏好设置"')
+      shots.push(await shot('gallery-' + view.key + '-settings', view, 'single-running',
+        'settings opened by Ctrl+, shortcut; default preferences section active'))
+    }
+    const expected = views.flatMap(({ key }) => stages.map(stage => 'gallery-' + key + '-' + stage))
+    const missing = expected.filter(name => !shots.some(entry => entry.file === name + '.png'))
+    if (missing.length) throw Error('Gallery screenshots not generated: ' + missing.join(', '))
+    return shots
+  } catch (err) {
+    if (err && typeof err === 'object') err.gallery = shots
+    throw err
+  }
+}

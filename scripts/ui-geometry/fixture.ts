@@ -32,16 +32,49 @@ export function showPendingApproval(value: boolean) {
   pendingApproval = value
   window.dispatchEvent(new Event('focus'))
 }
-const request = async (method: string) => {
+
+// Opt-in gallery scenarios reuse this local fixture; the default matrix never sets it.
+let galleryMode: 'single' | 'multi' | null = null
+export function setGalleryMode(mode: 'single' | 'multi') { galleryMode = mode }
+const galleryThread = () => galleryMode === 'single' ? { ...thread, id: 'single', title: '单聊 · 产品检查' } : thread
+const galleryRun = (id: string, agentId: string) => {
+  const t = galleryThread()
+  return { ...run, id, agentId, conversationId: t.id, status: 'running', endedAt: null, updatedAt: at,
+    executionEvidenceCount: 1, executionToolCount: 2, executionEvidenceChangeSequence: 1 }
+}
+function gallerySnapshot() {
+  const single = galleryMode === 'single'
+  const t = galleryThread()
+  const runs = single ? [galleryRun('run-live', agents[0].agentId)]
+    : [galleryRun('run-a', agents[0].agentId), galleryRun('run-b', agents[1].agentId)]
+  const liveMessage = { ...messages[1], authorId: runs[0].agentId, sourceAgentRunId: runs[0].id,
+    body: single ? '正在核对检查记录与表格列宽，稍后给出结论。' : '我与审阅助手分头核对，稍后汇总结果。' }
+  return { ...snapshot, throughGlobalSequence: 8, thread: t, members: single ? members.slice(0, 1) : members,
+    messages: [messages[0], liveMessage], agentRuns: runs, approvals: [],
+    executionEvidence: runs.map((live, i) => ({ agentRunId: live.id, executionEpoch: 1, sequence: 1, occurredAt: at,
+      eventType: 'agent.thought.block', payload: { itemId: 'visible-summary-' + i, text: i ? '核对表格的分工。' : '核对表格的列宽。' } })) }
+}
+const request = async (method: string, params?: unknown) => {
   switch (method) {
     case 'members.list': return agents
     case 'memory.list': return { memories: [], capacities: [] }
     case 'memory.hearthReviewItems.list': return []
-    case 'navigation.snapshot': return { schemaVersion: 3, projects: [], quickChat: { recentThreads: [{ ...thread, defaultLead: agents[0], lastActivityAt: end }], totalThreadCount: 1 } }
-    case 'threads.open': return { ...snapshot, approvals: pendingApproval ? [approval] : [] }
-    case 'camps.memberTimeline': return [{ eventId: 'joined', eventType: 'camp.member_added', payload: { agentId: agents[1].agentId }, createdAt: at, globalSequence: 2 }]
+    case 'navigation.snapshot': return { schemaVersion: 3, projects: [], quickChat: { recentThreads: [{ ...galleryThread(), defaultLead: agents[0], lastActivityAt: end }], totalThreadCount: 1 } }
+    case 'threads.open': {
+      if (!galleryMode) return { ...snapshot, approvals: pendingApproval ? [approval] : [] }
+      const requested = (params as { threadId?: string } | undefined)?.threadId
+      if (requested !== galleryThread().id) throw Error('Gallery thread mismatch: ' + requested)
+      return gallerySnapshot()
+    }
+    case 'chat.muse.fastloop': {
+      if (!galleryMode) throw Error('Not provided by geometry fixture: ' + method)
+      const requested = (params as { threadId?: string; isolate?: boolean } | undefined)
+      if (requested?.threadId !== galleryThread().id || requested?.isolate !== true) throw Error('Gallery fastloop scope mismatch: ' + requested?.threadId)
+      return { isolated: true, threadId: galleryThread().id, text: '尚未发现阻塞，当前核对正常进行。' }
+    }
+    case 'camps.memberTimeline': return galleryMode === 'single' ? [] : [{ eventId: 'joined', eventType: 'camp.member_added', payload: { agentId: agents[1].agentId }, createdAt: at, globalSequence: 2 }]
     case 'threads.hiddenList': case 'thread.workspace.files': case 'missions.list': case 'pi.extensionUi.pending': case 'runtime.installations.list': return []
-    case 'action.grants.list': return { grants: [{ id: 'pass', threadId: thread.id, actionKind: 'file_read', target: null, scope: 'session', grantedAt: 1, expiresAt: null }] }
+    case 'action.grants.list': return { grants: [{ id: 'pass', threadId: galleryThread().id, actionKind: 'file_read', target: null, scope: 'session', grantedAt: 1, expiresAt: null }] }
     case 'preferences.tasks.get': return { enabled: false, headsUpAfterSequence: 0, observedThroughChangeSequence: 0 }
     case 'notifications.preference.get': return { headsUpEnabled: true, approvalHeadsUpEnabled: true, userMentionHeadsUpEnabled: true, turnCompletedHeadsUpEnabled: true, turnIncompleteHeadsUpEnabled: true, singleChatHeadsUpEnabled: true, missionNeedsYouHeadsUpEnabled: true, missionStatusHeadsUpEnabled: true, taskStatusHeadsUpEnabled: true, missionStatuses: [], taskStatuses: [], version: 1, updatedAt: at }
     case 'mcp.config.get': return { exists: true, configDigest: 'fixture-revision', path: '', permissionIssue: false, servers: [{

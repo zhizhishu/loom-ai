@@ -33,4 +33,6 @@ if (location.pathname === '/g8') {
   void import('../../apps/web/src/main')
 } else if (location.pathname === '/controls') {
   void import('./controls-fixture').then(({ ControlsFixture }) => createRoot(document.getElementById('root')!).render(<ControlsFixture/>))
+} else if (location.pathname === '/gallery') {
+  void import('./workbench-gallery').then(({ GalleryFixture }) => createRoot(document.getElementById('root')!).render(<GalleryFixture/>))
 } else createRoot(document.getElementById('root')!).render(<Fixture/>)
