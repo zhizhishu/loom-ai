@@ -24,6 +24,14 @@ export interface ArtifactQuoteRegion {
   height: number
 }
 
+import {
+  artifactSourceRangeValue,
+  isArtifactSourceRange,
+  parseArtifactSourceRange,
+  sourceRangeAt,
+  type ArtifactSourceRange
+} from './html-annotation'
+
 export interface ArtifactQuote {
   artifactId: string
   version: number
@@ -40,6 +48,8 @@ export interface ArtifactQuote {
   region?: ArtifactQuoteRegion
   /** 批注所在的归档相对路径。 */
   file?: string
+  /** HTML 源码选文的原文位置（UTF-16 偏移与 1 起始行列）；旧文本引用没有这个字段。 */
+  sourceRange?: ArtifactSourceRange
 }
 
 /** 已校验的批注锚点：文件、版本与几何绑定在一起，不能拿别的版本/文件顶替。 */
@@ -139,11 +149,66 @@ export function withQuote(text: string, quote: ArtifactQuote | null | undefined)
   if (quote.label) attributes.push(`label="${escapeAttribute(quote.label)}"`)
   if (quote.selector) attributes.push(`selector="${escapeAttribute(quote.selector)}"`)
   if (quote.file) attributes.push(`file="${escapeAttribute(quote.file)}"`)
+  if (quote.kind === 'text' && quote.file && isArtifactSourceRange(quote.sourceRange)
+    && quote.text.length <= QUOTE_TEXT_MAX && quote.text.length > 0
+    && quote.sourceRange.end - quote.sourceRange.start === quote.text.length) {
+    attributes.push(`range="${artifactSourceRangeValue(quote.sourceRange)}"`)
+  }
   const region = normalizeArtifactRegion(quote.region)
   if (region) attributes.push(`region="${regionValue(region)}"`)
   const anchor = normalizeArtifactPoint(quote.anchor)
   if (anchor) attributes.push(`anchor="${pointValue(anchor)}"`)
   return `<quote ${attributes.join(' ')}>${escapeBody(quote.text.slice(0, QUOTE_TEXT_MAX))}</quote>\n${text}`
+}
+
+const kindIsText = (kind: string | undefined): boolean => kind === 'text'
+
+/**
+ * HTML 源码精确选文引用：仍走旧 `kind="text"` 与正文，只附加 file 和 range 位置。
+ * 只接受真实原文切片、合法行列、同文件/版本绑定与上限内文本，不造缺定位的引用。
+ */
+export function htmlSourceQuote(input: {
+  artifactId: string
+  version: number
+  file: string
+  sourceText: string
+  start: number
+  end: number
+  text: string
+}): ArtifactQuote | null {
+  const artifactId = input.artifactId.trim()
+  const file = input.file.trim()
+  if (artifactId === '' || file === '' || !Number.isInteger(input.version) || input.version < 1) return null
+  if (typeof input.text !== 'string' || input.text.trim() === '' || input.text.length > QUOTE_TEXT_MAX) return null
+  const located = sourceRangeAt(input.sourceText, input.start, input.end)
+  if (located === null || input.sourceText.slice(located.start, located.end) !== input.text) return null
+  return {
+    artifactId, version: input.version, kind: 'text', text: input.text, file, sourceRange: located
+  }
+}
+
+/** 校验源码文本引用仍指向当前成果、版本、文件，且位置切出的原文与引用正文一致。 */
+export function artifactSourceQuoteMatches(
+  quote: ArtifactQuote,
+  target: { artifactId: string; version: number; file: string; sourceText: string }
+): boolean {
+  if (quote.kind !== 'text' || !quote.file || quote.file !== target.file) return false
+  if (quote.artifactId !== target.artifactId || quote.version !== target.version) return false
+  if (!isArtifactSourceRange(quote.sourceRange)) return false
+  const { start, end } = quote.sourceRange
+  if (end > target.sourceText.length || quote.text.length > QUOTE_TEXT_MAX) return false
+  if (target.sourceText.slice(start, end) !== quote.text) return false
+  const located = sourceRangeAt(target.sourceText, start, end)
+  if (located === null) return false
+  return located.startLine === quote.sourceRange.startLine && located.startColumn === quote.sourceRange.startColumn
+    && located.endLine === quote.sourceRange.endLine && located.endColumn === quote.sourceRange.endColumn
+}
+
+/** 是否带 HTML 源码定位的文本引用。 */
+export function isArtifactSourceQuote(quote: ArtifactQuote): boolean {
+  return quote.kind === 'text' && quote.file !== undefined && quote.file.trim() !== ''
+    && quote.sourceRange !== undefined && isArtifactSourceRange(quote.sourceRange)
+    && quote.sourceRange.end - quote.sourceRange.start === quote.text.length
 }
 
 const QUOTE = /^<quote ((?:[a-z]+="[^"]*"\s*)+)>([\s\S]*?)<\/quote>\n?/
@@ -159,12 +224,17 @@ export function splitQuote(message: string): { quote: ArtifactQuote | null; text
   const region = parseRegionValue(attributes.region) ?? fromSelector.region
   const anchor = parsePointValue(attributes.anchor) ?? fromSelector.anchor ?? (region ? centerOf(region) : null)
   const file = attributes.file && attributes.file.trim() !== '' ? attributes.file : undefined
+  const body = unescape(match[2])
+  const parsedRange = kindIsText(attributes.kind) ? parseArtifactSourceRange(attributes.range) : null
+  // 位置与正文长度必须一致；不一致的属性按未知属性忽略，仍保留原文本引用。
+  const sourceRange = parsedRange !== null && parsedRange.end - parsedRange.start === body.length ? parsedRange : null
   return {
     quote: {
-      artifactId: attributes.artifact, version, kind: attributes.kind, text: unescape(match[2]),
+      artifactId: attributes.artifact, version, kind: attributes.kind, text: body,
       ...(attributes.label ? { label: attributes.label } : {}),
       ...(attributes.selector ? { selector: attributes.selector } : {}),
       ...(file ? { file } : {}),
+      ...(sourceRange && file ? { sourceRange } : {}),
       ...(region ? { region } : {}),
       ...(anchor ? { anchor } : {})
     },

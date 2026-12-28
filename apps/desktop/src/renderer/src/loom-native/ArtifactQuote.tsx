@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { isArtifactAnnotationQuote, type ArtifactQuote } from './artifact-quote'
+import { isArtifactAnnotationQuote, isArtifactSourceQuote, type ArtifactQuote } from './artifact-quote'
 import { Icon } from './icons'
 import { uiAttribute } from '../interface-language'
 
@@ -17,7 +17,11 @@ const annotationWords = (quote: ArtifactQuote): string | null => {
     : quote.anchor ? uiAttribute('图钉 {0}% · {1}%', percent(quote.anchor.x), percent(quote.anchor.y)) : ''
   return area ? `${area} · ${quote.text}` : quote.text
 }
-const words = (quote: ArtifactQuote) => annotationWords(quote) ?? (quote.kind === 'element' ? quote.label ?? quote.text : quote.text)
+const sourceWords = (quote: ArtifactQuote): string | null => {
+  if (!isArtifactSourceQuote(quote) || !quote.sourceRange) return null
+  return uiAttribute('源码 {0}:{1} · {2}', quote.sourceRange.startLine, quote.sourceRange.startColumn, quote.text)
+}
+const words = (quote: ArtifactQuote) => annotationWords(quote) ?? sourceWords(quote) ?? (quote.kind === 'element' ? quote.label ?? quote.text : quote.text)
 const fullTitle = (quote: ArtifactQuote): string => {
   const text = words(quote)
   return quote.file ? `${text} · ${quote.file}` : text

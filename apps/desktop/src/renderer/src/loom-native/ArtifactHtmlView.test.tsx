@@ -537,3 +537,133 @@ describe('artifact annotation is limited to real static images and quotes only o
     }))
   })
 })
+
+describe('HTML source view quotes the exact visible selection from its real Range', () => {
+  const REPEATED = '<p>同一段</p>\n<script>const label = "同一段";</script>'
+  const quoteButton = (): HTMLButtonElement | null =>
+    query<HTMLButtonElement>('button[aria-label="引用所选文字"]')
+  const selectSource = async (start: number, end: number): Promise<void> => {
+    const pre = query<HTMLPreElement>('pre[data-html-view="source"]')!
+    const text = pre.firstChild as Text
+    const range = document.createRange()
+    range.setStart(text, start)
+    range.setEnd(text, end)
+    const selection = window.getSelection()!
+    selection.removeAllRanges()
+    selection.addRange(range)
+    await act(async () => { document.dispatchEvent(new Event('selectionchange')) })
+  }
+  afterEach(() => { window.getSelection()?.removeAllRanges() })
+
+  it('quotes the second duplicate occurrence with UTF-16 offsets and line/column', async () => {
+    const onQuote = vi.fn()
+    const c1 = candidateOf('c1', ['file1'])
+    const { onClose } = await mount('out/report.html', { status: 'ready', text: REPEATED }, 'file1', {
+      onQuote, candidate: c1, candidates: [c1]
+    })
+    await act(async () => { sourceButton()!.click() })
+    expect(annotateButton()).toBeNull()
+    const first = REPEATED.indexOf('同一段')
+    const second = REPEATED.lastIndexOf('同一段')
+    expect(second).toBeGreaterThan(first)
+    await selectSource(second, second + 3)
+    expect(quoteButton()).not.toBeNull()
+    await act(async () => { quoteButton()!.click() })
+    expect(onQuote).toHaveBeenCalledTimes(1)
+    expect(onQuote).toHaveBeenCalledWith({
+      artifactId: 'file1', version: 1, kind: 'text', text: '同一段', file: 'out/report.html',
+      sourceRange: { start: second, end: second + 3, startLine: 2, startColumn: 24, endLine: 2, endColumn: 27 }
+    })
+    // 只放到现有引用草稿的回调，不发送、不关浮层。
+    expect(onClose).not.toHaveBeenCalled()
+    expect(hoisted.client.request).not.toHaveBeenCalled()
+    // 引用的原文切片就是第二次出现，不是第一次。
+    expect(REPEATED.slice(second, second + 3)).toBe('同一段')
+    expect(quoteButton()).toBeNull()
+  })
+
+  it('drops the stale selection on visual switch and version change, then quotes the new version only after reselecting', async () => {
+    const onQuote = vi.fn()
+    const c1 = candidateOf('c1', ['file1'], null, '2026-11-13T00:00:00Z')
+    const c2 = candidateOf('c2', ['file1'], 'c1', '2026-11-14T00:00:00Z')
+    const { root, selection } = await mount('out/report.html', { status: 'ready', text: REPEATED }, 'file1', {
+      onQuote, candidate: c1, candidates: [c1]
+    })
+    await act(async () => { sourceButton()!.click() })
+    const second = REPEATED.lastIndexOf('同一段')
+    await selectSource(second, second + 3)
+    expect(quoteButton()).not.toBeNull()
+    // 切回视觉预览后选文引用入口消失；即使旧 Range 还指向已卸载的节点也不能引用。
+    await act(async () => { visualButton()!.click() })
+    expect(quoteButton()).toBeNull()
+    expect(frame()).not.toBeNull()
+    await act(async () => { sourceButton()!.click() })
+    await act(async () => { root.render(createElement(ArtifactView, {
+      selection: { artifact: selection.artifact, candidate: c2, bundle: bundleOf(selection.artifact, [c1, c2]) },
+      onClose: () => {}, onRefresh: async () => {}, onQuote
+    })) })
+    await act(async () => {})
+    expect(quoteButton()).toBeNull()
+    await act(async () => { sourceButton()!.click() })
+    await act(async () => {})
+    // 不重新选文时没有任何可点的引用按钮。
+    expect(quoteButton()).toBeNull()
+    await selectSource(second, second + 3)
+    await act(async () => { quoteButton()!.click() })
+    expect(onQuote).toHaveBeenCalledTimes(1)
+    expect(onQuote).toHaveBeenCalledWith(expect.objectContaining({
+      artifactId: 'file1', version: 2, file: 'out/report.html', sourceRange: expect.objectContaining({ start: second, end: second + 3 })
+    }))
+  })
+
+  it('waits for the late preview before showing the source and never quotes from visual mode', async () => {
+    const onQuote = vi.fn()
+    const c1 = candidateOf('c1', ['file1'])
+    const pending: Array<(state: ArtifactPreviewState) => void> = []
+    hoisted.readArtifactPreview.mockImplementationOnce(() => new Promise(resolve => { pending.push(resolve) }))
+    const entry = artifact('out/report.html', 'file1')
+    const container = document.createElement('div')
+    document.body.append(container)
+    const root = createRoot(container)
+    roots.push(root)
+    await act(async () => {
+      root.render(createElement(ArtifactView, {
+        selection: { artifact: entry, candidate: c1, bundle: bundleOf(entry, [c1]) },
+        onClose: () => {}, onRefresh: async () => {}, onQuote
+      }))
+    })
+    expect(sourceButton()).toBeNull()
+    expect(quoteButton()).toBeNull()
+    await act(async () => { pending[0]({ status: 'ready', text: REPEATED }) })
+    await act(async () => {})
+    // 迟到回执落定后默认仍是视觉预览，不会直接暴露源码引用。
+    expect(frame()).not.toBeNull()
+    expect(quoteButton()).toBeNull()
+    await act(async () => { sourceButton()!.click() })
+    const second = REPEATED.lastIndexOf('同一段')
+    await selectSource(second, second + 3)
+    expect(quoteButton()).not.toBeNull()
+    expect(frame()).toBeNull()
+    expect(frame()?.getAttribute('sandbox') ?? 'allow-scripts').toBe('allow-scripts')
+    expect(document.body.innerHTML).not.toContain('allow-same-origin')
+    expect(onQuote).not.toHaveBeenCalled()
+  })
+
+  it('shows the source line and selected words in the existing quote chip and line', async () => {
+    const { ArtifactQuoteChip, ArtifactQuoteLine } = await import('./ArtifactQuote')
+    const { htmlSourceQuote } = await import('./artifact-quote')
+    const second = REPEATED.lastIndexOf('同一段')
+    const quote = htmlSourceQuote({
+      artifactId: 'file1', version: 1, file: 'out/report.html', sourceText: REPEATED,
+      start: second, end: second + 3, text: '同一段'
+    })!
+    const chip = renderToStaticMarkup(createElement(ArtifactQuoteChip, { quote, onRemove: () => {} }))
+    expect(chip).toContain('data-slot="artifact-quote-chip"')
+    expect(chip).toContain('源码 2:24')
+    expect(chip).toContain('同一段')
+    expect(chip).toContain('成果 v1')
+    const line = renderToStaticMarkup(createElement(ArtifactQuoteLine, { quote }))
+    expect(line).toContain('源码 2:24')
+    expect(line).toContain('同一段')
+  })
+})

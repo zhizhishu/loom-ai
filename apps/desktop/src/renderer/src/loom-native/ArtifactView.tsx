@@ -12,7 +12,8 @@ import { AgentMarkdown } from './AgentMarkdown'
 import { ArtifactAnnotation } from './ArtifactAnnotation'
 import { ArtifactPdfPreview } from './ArtifactPdfPreview'
 import { ArtifactPptxPreview } from './ArtifactPptxPreview'
-import type { ArtifactQuote } from './artifact-quote'
+import { htmlSourceQuote, type ArtifactQuote } from './artifact-quote'
+import { readArtifactSourceSelection } from './html-annotation'
 import { markdownDiff, remarkDiff } from './artifact-diff'
 import { Icon } from './icons'
 import { useOpenShareDialog } from './share-dialog'
@@ -269,6 +270,8 @@ export function ArtifactView({ selection, onClose, onRefresh, fallbackFocus = nu
   const [textSelection, setTextSelection] = useState<string | null>(null)
   const [expanded, setExpanded] = useState(false)
   const [actionNotice, setActionNotice] = useState<{ message: string; error?: boolean } | null>(null)
+  // selectionchange 监听只订阅一次；源码态与当前预览文本经 ref 读取，始终以最新原文校验真实 Range。
+  const sourceView = useRef<{ html: boolean; mode: ArtifactHtmlView; text: string | null }>({ html, mode: htmlView, text: null })
   useEffect(() => {
     const readSelection = (): void => {
       const current = window.getSelection()
@@ -276,6 +279,20 @@ export function ArtifactView({ selection, onClose, onRefresh, fallbackFocus = nu
       if (!current || current.isCollapsed || !root || !current.rangeCount
           || !root.contains(current.getRangeAt(0).commonAncestorContainer)) {
         setTextSelection(null)
+        return
+      }
+      const context = sourceView.current
+      if (context.html) {
+        // 网页成果只认源码视图里的真实选文；定位必须对得上当前归档原文，不接受视觉预览或过期正文。
+        const sourceRoot = context.mode === 'source' && context.text !== null
+          ? root.querySelector('pre[data-html-view="source"]') : null
+        const located = sourceRoot !== null && context.text !== null
+          ? readArtifactSourceSelection(sourceRoot, context.text, current) : null
+        if (located === null || !located.ok) {
+          setTextSelection(null)
+          return
+        }
+        setTextSelection(located.text)
         return
       }
       const text = current.toString()
@@ -305,6 +322,14 @@ export function ArtifactView({ selection, onClose, onRefresh, fallbackFocus = nu
   }, [artifact.artifactId])
   useEffect(() => {
     setAnnotating(false)
+    // 版本/文件/内容切换后旧选文位置不再可信：清掉选区入口，必须按新原文重新选。
+    setTextSelection(null)
+    const current = window.getSelection()
+    const root = documentText.current
+    if (current && current.rangeCount > 0 && root) {
+      const ancestor = current.getRangeAt(0).commonAncestorContainer
+      if (root.contains(ancestor)) current.removeAllRanges()
+    }
   }, [artifact.artifactId, artifact.relativePath, artifact.sha256, facts.version, facts.candidate?.candidateId])
   useEffect(() => {
     if (!comparing || previousArtifact === null) return
@@ -321,6 +346,7 @@ export function ArtifactView({ selection, onClose, onRefresh, fallbackFocus = nu
   const readScope = useMemo(() => ({}), [client, missionId, artifact.artifactId, artifact.sha256, facts.version, retry])
   const [loaded, setLoaded] = useState<{ scope: object; state: ArtifactPreviewState } | null>(null)
   const preview: ArtifactPreviewState = loaded?.scope === readScope ? loaded.state : { status: 'reading' }
+  sourceView.current = { html, mode: htmlView, text: preview.status === 'ready' ? preview.text : null }
   useEffect(() => {
     let live = true
     void readArtifactPreview(client, missionId, artifact.artifactId).then(state => {
@@ -633,10 +659,26 @@ export function ArtifactView({ selection, onClose, onRefresh, fallbackFocus = nu
                   onMouseDown={event => event.preventDefault()} onClick={() => {
                     const selection = window.getSelection()
                     const version = quoteVersion
-                    if (!selection || selection.rangeCount !== 1 || selection.isCollapsed
-                      || !documentText.current?.contains(selection.getRangeAt(0).commonAncestorContainer)
-                      || version === null) return
-                    const text = selection.getRangeAt(0).toString()
+                    const root = documentText.current
+                    if (!selection || selection.rangeCount !== 1 || selection.isCollapsed || !root || version === null) return
+                    const range = selection.getRangeAt(0)
+                    if (!root.contains(range.commonAncestorContainer)) return
+                    if (html) {
+                      // 源码选文：再次对真实 Range 与当前归档原文核验，版本切换/选区失效/迟到预览都不引用。
+                      if (htmlView !== 'source' || preview.status !== 'ready') return
+                      const sourceRoot = root.querySelector('pre[data-html-view="source"]')
+                      const located = readArtifactSourceSelection(sourceRoot, preview.text, selection)
+                      if (!located.ok) return
+                      const quote = htmlSourceQuote({
+                        artifactId: artifact.artifactId, version, file: artifact.relativePath,
+                        sourceText: preview.text, start: located.range.start, end: located.range.end, text: located.text
+                      })
+                      if (quote === null) return
+                      onQuote(quote)
+                      setTextSelection(null)
+                      return
+                    }
+                    const text = range.toString()
                     if (!text.trim()) return
                     onQuote({ artifactId: artifact.artifactId, version, kind: 'text', text })
                     setTextSelection(null)

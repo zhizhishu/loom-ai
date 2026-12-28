@@ -10,6 +10,9 @@ import {
   normalizeArtifactRegion,
   splitQuote,
   withQuote,
+  artifactSourceQuoteMatches,
+  htmlSourceQuote,
+  isArtifactSourceQuote,
   type ArtifactQuote
 } from './artifact-quote'
 
@@ -113,6 +116,63 @@ describe('artifact annotation quotes ride the existing element protocol', () => 
     expect(artifactAnnotationQuote({ artifactId: 'a', version: 0, file: 'out/a.html', text: '留言', anchor: { x: 1, y: 1 } })).toBeNull()
     expect(artifactAnnotationQuote({ artifactId: 'a', version: 1, file: '', text: '留言', anchor: { x: 1, y: 1 } })).toBeNull()
     expect(artifactAnnotationQuote({ artifactId: 'a', version: 1, file: 'out/a.html', text: '留言' })).toBeNull()
+  })
+})
+
+describe('HTML source text quotes bind exact original text, version and file', () => {
+  const SOURCE = '<p>同一段</p>\n<p>同一段</p>\n<script>const x = "😀"</script>'
+
+  it('serializes UTF-16 offsets and line/column while staying an old text quote', () => {
+    const start = SOURCE.lastIndexOf('同一段')
+    const quote = htmlSourceQuote({
+      artifactId: 'art-1', version: 2, file: 'out/report.html', sourceText: SOURCE,
+      start, end: start + 3, text: '同一段'
+    })
+    expect(quote).toEqual({
+      artifactId: 'art-1', version: 2, kind: 'text', text: '同一段', file: 'out/report.html',
+      sourceRange: { start, end: start + 3, startLine: 2, startColumn: 4, endLine: 2, endColumn: 7 }
+    })
+    expect(isArtifactSourceQuote(quote!)).toBe(true)
+    const message = withQuote('请改这里', quote)
+    expect(message).toContain('kind="text"')
+    expect(message).toContain('file="out/report.html"')
+    expect(message).toContain(`range="${start}:${start + 3}:2:4:2:7"`)
+    expect(splitQuote(message)).toEqual({ quote, text: '请改这里' })
+    // 旧端只认 artifact/version/kind，新属性按未知属性忽略，原选文仍可读。
+    expect(oldSplitQuote(message)).toEqual({
+      quote: { artifactId: 'art-1', version: 2, kind: 'text', text: '同一段' }, text: '请改这里'
+    })
+    expect(artifactSourceQuoteMatches(quote!, { artifactId: 'art-1', version: 2, file: 'out/report.html', sourceText: SOURCE })).toBe(true)
+    expect(artifactSourceQuoteMatches(quote!, { artifactId: 'art-1', version: 3, file: 'out/report.html', sourceText: SOURCE })).toBe(false)
+    expect(artifactSourceQuoteMatches(quote!, { artifactId: 'art-1', version: 2, file: 'out/other.html', sourceText: SOURCE })).toBe(false)
+    expect(artifactSourceQuoteMatches(quote!, { artifactId: 'art-1', version: 2, file: 'out/report.html', sourceText: SOURCE.replace('同一段', '变了') })).toBe(false)
+    // 只把正文和偏移改一致并不能冒充：行列必须与原文实际位置相符。
+    expect(artifactSourceQuoteMatches(quote!, { artifactId: 'art-1', version: 2, file: 'out/report.html', sourceText: SOURCE.replace(/\n/g, ' ') })).toBe(false)
+  })
+
+  it('refuses mismatched slices, missing file, bad offsets or over-limit text', () => {
+    const start = SOURCE.lastIndexOf('同一段')
+    expect(htmlSourceQuote({ artifactId: 'a', version: 1, file: 'out/a.html', sourceText: SOURCE, start, end: start + 3, text: '不同文' })).toBeNull()
+    expect(htmlSourceQuote({ artifactId: 'a', version: 1, file: '', sourceText: SOURCE, start, end: start + 3, text: '同一段' })).toBeNull()
+    expect(htmlSourceQuote({ artifactId: 'a', version: 0, file: 'out/a.html', sourceText: SOURCE, start, end: start + 3, text: '同一段' })).toBeNull()
+    expect(htmlSourceQuote({ artifactId: 'a', version: 1, file: 'out/a.html', sourceText: SOURCE, start: -1, end: 2, text: '同一' })).toBeNull()
+    expect(htmlSourceQuote({ artifactId: 'a', version: 1, file: 'out/a.html', sourceText: SOURCE, start, end: start + 3, text: ' '.repeat(3) })).toBeNull()
+    const long = 'x'.repeat(QUOTE_TEXT_MAX + 1)
+    expect(htmlSourceQuote({ artifactId: 'a', version: 1, file: 'out/a.html', sourceText: long, start: 0, end: long.length, text: long })).toBeNull()
+  })
+
+  it('keeps old text quotes, selectors and malformed source ranges intact', () => {
+    const old: ArtifactQuote = { artifactId: 'a', version: 1, kind: 'text', text: '核对首页截图' }
+    expect(splitQuote(withQuote('请继续', old)).quote).toEqual(old)
+    expect(isArtifactSourceQuote(old)).toBe(false)
+    // 旧文本引用即使带 file 但没有 range，也保持原样，不凭空补位置。
+    const oldFile: ArtifactQuote = { ...old, file: 'out/a.html' }
+    expect(splitQuote(withQuote('正文', oldFile)).quote).toEqual(oldFile)
+    // 不匹配的 range 属性按未知属性忽略，不把旧引用变错。
+    const malformed = splitQuote('<quote artifact="a" version="1" kind="text" file="out/a.html" range="1:9:1:2:1:10">短</quote>\n正文')
+    expect(malformed.quote).toEqual({ artifactId: 'a', version: 1, kind: 'text', text: '短', file: 'out/a.html' })
+    const element = artifactAnnotationQuote({ artifactId: 'a', version: 1, file: 'out/a.html', text: '留言', anchor: { x: 1, y: 1 } })
+    expect(splitQuote(withQuote('正文', element)).quote).toEqual(element)
   })
 })
 
