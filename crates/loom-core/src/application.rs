@@ -24718,6 +24718,11 @@ async fn run_core(
         ) {
             eprintln!("[startup] stage=pi_provider_model_rotation skipped: {error:#}");
         }
+        if let Err(error) =
+            loom_core::pi_provider_settings::ensure_managed_thinking_map(&core.data_dir)
+        {
+            eprintln!("[startup] stage=pi_provider_thinking_map skipped: {error:#}");
+        }
     }
 
     output_tx

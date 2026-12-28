@@ -615,6 +615,7 @@ pub(crate) struct PiHost {
     executable_path: PathBuf,
     builtin_tools: Option<BuiltinToolProcessConfig>,
     config_root: PathBuf,
+    pi_agent_dir: Option<PathBuf>,
     binding_path: PathBuf,
     binding_generation: AtomicU64,
     binding_document: RwLock<Option<PiHostBindingDocument>>,
@@ -1024,6 +1025,15 @@ impl PiHost {
         if let Some(environment) = launch.environment {
             environment.apply(&mut command)?;
         }
+        // Bind the exact Pi agent root this child uses; probes read markers from this root only.
+        let pi_agent_dir = crate::runtime_discovery::runtime_environment_variable(
+            AdapterKind::Pi,
+            "PI_CODING_AGENT_DIR",
+        )
+        .map(PathBuf::from);
+        if let Some(dir) = &pi_agent_dir {
+            command.env("PI_CODING_AGENT_DIR", dir);
+        }
         if let Some(config) = &launch.builtin_tools {
             config.configure_command(&mut command)?;
         }
@@ -1102,6 +1112,7 @@ impl PiHost {
             executable_path: launch.executable.to_path_buf(),
             builtin_tools: launch.builtin_tools.clone(),
             config_root,
+            pi_agent_dir,
             binding_path,
             binding_generation: AtomicU64::new(1),
             binding_document: RwLock::new(Some(initial_document)),
@@ -1200,6 +1211,7 @@ impl PiHost {
             executable_path: PathBuf::from(&remote.frozen.target.program),
             builtin_tools: Some(remote.builtin.clone()),
             config_root: PathBuf::new(),
+            pi_agent_dir: None,
             binding_path: PathBuf::new(),
             binding_generation: AtomicU64::new(1),
             binding_document: RwLock::new(Some(document)),
@@ -4983,9 +4995,64 @@ pub(crate) async fn model_catalog_probe(executable: &Path) -> Result<Value> {
     result
 }
 
+fn probe_generated_thinking_markers(host: &PiHost) -> Value {
+    host.pi_agent_dir
+        .as_deref()
+        .and_then(crate::pi_provider_settings::read_probe_generated_markers)
+        .unwrap_or(Value::Null)
+}
+
+fn tag_generated_thinking_maps(catalog: &mut Value, markers: &Value) {
+    let Some(models) = catalog.as_array_mut() else {
+        return;
+    };
+    // Never trust an internal tag a native catalog entry supplied itself.
+    for model in models.iter_mut() {
+        if let Some(fields) = model.as_object_mut() {
+            fields.remove("loomGeneratedThinkingMap");
+        }
+    }
+    let Some(markers) = markers.as_object() else {
+        return;
+    };
+    for model in models {
+        let Some(fields) = model.as_object_mut() else {
+            continue;
+        };
+        if fields.get("provider").and_then(Value::as_str) != Some("loom") {
+            continue;
+        }
+        let Some(id) = fields.get("id").and_then(Value::as_str).map(str::to_owned) else {
+            continue;
+        };
+        if crate::pi_provider_settings::local_catalog_thinking_levels(&id).is_none() {
+            continue;
+        }
+        let Some(marker) = markers.get(&id) else {
+            continue;
+        };
+        if !crate::pi_provider_settings::is_product_thinking_marker(marker) {
+            continue;
+        }
+        if marker.get("map") != fields.get("thinkingLevelMap") {
+            continue;
+        }
+        if fields.get("api").and_then(Value::as_str) != Some("openai-completions") {
+            continue;
+        }
+        let Some(base) = fields.get("baseUrl").and_then(Value::as_str) else {
+            continue;
+        };
+        if !crate::pi_provider_settings::is_managed_oct_endpoint(base) {
+            continue;
+        }
+        fields.insert("loomGeneratedThinkingMap".into(), marker.clone());
+    }
+}
+
 async fn read_probe_model_catalog(host: &PiHost) -> Result<Value> {
     let response = host.command("get_available_models", json!({})).await?;
-    let catalog = response
+    let mut catalog = response
         .pointer("/data/models")
         .cloned()
         .context("Pi probe model catalog is unavailable")?;
@@ -5014,6 +5081,8 @@ async fn read_probe_model_catalog(host: &PiHost) -> Result<Value> {
     }) {
         bail!("Pi probe model catalog contains an invalid entry");
     }
+    let markers = probe_generated_thinking_markers(host);
+    tag_generated_thinking_maps(&mut catalog, &markers);
     Ok(catalog)
 }
 
@@ -6027,7 +6096,7 @@ while IFS= read -r request; do
       if [ -f "$fixture_dir/catalog-empty" ]; then
         printf '{"type":"response","id":"%s","success":true,"command":"get_available_models","data":{"models":[]}}\n' "$request_id"
       else
-        printf '{"type":"response","id":"%s","success":true,"command":"get_available_models","data":{"models":[{"provider":"minimax","id":"MiniMax-M3","name":"MiniMax M3"},{"provider":"other","id":"MiniMax-M3"},{"provider":"minimax","id":"next"},{"provider":"loom","id":"deepseek-v4.1-flash","name":"DeepSeek"}]}}\n' "$request_id"
+        printf '{"type":"response","id":"%s","success":true,"command":"get_available_models","data":{"models":[{"provider":"minimax","id":"MiniMax-M3","name":"MiniMax M3"},{"provider":"other","id":"MiniMax-M3"},{"provider":"minimax","id":"next"},{"provider":"loom","id":"deepseek-v4.1-flash","name":"DeepSeek","api":"openai-completions","baseUrl":"https://oct.agent-ai.vip/v1","reasoning":true,"thinkingLevelMap":{"max":"max"}}]}}\n' "$request_id"
       fi
       ;;
     new_session)
@@ -6055,7 +6124,11 @@ while IFS= read -r request; do
       ;;
     set_thinking_level)
       thinking_level=$(printf '%s\n' "$request" | /usr/bin/sed -n 's/.*"level":"\([^"]*\)".*/\1/p')
-      if [ "$thinking_level" = max ]; then thinking_level=high; fi
+      case "$model_id:$thinking_level" in
+        deepseek-v4.1-flash:max) ;;
+        deepseek-v4.1-flash:xhigh) thinking_level=high ;;
+        *:max) thinking_level=high ;;
+      esac
       printf '{"type":"response","id":"%s","success":true,"command":"set_thinking_level","data":{"level":"%s"}}\n' "$request_id" "$thinking_level"
       ;;
     emit_record)
@@ -6445,6 +6518,118 @@ done
         );
         let requests = std::fs::read_to_string(root.join("requests.jsonl")).unwrap();
         assert!(requests.contains("\"modelId\":\"deepseek-v4.1-flash\""));
+        host.shutdown_and_reap().await;
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    // Pi applies `max` only when the selected model's thinkingLevelMap declares it. The
+    // managed OCT catalog entry does; an unmapped xhigh is clamped by Pi and must fail
+    // instead of silently downgrading, while old off/minimal selections keep working.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn activation_applies_managed_max_and_rejects_unmapped_xhigh_without_downgrade() {
+        let root =
+            std::env::temp_dir().join(format!("loom-pi-thinking-map-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let executable = write_pi_host_fixture(&root);
+        let (host, _probe_root) = spawn_probe_host(&executable).await.unwrap();
+        let state = host.command("get_state", json!({})).await.unwrap();
+        let session_id = state["data"]["sessionId"].as_str().unwrap();
+        let session_file = PathBuf::from(state["data"]["sessionFile"].as_str().unwrap());
+        let locators = root.join("locators");
+        write_session_locator(&locators, session_id, &session_file, &host.cwd, false).unwrap();
+        let seed = PiBindingSeed {
+            agent_run_id: "run".into(),
+            execution_epoch: 1,
+            native_binding_id: "binding".into(),
+            native_binding_generation: 1,
+            expected_native_session_id: Some(session_id.into()),
+            bootstrap: "fixture".into(),
+            bootstrap_payload_digest: "fixture".into(),
+        };
+        let frozen_for = |requested: Option<&str>| -> FrozenAgentRuntimeConfig {
+            serde_json::from_value(json!({
+                "adapterKind":"pi", "installationId":"fixture", "installationGeneration":1,
+                "searchEnvironmentGeneration":0, "executablePath":executable, "authScope":"default",
+                "reportedVersion":null, "executableFingerprint":"fixture", "capabilities":[],
+                "protocolVersion":"pi-rpc",
+                "model": {"source":"explicit",
+                    "modelId":"pi://model?provider=loom&id=deepseek-v4.1-flash",
+                    "options":requested.map(|value| json!({"thinking_level":value})).unwrap_or(json!({}))},
+                "permissions":{"adapterKind":"pi","schemaVersion":1,"values":{}},
+                "nativeSessionCompatibilityKey":null,"bindingCompatibilityDigest":"fixture",
+                "hostConfigDigest":"fixture","configDigest":"fixture"
+            }))
+            .unwrap()
+        };
+        for (requested, observed) in [
+            (Some("max"), "max"),
+            (Some("off"), "off"),
+            (Some("minimal"), "minimal"),
+            (Some("medium"), "medium"),
+            (None, "medium"),
+        ] {
+            let frozen = frozen_for(requested);
+            std::fs::write(root.join("requests.jsonl"), "").unwrap();
+            *host.model_identity.write().await =
+                Some(("loom".into(), "deepseek-v4.1-flash".into(), "off".into()));
+            host.activate(&seed, &locators, &frozen).await.unwrap();
+            assert_eq!(
+                host.model_identity.read().await.as_ref().unwrap(),
+                &(
+                    "loom".to_string(),
+                    "deepseek-v4.1-flash".to_string(),
+                    observed.to_string()
+                )
+            );
+            let requests = std::fs::read_to_string(root.join("requests.jsonl")).unwrap();
+            let commands = requests
+                .lines()
+                .map(|line| {
+                    serde_json::from_str::<Value>(line).unwrap()["type"]
+                        .as_str()
+                        .unwrap()
+                        .to_owned()
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(
+                commands
+                    .iter()
+                    .filter(|command| *command == "set_thinking_level")
+                    .count(),
+                usize::from(requested.is_some()),
+                "{requested:?}"
+            );
+            if let Some(requested) = requested {
+                assert!(
+                    requests.contains(&format!("\"level\":\"{requested}\"")),
+                    "{requested}"
+                );
+            }
+            assert_eq!(commands.last().unwrap(), "get_state");
+        }
+        // Pi clamps xhigh to high because the managed map does not declare xhigh; activation
+        // must reject the mismatch and report the observed value instead of claiming success.
+        let frozen = frozen_for(Some("xhigh"));
+        std::fs::write(root.join("requests.jsonl"), "").unwrap();
+        let error = host
+            .activate(&seed, &locators, &frozen)
+            .await
+            .err()
+            .expect("xhigh override must fail");
+        assert_eq!(
+            activation_failure_kind(&error),
+            Some(PiActivationFailureKind::ConfigurationFailed)
+        );
+        let message = error.to_string();
+        assert!(
+            message.contains("requested=xhigh, observed=high"),
+            "{message}"
+        );
+        assert!(
+            message.contains("available=off,minimal,low,medium,high,max"),
+            "{message}"
+        );
         host.shutdown_and_reap().await;
         std::fs::remove_dir_all(root).unwrap();
     }
@@ -7925,6 +8110,7 @@ done
             executable_path: PathBuf::from("pi"),
             builtin_tools: None,
             config_root: PathBuf::new(),
+            pi_agent_dir: None,
             binding_path: PathBuf::new(),
             binding_generation: AtomicU64::new(1),
             binding_document: RwLock::new(Some(PiHostBindingDocument {

@@ -177,21 +177,63 @@ fn read_json(path: &Path, label: &str) -> Result<Map<String, Value>> {
     }
 }
 
-fn write_json(path: &Path, document: &Map<String, Value>) -> Result<()> {
-    let text = format!("{}\n", serde_json::to_string_pretty(document)?);
+fn write_private_atomic(
+    path: &Path,
+    text: &[u8],
+    label: &str,
+    invalid_parent: &'static str,
+    invalid_name: &'static str,
+) -> Result<()> {
+    let parent = path.parent().context(invalid_parent)?;
     let name = path
         .file_name()
-        .context("Pi 配置文件名无效。")?
+        .context(invalid_name)?
         .to_string_lossy()
         .into_owned();
-    let temporary = path.with_file_name(format!("{name}.tmp"));
-    std::fs::write(&temporary, text.as_bytes())?;
-    // Replaces the previous file in one step, so a failure never truncates valid JSON.
-    if let Err(error) = std::fs::rename(&temporary, path) {
-        let _ = std::fs::remove_file(&temporary);
-        return Err(error.into());
+    let temporary = parent.join(format!(".{name}.{}.tmp", uuid::Uuid::new_v4()));
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
     }
-    Ok(())
+    // Cleanup is only reachable after this call created our own temporary file.
+    let mut file = options
+        .open(&temporary)
+        .with_context(|| format!("无法创建 {label} 的临时文件。"))?;
+    let result = (|| -> Result<()> {
+        file.write_all(text)?;
+        file.sync_all()?;
+        drop(file);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&temporary, std::fs::Permissions::from_mode(0o600))?;
+        }
+        reject_symlink(path, label)?;
+        std::fs::rename(&temporary, path)?;
+        #[cfg(unix)]
+        {
+            let _ = std::fs::File::open(parent).and_then(|directory| directory.sync_all());
+        }
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&temporary);
+    }
+    result.with_context(|| format!("无法写入 {label}；未写入任何修改。"))
+}
+
+fn write_json(path: &Path, document: &Map<String, Value>, label: &str) -> Result<()> {
+    let text = format!("{}\n", serde_json::to_string_pretty(document)?);
+    write_private_atomic(
+        path,
+        text.as_bytes(),
+        label,
+        "Pi 配置路径无效。",
+        "Pi 配置文件名无效。",
+    )
 }
 
 fn yaml_key(name: &str) -> serde_yaml::Value {
@@ -297,50 +339,19 @@ fn update_patch(entries: &mut Vec<serde_yaml::Value>, base_url: &str) -> Result<
 
 /// Temporary file plus rename keeps the previous patch intact on every failure.
 fn write_patch(path: &Path, entries: &[serde_yaml::Value]) -> Result<()> {
-    let parent = path.parent().context("DSH 配置文件路径无效。")?;
-    let name = path
-        .file_name()
-        .context("DSH 配置文件名无效。")?
-        .to_string_lossy()
-        .into_owned();
     let document = serde_yaml::Value::Sequence(entries.to_vec());
     let mut text = serde_yaml::to_string(&document)
         .with_context(|| format!("无法序列化 {DSH_PATCH_LABEL}；未写入任何修改。"))?;
     if !text.ends_with('\n') {
         text.push('\n');
     }
-    let temporary = parent.join(format!(".{name}.{}.tmp", uuid::Uuid::new_v4()));
-    let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let mut file = options
-        .open(&temporary)
-        .with_context(|| format!("无法创建 {DSH_PATCH_LABEL} 的临时文件。"))?;
-    let result = (|| -> Result<()> {
-        file.write_all(text.as_bytes())?;
-        file.sync_all()?;
-        drop(file);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&temporary, std::fs::Permissions::from_mode(0o600))?;
-        }
-        reject_symlink(path, DSH_PATCH_LABEL)?;
-        std::fs::rename(&temporary, path)?;
-        #[cfg(unix)]
-        {
-            let _ = std::fs::File::open(parent).and_then(|directory| directory.sync_all());
-        }
-        Ok(())
-    })();
-    if result.is_err() {
-        let _ = std::fs::remove_file(&temporary);
-    }
-    result.with_context(|| format!("无法写入 {DSH_PATCH_LABEL}；未写入任何修改。"))
+    write_private_atomic(
+        path,
+        text.as_bytes(),
+        DSH_PATCH_LABEL,
+        "DSH 配置文件路径无效。",
+        "DSH 配置文件名无效。",
+    )
 }
 
 /// `$NAME` is the only accepted `apiKey` form; a plaintext key is never read or written.
@@ -505,6 +516,33 @@ fn snapshot(
         .map(str::to_owned)
         .or_else(|| process_environment_key(key_name));
     // The reported protocol is the one the reported model would actually use.
+    let model_limits: Vec<Value> = section
+        .and_then(|section| section.get("models"))
+        .and_then(Value::as_array)
+        .map(|models| {
+            models
+                .iter()
+                .filter_map(|model| {
+                    let id = model
+                        .get("id")
+                        .and_then(Value::as_str)
+                        .filter(|id| !id.trim().is_empty())?;
+                    let limits =
+                        PiLimits::resolve(id, Some(model), &Map::new(), &SaveParams::default())
+                            .ok()?;
+                    let mut item = json!({
+                        "id": id,
+                        "contextWindow": limits.window,
+                        "maxTokens": limits.output,
+                    });
+                    if let Some(reasoning) = model.get("reasoning").and_then(Value::as_bool) {
+                        item["reasoning"] = json!(reasoning);
+                    }
+                    Some(item)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
     let api = effective_api(section, &model_id);
     let mut snapshot = json!({
         "status": "ready",
@@ -512,6 +550,7 @@ fn snapshot(
         "baseUrl": text(section, "baseUrl"),
         "api": api,
         "modelIds": model_ids,
+        "modelLimits": model_limits,
         "modelId": model_id,
         "contextWindow": limits.window,
         "maxTokens": limits.output,
@@ -613,6 +652,211 @@ fn default_model(model_id: &str, reasoning: Option<bool>) -> Value {
         "reasoning": reasoning.unwrap_or_else(|| model_id_suggests_reasoning(model_id)),
         "input": ["text"],
     })
+}
+
+/// The managed OCT endpoint (`DEFAULT_BASE_URL`); one trailing slash names the same endpoint.
+/// Another path, port, query, fragment or userinfo is not covered.
+pub(crate) fn is_managed_oct_endpoint(base_url: &str) -> bool {
+    base_url.strip_suffix('/').unwrap_or(base_url) == DEFAULT_BASE_URL
+}
+
+/// Local catalog fallback by exact model id (`mikka-current/lib/model-catalog-snapshot.json`
+/// lines 517/542: reasoning `none/low/high/max`). This is a local catalog fact for the managed
+/// Pi OCT route without a declaration, not an OCT live measurement; other models keep Pi's
+/// native behavior.
+pub(crate) fn local_catalog_thinking_levels(model_id: &str) -> Option<&'static [&'static str]> {
+    match model_id {
+        "deepseek-v4.1-flash" | "deepseek-v4-pro" => Some(&["off", "low", "high", "max"][..]),
+        _ => None,
+    }
+}
+
+/// Top-level models.json product namespace marker for generated thinking maps. It is never a
+/// provider/model field, so Pi does not send it on the wire. Each entry records the model id,
+/// original generated map and the managed line that owned it.
+const MANAGED_THINKING_MARKER: &str = "loomManagedThinkingMaps";
+
+fn generated_thinking_marker() -> Value {
+    json!({
+        "map": { "max": "max" },
+        "api": DEFAULT_API,
+        "baseUrl": DEFAULT_BASE_URL,
+    })
+}
+
+/// Only the complete known product v1 record proves ownership. Unknown marker shapes never
+/// delete a map.
+pub(crate) fn is_product_thinking_marker(marker: &Value) -> bool {
+    let Some(fields) = marker.as_object() else {
+        return false;
+    };
+    fields.len() == 3
+        && fields.get("map") == Some(&json!({"max": "max"}))
+        && fields.get("api").and_then(Value::as_str) == Some(DEFAULT_API)
+        && fields.get("baseUrl").and_then(Value::as_str) == Some(DEFAULT_BASE_URL)
+}
+
+/// Read-only marker reader for the actual Pi probe overlay root fixed when the child was
+/// spawned. Verifies the managed provider section, exact model, effective api/baseUrl, current
+/// runtime map and complete product v1 marker. Read failures or unknown markers return `None`.
+pub(crate) fn read_probe_generated_markers(agent_dir: &Path) -> Option<Value> {
+    let home = agent_dir.to_path_buf();
+    if !normalized_absolute(&home) {
+        return None;
+    }
+    let path = confined_file(&home, MODELS_FILE).ok()?;
+    crate::camp_attachment_view::reject_existing_symlink_components(&home).ok()?;
+    reject_symlink(&path, MODELS_LABEL).ok()?;
+    let models = read_json(&path, MODELS_LABEL).ok()?;
+    let markers = models.get(MANAGED_THINKING_MARKER)?.as_object()?;
+    let existing = section(&models).ok()??;
+    let base_url = text(Some(existing), "baseUrl").trim();
+    if !is_managed_oct_endpoint(base_url) {
+        return None;
+    }
+    let provider_api = text(Some(existing), "api");
+    let catalog = existing.get("models")?.as_array()?;
+    let mut known = Map::new();
+    for (id, marker) in markers {
+        if local_catalog_thinking_levels(id).is_none() || !is_product_thinking_marker(marker) {
+            continue;
+        }
+        let Some(model) = catalog
+            .iter()
+            .find(|model| model.get("id").and_then(Value::as_str) == Some(id.as_str()))
+        else {
+            continue;
+        };
+        let model_api = model
+            .get("api")
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty())
+            .unwrap_or(provider_api);
+        if model_api != DEFAULT_API
+            || model.get("reasoning").and_then(Value::as_bool) != Some(true)
+            || model.get("thinkingLevelMap") != marker.get("map")
+        {
+            continue;
+        }
+        known.insert(id.clone(), marker.clone());
+    }
+    (!known.is_empty()).then(|| Value::Object(known))
+}
+
+/// Reconcile product-owned generated thinking maps across the whole provider catalog. A map is
+/// removed only when a complete product v1 marker proves ownership, its content still equals the
+/// recorded original, and the effective line/model no longer qualifies. Unmarked maps (even
+/// equal `{max:max}`), user-overridden maps and unknown/bad markers (including non-object top
+/// level or orphan entries) are preserved untouched.
+fn reconcile_managed_thinking_maps(
+    models: &mut Map<String, Value>,
+    base_url: &str,
+    provider_api: &str,
+) -> bool {
+    let old_marker = models.remove(MANAGED_THINKING_MARKER);
+    let had_marker = old_marker.is_some();
+    let mut markers = match old_marker {
+        None => Map::new(),
+        Some(Value::Object(markers)) => markers,
+        Some(other) => {
+            models.insert(MANAGED_THINKING_MARKER.into(), other);
+            return false;
+        }
+    };
+    let mut markers_changed = false;
+    let mut changed = false;
+    if let Some(catalog) = models
+        .get_mut("providers")
+        .and_then(Value::as_object_mut)
+        .and_then(|providers| providers.get_mut(PROVIDER_ID))
+        .and_then(|provider| provider.get_mut("models"))
+        .and_then(Value::as_array_mut)
+    {
+        for model in catalog {
+            let Some(model_id) = model.get("id").and_then(Value::as_str) else {
+                continue;
+            };
+            let model_id = model_id.to_owned();
+            let model_api = model
+                .get("api")
+                .and_then(Value::as_str)
+                .filter(|value| !value.is_empty())
+                .unwrap_or(provider_api);
+            let eligible = local_catalog_thinking_levels(&model_id).is_some()
+                && model.get("reasoning").and_then(Value::as_bool) == Some(true)
+                && model_api == DEFAULT_API
+                && is_managed_oct_endpoint(base_url);
+            if let Some(marker) = markers.get(&model_id) {
+                let owned = is_product_thinking_marker(marker)
+                    && local_catalog_thinking_levels(&model_id).is_some();
+                if !owned {
+                    // Unknown/bad marker for this model: never overwrite it or add a map.
+                    continue;
+                }
+                let original = marker.get("map");
+                let current_is_original = model
+                    .get("thinkingLevelMap")
+                    .is_some_and(|map| Some(map) == original);
+                if current_is_original {
+                    if !eligible {
+                        if let Some(fields) = model.as_object_mut() {
+                            fields.remove("thinkingLevelMap");
+                        }
+                        markers.remove(&model_id);
+                        markers_changed = true;
+                        changed = true;
+                    }
+                } else {
+                    markers.remove(&model_id);
+                    markers_changed = true;
+                }
+            }
+            if eligible && model.get("thinkingLevelMap").is_none() {
+                if let Some(fields) = model.as_object_mut() {
+                    fields.insert("thinkingLevelMap".into(), json!({ "max": "max" }));
+                    markers.insert(model_id.clone(), generated_thinking_marker());
+                    markers_changed = true;
+                    changed = true;
+                }
+            }
+        }
+    }
+    if markers.is_empty() && !had_marker {
+        return changed;
+    }
+    if markers.is_empty() && !markers_changed && !changed {
+        models.insert(MANAGED_THINKING_MARKER.into(), Value::Object(markers));
+        return false;
+    }
+    if !markers.is_empty() {
+        models.insert(MANAGED_THINKING_MARKER.into(), Value::Object(markers));
+    }
+    changed || markers_changed
+}
+
+/// Startup maintenance: idempotently reconcile product-owned runtime maps in an existing
+/// managed models.json. Missing files, unknown gateways, other models, non-thinking models and
+/// unmarked explicit maps keep their behavior; confinement, symlink checks and atomic write
+/// match `save_provider`.
+pub fn ensure_managed_thinking_map(data_dir: &Path) -> Result<bool> {
+    let home = runtime_home(data_dir);
+    let models_path = confined_file(&home, MODELS_FILE)?;
+    if !models_path.is_file() {
+        return Ok(false);
+    }
+    crate::camp_attachment_view::reject_existing_symlink_components(&home)?;
+    reject_symlink(&models_path, MODELS_LABEL)?;
+    let mut models = read_json(&models_path, MODELS_LABEL)?;
+    let Some(existing) = section(&models)? else {
+        return Ok(false);
+    };
+    let base_url = text(Some(existing), "baseUrl").trim().to_owned();
+    let provider_api = text(Some(existing), "api").to_owned();
+    let changed = reconcile_managed_thinking_maps(&mut models, &base_url, &provider_api);
+    if changed {
+        write_json(&models_path, &models, MODELS_LABEL)?;
+    }
+    Ok(changed)
 }
 
 /// The model IDs Pi's built-in catalog marks as reasoning-capable; a custom ID that matches none
@@ -867,6 +1111,7 @@ fn save_provider(
         fields.insert("contextWindow".into(), json!(limits.window));
         fields.insert("maxTokens".into(), json!(limits.output));
     }
+    reconcile_managed_thinking_maps(&mut models, base_url, &api);
     let compaction = settings
         .entry("compaction")
         .or_insert_with(|| json!({}))
@@ -879,8 +1124,8 @@ fn save_provider(
     settings.insert("defaultModel".into(), json!(model_id));
     // The key is committed first: a later file failure leaves the previous configuration intact.
     save_keys(database, api_key, params.key_revision, owns_dsh)?;
-    write_json(&models_path, &models)?;
-    write_json(&settings_path, &settings)?;
+    write_json(&models_path, &models, MODELS_LABEL)?;
+    write_json(&settings_path, &settings, SETTINGS_LABEL)?;
     if owns_dsh {
         std::fs::create_dir_all(&acp_home)?;
         #[cfg(unix)]

@@ -23,7 +23,7 @@ export function modelMenuValue(model: ModelDescriptor) {
 
 const levelNames: Record<string, string> = {
   none: '关', off: '关', disabled: '关', minimal: '极低', low: '低', medium: '中', high: '高',
-  xhigh: '超高', 'extra-high': '超高', max: '最高', auto: '自动', on: '开'
+  xhigh: '极高', 'extra-high': '极高', max: '最高', auto: '自动', on: '开'
 }
 
 export function explicitModelSelection(row: ModelDescriptor): Extract<ModelSelection, { mode: 'explicit' }> {
@@ -62,11 +62,30 @@ export function ComposerModelPicker({ client, agent, permissions, catalog, theme
 
   const optionValue = (opt: ModelDescriptor['options'][number]) => explicit?.options[opt.key] ?? opt.defaultValue
   const displayLevel = (level: { value: string; label: string }) => t(levelNames[level.value.toLowerCase()] ?? (level.label || level.value))
-  const first = thinking[0], current = first?.values.find(level => level.value === optionValue(first))
+  const rawMenuLevels = effectiveModel?.runtimeMetadata?.piThinkingLevels
+  const allowedLevels = runtime?.adapterKind === 'pi' && Array.isArray(rawMenuLevels)
+    ? rawMenuLevels.filter((value): value is string => typeof value === 'string')
+    : []
+  const menuValues = (option: ModelDescriptor['options'][number]) => allowedLevels.length
+    && runtime?.adapterKind === 'pi' && option.key === 'thinking_level'
+    ? option.values.filter(level => allowedLevels.includes(level.value)) : option.values
+  const first = thinking[0], selectedValue = first ? optionValue(first) : undefined
+  const explicitValue = first ? explicit?.options[first.key] : undefined
+  const current = first ? menuValues(first).find(level => level.value === selectedValue) : undefined
+  // Only a real saved explicit value is retained as the old selection; a stale catalog
+  // defaultValue is not user intent and must not look supported or remapped.
+  const retained = !current && typeof explicitValue === 'string' && explicitValue ? { value: explicitValue, label: explicitValue } : undefined
+  // A value still present in the raw runtime catalog but hidden from the new menu remains runnable;
+  // only a value gone from the runtime catalog is actually unavailable.
+  const legacyRetained = retained && Boolean(first?.values.some(level => level.value === retained.value))
+  const retainedHint = retained
+    ? legacyRetained ? t('{0} · {1}', t('已保存'), t('可用')) : t('{0} · {1}', t('已保存'), t('当前不可用'))
+    : ''
+  const shownLevel = current ?? retained
   const unavailable = disabled || !thinking.length || Boolean(explicit && !selected)
   const hint = explicit && !selected ? t('已选模型 {0} 不在当前列表里，不会自动切换', label)
     : !runtime ? t('请先为助手设置引擎') : catalog.status === 'loading' ? t('正在读取模型目录…')
-    : catalog.status === 'error' ? t('模型目录暂不可用') : !thinking.length ? t('当前模型不支持调节思考等级') : t('思考档位')
+    : catalog.status === 'error' ? t('模型目录暂不可用') : !thinking.length ? t('当前模型不支持调节思考等级') : retained ? retainedHint : t('思考档位')
 
   async function save(model: ModelSelection) {
     if (!runtime || disabled || pending.current) return
@@ -135,19 +154,20 @@ export function ComposerModelPicker({ client, agent, permissions, catalog, theme
     </Menu.Content></div></Menu.Portal></Menu.Root>
     <Menu.Root><Menu.Trigger asChild><button type="button" className="ln-action ln-composer-picker" data-testid="composer-thinking"
       disabled={unavailable} title={hint}>
-      <span className="ln-composer-picker-label">{current && !(explicit && !selected) ? t('思考：{0}', displayLevel(current)) : t('思考')}</span><Icon name="down" size={12}/>
+      <span className="ln-composer-picker-label">{shownLevel && !(explicit && !selected) ? t('思考：{0}', displayLevel(shownLevel)) : t('思考')}</span><Icon name="down" size={12}/>
     </button></Menu.Trigger><Menu.Portal><div className="ln-portal" data-theme={theme}>
       <Menu.Content className="ln-choice-menu" side="top" align="end" sideOffset={6} collisionPadding={8}
         aria-label={t('思考档位')} style={{ maxWidth: 'calc(100vw - 16px)', maxHeight: 'var(--radix-dropdown-menu-content-available-height)', overflowY: 'auto' }}>
         {thinking.map(option => <div key={option.key}><Menu.Label>{thinking.length === 1 ? t('思考档位') : option.label}</Menu.Label>
           <Menu.RadioGroup aria-label={option.label} value={String(optionValue(option) ?? '')}>
-            {option.values.map(level => <Menu.RadioItem key={level.value} value={level.value} disabled={unavailable} className="ln-choice-item" onSelect={event => {
+            {menuValues(option).map(level => <Menu.RadioItem key={level.value} value={level.value} disabled={unavailable} className="ln-choice-item" onSelect={event => {
               event.preventDefault()
               if (!effectiveModel || (explicit && level.value === optionValue(option))) return
               const base = explicit ?? explicitModelSelection(effectiveModel)
               void save({ ...base, options: { ...base.options, [option.key]: level.value } })
             }}>{displayLevel(level)}<Menu.ItemIndicator><Icon name="check" size={12}/></Menu.ItemIndicator></Menu.RadioItem>)}
           </Menu.RadioGroup></div>)}
+        {retained && <small role="status">{retainedHint}</small>}
         {feedback}
       </Menu.Content></div></Menu.Portal></Menu.Root></>
 }

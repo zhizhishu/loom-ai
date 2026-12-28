@@ -1545,6 +1545,46 @@ pub(crate) fn pi_thinking_levels(model: &Value) -> Option<Vec<&'static str>> {
     )
 }
 
+/// Local catalog fallback for the managed Pi OCT route when the model has no declaration, or
+/// carries a product-owned generated runtime map (internal tag from the restricted probe config
+/// source, never a wire field). An unmarked map equal to `{"max":"max"}` stays an explicit
+/// user declaration. Exact model IDs come from `mikka-current/lib/model-catalog-snapshot.json`
+/// lines 517/542 (`none/low/high/max`); this is a local catalog fact, not an OCT live measurement.
+fn pi_local_oct_fallback(model: &Value) -> Option<Vec<&'static str>> {
+    if model.get("provider").and_then(Value::as_str) != Some("loom") {
+        return None;
+    }
+    let id = model.get("id").and_then(Value::as_str)?;
+    let levels = crate::pi_provider_settings::local_catalog_thinking_levels(id)?;
+    if model.get("reasoning").and_then(Value::as_bool) != Some(true) {
+        return None;
+    }
+    let api = model
+        .get("api")
+        .and_then(Value::as_str)
+        .unwrap_or("openai-completions");
+    if api != "openai-completions" {
+        return None;
+    }
+    let base = model.get("baseUrl").and_then(Value::as_str)?;
+    crate::pi_provider_settings::is_managed_oct_endpoint(base).then(|| levels.to_vec())
+}
+
+fn pi_generated_menu_levels(model: &Value) -> Option<Vec<&'static str>> {
+    let generated = match model.get("thinkingLevelMap") {
+        None => true,
+        Some(map) => {
+            let tag = model.get("loomGeneratedThinkingMap");
+            tag.is_some_and(crate::pi_provider_settings::is_product_thinking_marker)
+                && tag.and_then(|marker| marker.get("map")) == Some(map)
+        }
+    };
+    if !generated {
+        return None;
+    }
+    pi_local_oct_fallback(model)
+}
+
 pub fn pi_models(catalog: Option<&Value>) -> Result<Vec<ModelDescriptor>> {
     let mut models = vec![ModelDescriptor {
         description: None,
@@ -1579,10 +1619,15 @@ pub fn pi_models(catalog: Option<&Value>) -> Result<Vec<ModelDescriptor>> {
             .finish();
         let id = format!("pi://model?{query}");
         let levels = pi_thinking_levels(value);
-        let runtime_metadata = Some(json!({
+        let menu_levels = pi_generated_menu_levels(value);
+        let mut metadata = json!({
             "piThinkingSchemaVersion": 1,
             "piThinkingState": if levels.is_some() { "known" } else { "unknown" },
-        }));
+        });
+        if let Some(menu_levels) = menu_levels {
+            metadata["piThinkingLevels"] = json!(menu_levels);
+        }
+        let runtime_metadata = Some(metadata);
         let options = levels
             .map(|levels| {
                 vec![ModelOptionDescriptor {
@@ -4926,6 +4971,200 @@ mod tests {
                 assert!(descriptor.options.is_empty());
             }
         }
+    }
+
+    #[test]
+    fn pi_explicit_thinking_level_map_yields_native_tokens_only() {
+        // The managed OCT runtime map only adds max; Pi's default base levels stay untouched.
+        let models = pi_models(Some(&json!([{
+            "provider": "loom",
+            "id": "deepseek-v4.1-flash",
+            "name": "deepseek-v4.1-flash",
+            "reasoning": true,
+            "thinkingLevelMap": {"max": "max"}
+        }])))
+        .unwrap();
+        assert_eq!(
+            models[1].options[0]
+                .values
+                .iter()
+                .map(|choice| choice.value.as_str())
+                .collect::<Vec<_>>(),
+            vec!["off", "minimal", "low", "medium", "high", "max"]
+        );
+
+        // An explicit five-level map yields exactly low/medium/high/xhigh/max; the provider
+        // wire spellings are never exposed as selectable values.
+        let models = pi_models(Some(&json!([{
+            "provider": "loom",
+            "id": "deepseek-v4.1-flash",
+            "name": "deepseek-v4.1-flash",
+            "reasoning": true,
+            "thinkingLevelMap": {
+                "off": null, "minimal": null, "low": "low", "medium": "medium",
+                "high": "high", "xhigh": "provider-high", "max": "provider-max"
+            }
+        }])))
+        .unwrap();
+        let option = &models[1].options[0];
+        assert_eq!(
+            option
+                .values
+                .iter()
+                .map(|choice| choice.value.as_str())
+                .collect::<Vec<_>>(),
+            vec!["low", "medium", "high", "xhigh", "max"]
+        );
+        assert!(
+            option
+                .values
+                .iter()
+                .all(|choice| choice.label == choice.value && !choice.value.contains("provider-"))
+        );
+
+        // A map that names only the five levels without nulling off/minimal still inherits
+        // Pi's base-level defaults: an explicit map is not silently treated as exhaustive.
+        let models = pi_models(Some(&json!([{
+            "provider": "loom",
+            "id": "custom",
+            "reasoning": true,
+            "thinkingLevelMap": {
+                "low": "low", "medium": "medium", "high": "high",
+                "xhigh": "xhigh", "max": "max"
+            }
+        }])))
+        .unwrap();
+        assert_eq!(
+            models[1].options[0]
+                .values
+                .iter()
+                .map(|choice| choice.value.as_str())
+                .collect::<Vec<_>>(),
+            vec!["off", "minimal", "low", "medium", "high", "xhigh", "max"]
+        );
+    }
+
+    #[test]
+    fn pi_managed_oct_projection_keeps_full_options_and_separates_menu_fallback() {
+        let projected = |model: Value| {
+            let models = pi_models(Some(&json!([model]))).unwrap();
+            let options = models[1]
+                .options
+                .first()
+                .map(|option| {
+                    option
+                        .values
+                        .iter()
+                        .map(|choice| choice.value.as_str())
+                        .collect::<Vec<_>>()
+                        .join(",")
+                })
+                .unwrap_or_default();
+            let menu = models[1]
+                .runtime_metadata
+                .as_ref()
+                .and_then(|metadata| metadata.get("piThinkingLevels"))
+                .and_then(Value::as_array)
+                .map(|values| {
+                    values
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .collect::<Vec<_>>()
+                        .join(",")
+                })
+                .unwrap_or_default();
+            (options, menu)
+        };
+        let base = |id: &str, map: Option<Value>, tagged: bool| {
+            let mut model = json!({
+                "provider": "loom", "id": id, "reasoning": true,
+                "api": "openai-completions", "baseUrl": "https://oct.agent-ai.vip/v1"
+            });
+            if let Some(map) = map {
+                model["thinkingLevelMap"] = map;
+            }
+            if tagged {
+                model["loomGeneratedThinkingMap"] = json!({
+                    "map": {"max": "max"}, "api": "openai-completions",
+                    "baseUrl": "https://oct.agent-ai.vip/v1"
+                });
+            }
+            model
+        };
+        // Full native runnable options stay in ModelDescriptor; the 4-level fallback is a menu
+        // hint only, so old minimal/medium still pass earlier validation and host readback.
+        assert_eq!(
+            projected(base("deepseek-v4.1-flash", None, false)),
+            (
+                "off,minimal,low,medium,high".to_string(),
+                "off,low,high,max".to_string()
+            )
+        );
+        assert_eq!(
+            projected(base(
+                "deepseek-v4.1-flash",
+                Some(json!({"max": "max"})),
+                true
+            )),
+            (
+                "off,minimal,low,medium,high,max".to_string(),
+                "off,low,high,max".to_string()
+            )
+        );
+        // Same-value map without ownership marker (or a forged boolean tag) stays explicit.
+        assert_eq!(
+            projected(base(
+                "deepseek-v4.1-flash",
+                Some(json!({"max": "max"})),
+                false
+            )),
+            ("off,minimal,low,medium,high,max".to_string(), String::new())
+        );
+        let mut forged = base("deepseek-v4.1-flash", Some(json!({"max": "max"})), false);
+        forged["loomGeneratedThinkingMap"] = json!(true);
+        assert_eq!(
+            projected(forged),
+            ("off,minimal,low,medium,high,max".to_string(), String::new())
+        );
+        assert_eq!(
+            projected(base("deepseek-v4-pro", None, false)),
+            (
+                "off,minimal,low,medium,high".to_string(),
+                "off,low,high,max".to_string()
+            )
+        );
+        // Explicit user map wins (including xhigh/wire spellings kept native).
+        assert_eq!(
+            projected(base(
+                "deepseek-v4.1-flash",
+                Some(json!({"low": "low", "xhigh": "xhigh", "max": "max"})),
+                false
+            )),
+            (
+                "off,minimal,low,medium,high,xhigh,max".to_string(),
+                String::new()
+            )
+        );
+        // Other models, protocols, gateways and non-thinking keep native behavior.
+        assert_eq!(
+            projected(base("deepseek-chat", None, false)),
+            ("off,minimal,low,medium,high".to_string(), String::new())
+        );
+        let mut other_gateway = base("deepseek-v4.1-flash", None, true);
+        other_gateway["baseUrl"] = json!("https://other.example/v1");
+        assert_eq!(
+            projected(other_gateway),
+            ("off,minimal,low,medium,high".to_string(), String::new())
+        );
+        let mut other_api = base("deepseek-v4.1-flash", None, false);
+        other_api["api"] = json!("anthropic-messages");
+        assert_eq!(
+            projected(other_api),
+            ("off,minimal,low,medium,high".to_string(), String::new())
+        );
+        let mut non_thinking = base("deepseek-v4.1-flash", None, false);
+        non_thinking["reasoning"] = json!(false);
+        assert_eq!(projected(non_thinking), ("off".to_string(), String::new()));
     }
 
     #[test]

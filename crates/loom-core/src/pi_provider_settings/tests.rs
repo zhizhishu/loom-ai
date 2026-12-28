@@ -415,6 +415,430 @@ fn a_new_reasoning_model_is_written_with_a_suggested_reasoning_flag() {
     );
 }
 
+fn oct_default_params(reasoning: Option<bool>) -> SaveParams {
+    SaveParams {
+        base_url: DEFAULT_BASE_URL.into(),
+        model_id: DEFAULT_MODEL_ID.into(),
+        api: Some(DEFAULT_API.into()),
+        reasoning,
+        ..SaveParams::default()
+    }
+}
+
+fn stored_model(data: &Path, model_id: &str) -> Value {
+    let models = read_json(&runtime_home(data).join(MODELS_FILE), MODELS_LABEL).unwrap();
+    models["providers"][PROVIDER_ID]["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|model| model["id"] == model_id)
+        .cloned()
+        .unwrap()
+}
+
+fn write_models(data: &Path, models: Value) {
+    write(
+        &runtime_home(data).join(MODELS_FILE),
+        &serde_json::to_string(&models).unwrap(),
+    );
+}
+
+fn write_loom(data: &Path, base_url: &str, models: Value) {
+    write_models(
+        data,
+        json!({"providers":{"loom":{"baseUrl":base_url,"apiKey":"$OCT_API_KEY","api":"openai-completions","models":models}}}),
+    );
+}
+
+fn map_of(data: &Path, model_id: &str) -> Value {
+    stored_model(data, model_id)
+        .get("thinkingLevelMap")
+        .cloned()
+        .unwrap_or(Value::Null)
+}
+
+fn save_new(
+    model_id: &str,
+    base_url: &str,
+    api: &str,
+    reasoning: Option<bool>,
+) -> (PathBuf, Value) {
+    let data = data_dir();
+    let mut database = crate::test_support::fresh_schema_database_fast_at(&data);
+    let params = SaveParams {
+        base_url: base_url.into(),
+        model_id: model_id.into(),
+        api: Some(api.into()),
+        reasoning,
+        ..SaveParams::default()
+    };
+    save(&mut database, &data, params).unwrap();
+    let model = stored_model(&data, model_id);
+    (data, model)
+}
+
+#[test]
+fn managed_oct_default_model_gets_runtime_max_map_and_keeps_old_levels() {
+    let data = data_dir();
+    let mut database = crate::test_support::fresh_schema_database_fast_at(&data);
+    let saved = save(&mut database, &data, oct_default_params(None)).unwrap();
+    assert_eq!(saved["modelId"], DEFAULT_MODEL_ID);
+    let model = stored_model(&data, DEFAULT_MODEL_ID);
+    assert_eq!(model["reasoning"], true);
+    assert_eq!(model["thinkingLevelMap"], json!({"max": "max"}));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            std::fs::metadata(runtime_home(&data).join(MODELS_FILE))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o600
+        );
+    }
+    assert_eq!(
+        crate::agent_runtime_adapter::pi_thinking_levels(&model),
+        Some(vec!["off", "minimal", "low", "medium", "high", "max"])
+    );
+    save(&mut database, &data, oct_default_params(None)).unwrap();
+    assert_eq!(
+        stored_model(&data, DEFAULT_MODEL_ID)["thinkingLevelMap"],
+        json!({"max": "max"})
+    );
+}
+
+#[test]
+fn managed_oct_endpoint_accepts_only_default_url_with_optional_single_trailing_slash() {
+    for ok in [DEFAULT_BASE_URL, "https://oct.agent-ai.vip/v1/"] {
+        assert!(is_managed_oct_endpoint(ok), "{ok}");
+    }
+    for bad in [
+        "https://oct.agent-ai.vip/v1//",
+        "https://oct.agent-ai.vip/other/v1",
+        "https://oct.agent-ai.vip/v2",
+        "https://oct.agent-ai.vip:8443/v1",
+        "https://oct.agent-ai.vip/v1?x=1",
+        "https://oct.agent-ai.vip/v1#frag",
+        "https://user:pass@oct.agent-ai.vip/v1",
+    ] {
+        assert!(!is_managed_oct_endpoint(bad), "{bad}");
+    }
+    // Representative real save chain keeps the same boundary.
+    for (base_url, expected) in [
+        (DEFAULT_BASE_URL, true),
+        ("https://oct.agent-ai.vip/v1/", true),
+        ("https://oct.agent-ai.vip/other/v1", false),
+    ] {
+        let (_, model) = save_new(DEFAULT_MODEL_ID, base_url, DEFAULT_API, None);
+        assert_eq!(
+            model.get("thinkingLevelMap").is_some(),
+            expected,
+            "{base_url}"
+        );
+    }
+    for (model_id, expected) in [("deepseek-v4-pro", true), ("deepseek-chat", false)] {
+        let (_, model) = save_new(model_id, DEFAULT_BASE_URL, DEFAULT_API, None);
+        assert_eq!(
+            model.get("thinkingLevelMap").is_some(),
+            expected,
+            "{model_id}"
+        );
+    }
+}
+
+#[test]
+fn an_existing_managed_default_without_a_map_gets_max_without_converting_old_levels() {
+    let data = data_dir();
+    let mut database = crate::test_support::fresh_schema_database_fast_at(&data);
+    write_loom(
+        &data,
+        DEFAULT_BASE_URL,
+        json!([{"id":DEFAULT_MODEL_ID,"reasoning":true}]),
+    );
+    let before = stored_model(&data, DEFAULT_MODEL_ID);
+    assert_eq!(
+        crate::agent_runtime_adapter::pi_thinking_levels(&before),
+        Some(vec!["off", "minimal", "low", "medium", "high"])
+    );
+    save(&mut database, &data, oct_default_params(None)).unwrap();
+    let after = stored_model(&data, DEFAULT_MODEL_ID);
+    assert_eq!(after["thinkingLevelMap"], json!({"max": "max"}));
+    assert_eq!(after["reasoning"], true);
+    assert_eq!(
+        crate::agent_runtime_adapter::pi_thinking_levels(&after),
+        Some(vec!["off", "minimal", "low", "medium", "high", "max"])
+    );
+}
+
+#[test]
+fn an_explicit_user_thinking_map_is_preserved_verbatim() {
+    for explicit in [
+        json!({"off": null, "minimal": null, "low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh", "max": "max"}),
+        json!({"off": null, "minimal": null, "xhigh": "provider-high", "max": "provider-max"}),
+    ] {
+        let data = data_dir();
+        let mut database = crate::test_support::fresh_schema_database_fast_at(&data);
+        write_loom(
+            &data,
+            DEFAULT_BASE_URL,
+            json!([{"id":DEFAULT_MODEL_ID,"reasoning":true,"thinkingLevelMap":explicit.clone()}]),
+        );
+        for reasoning in [None, Some(true)] {
+            save(&mut database, &data, oct_default_params(reasoning)).unwrap();
+            assert_eq!(
+                stored_model(&data, DEFAULT_MODEL_ID)["thinkingLevelMap"],
+                explicit,
+                "{reasoning:?}"
+            );
+        }
+        assert_eq!(
+            crate::agent_runtime_adapter::pi_thinking_levels(&stored_model(
+                &data,
+                DEFAULT_MODEL_ID
+            ))
+            .unwrap(),
+            vec!["low", "medium", "high", "xhigh", "max"]
+        );
+    }
+}
+
+#[test]
+fn non_thinking_other_models_protocols_and_gateways_never_get_a_thinking_map() {
+    let (_, model) = save_new(DEFAULT_MODEL_ID, DEFAULT_BASE_URL, DEFAULT_API, Some(false));
+    assert_eq!(model["reasoning"], false);
+    assert!(model.get("thinkingLevelMap").is_none());
+    assert_eq!(
+        crate::agent_runtime_adapter::pi_thinking_levels(&model),
+        Some(vec!["off"])
+    );
+    let data = data_dir();
+    let mut database = crate::test_support::fresh_schema_database_fast_at(&data);
+    write_loom(
+        &data,
+        DEFAULT_BASE_URL,
+        json!([{"id":DEFAULT_MODEL_ID,"reasoning":false}]),
+    );
+    save(&mut database, &data, oct_default_params(None)).unwrap();
+    assert!(
+        stored_model(&data, DEFAULT_MODEL_ID)
+            .get("thinkingLevelMap")
+            .is_none()
+    );
+    for (model_id, api, base_url) in [
+        ("deepseek-v4.1-flash-fast", DEFAULT_API, DEFAULT_BASE_URL),
+        ("deepseek-chat", DEFAULT_API, DEFAULT_BASE_URL),
+        (DEFAULT_MODEL_ID, "anthropic-messages", DEFAULT_BASE_URL),
+        (DEFAULT_MODEL_ID, DEFAULT_API, "https://gateway.example/v1"),
+        (DEFAULT_MODEL_ID, DEFAULT_API, "http://oct.agent-ai.vip/v1"),
+        (
+            DEFAULT_MODEL_ID,
+            DEFAULT_API,
+            "https://oct.agent-ai.vip.evil.test/v1",
+        ),
+    ] {
+        let (_, model) = save_new(model_id, base_url, api, Some(true));
+        assert!(
+            model.get("thinkingLevelMap").is_none(),
+            "{model_id} {api} {base_url}"
+        );
+    }
+}
+
+#[test]
+fn startup_maintenance_upgrades_only_managed_oct_reasoning_models_without_a_map() {
+    let data = data_dir();
+    write_loom(
+        &data,
+        DEFAULT_BASE_URL,
+        json!([
+            {"id":"deepseek-v4.1-flash","reasoning":true},
+            {"id":"deepseek-v4-pro","reasoning":true,"thinkingLevelMap":{"low":"low","high":"high","max":"max"}},
+            {"id":"deepseek-chat","reasoning":true},
+            {"id":"custom-off","reasoning":false}
+        ]),
+    );
+    assert!(ensure_managed_thinking_map(&data).unwrap());
+    assert_eq!(map_of(&data, "deepseek-v4.1-flash"), json!({"max": "max"}));
+    assert_eq!(
+        map_of(&data, "deepseek-v4-pro"),
+        json!({"low": "low", "high": "high", "max": "max"})
+    );
+    assert_eq!(map_of(&data, "deepseek-chat"), Value::Null);
+    assert_eq!(map_of(&data, "custom-off"), Value::Null);
+    let marker = read_json(&runtime_home(&data).join(MODELS_FILE), MODELS_LABEL).unwrap();
+    assert!(
+        marker[MANAGED_THINKING_MARKER]
+            .get("deepseek-v4.1-flash")
+            .is_some()
+    );
+    assert!(
+        marker[MANAGED_THINKING_MARKER]
+            .get("deepseek-v4-pro")
+            .is_none()
+    );
+    assert!(!ensure_managed_thinking_map(&data).unwrap());
+    let data = data_dir();
+    write_loom(
+        &data,
+        "https://other.example/v1",
+        json!([{"id":DEFAULT_MODEL_ID,"reasoning":true}]),
+    );
+    assert!(!ensure_managed_thinking_map(&data).unwrap());
+    assert_eq!(map_of(&data, DEFAULT_MODEL_ID), Value::Null);
+}
+
+#[test]
+fn save_reclaims_only_marked_generated_maps_across_the_catalog_on_route_change() {
+    let data = data_dir();
+    let mut database = crate::test_support::fresh_schema_database_fast_at(&data);
+    write_loom(
+        &data,
+        DEFAULT_BASE_URL,
+        json!([
+            {"id":"deepseek-v4.1-flash","reasoning":true},
+            {"id":"deepseek-v4-pro","reasoning":true},
+            {"id":"deepseek-chat","reasoning":true,"thinkingLevelMap":{"max":"max"}}
+        ]),
+    );
+    save(&mut database, &data, oct_default_params(None)).unwrap();
+    let generated = json!({"max": "max"});
+    for id in ["deepseek-v4.1-flash", "deepseek-v4-pro", "deepseek-chat"] {
+        assert_eq!(map_of(&data, id), generated, "{id}");
+    }
+    let mut models = read_json(&runtime_home(&data).join(MODELS_FILE), MODELS_LABEL).unwrap();
+    assert!(
+        models[MANAGED_THINKING_MARKER]
+            .get("deepseek-v4.1-flash")
+            .is_some()
+    );
+    assert!(
+        models[MANAGED_THINKING_MARKER]
+            .get("deepseek-v4-pro")
+            .is_some()
+    );
+    assert!(
+        models[MANAGED_THINKING_MARKER]
+            .get("deepseek-chat")
+            .is_none()
+    );
+    models["providers"]["loom"]["models"][1]["thinkingLevelMap"] =
+        json!({"low": "low", "max": "max"});
+    write_models(&data, models);
+    save(
+        &mut database,
+        &data,
+        SaveParams {
+            base_url: "https://other.example/v1".into(),
+            ..oct_default_params(None)
+        },
+    )
+    .unwrap();
+    assert_eq!(map_of(&data, "deepseek-v4.1-flash"), Value::Null);
+    assert_eq!(
+        map_of(&data, "deepseek-v4-pro"),
+        json!({"low": "low", "max": "max"})
+    );
+    assert_eq!(map_of(&data, "deepseek-chat"), generated);
+    assert!(
+        read_json(&runtime_home(&data).join(MODELS_FILE), MODELS_LABEL)
+            .unwrap()
+            .get(MANAGED_THINKING_MARKER)
+            .is_none()
+    );
+
+    // Unknown marker shape never proves ownership and never deletes an explicit map.
+    let data = data_dir();
+    write_models(
+        &data,
+        json!({
+            "loomManagedThinkingMaps":{"deepseek-v4.1-flash":{"map":{"max":"max"},"api":"anthropic-messages","baseUrl":"https://other.example/v1"}},
+            "providers":{"loom":{"baseUrl":"https://other.example/v1","apiKey":"$OCT_API_KEY","api":"openai-completions","models":[{"id":"deepseek-v4.1-flash","reasoning":true,"thinkingLevelMap":{"max":"max"}}]}}
+        }),
+    );
+    assert!(!ensure_managed_thinking_map(&data).unwrap());
+    assert_eq!(map_of(&data, "deepseek-v4.1-flash"), generated);
+}
+
+#[test]
+fn unknown_or_non_object_markers_are_preserved_without_touching_maps() {
+    for marker in [
+        json!("opaque"),
+        json!({"orphan-model": {"anything": true}}),
+        json!({"deepseek-v4.1-flash": {"map": {"max": "max"}}}),
+    ] {
+        let data = data_dir();
+        write_models(
+            &data,
+            json!({
+                "loomManagedThinkingMaps": marker,
+                "providers": {"loom": {"baseUrl": "https://other.example/v1", "apiKey": "$OCT_API_KEY", "api": "openai-completions",
+                    "models": [{"id": "deepseek-v4.1-flash", "reasoning": true, "thinkingLevelMap": {"max": "max"}}]}}
+            }),
+        );
+        let before = read_json(&runtime_home(&data).join(MODELS_FILE), MODELS_LABEL).unwrap();
+        assert!(!ensure_managed_thinking_map(&data).unwrap());
+        assert_eq!(
+            read_json(&runtime_home(&data).join(MODELS_FILE), MODELS_LABEL).unwrap(),
+            before
+        );
+    }
+    // Exact model with a bad marker and no map: must not add a map or rewrite the marker.
+    let data = data_dir();
+    write_models(
+        &data,
+        json!({"loomManagedThinkingMaps":{"deepseek-v4.1-flash":{"map":{"max":"max"}}},"providers":{"loom":{"baseUrl":DEFAULT_BASE_URL,"apiKey":"$OCT_API_KEY","api":"openai-completions","models":[{"id":"deepseek-v4.1-flash","reasoning":true}]}}}),
+    );
+    assert!(!ensure_managed_thinking_map(&data).unwrap());
+    assert_eq!(map_of(&data, "deepseek-v4.1-flash"), Value::Null);
+    assert!(
+        read_json(&runtime_home(&data).join(MODELS_FILE), MODELS_LABEL).unwrap()
+            [MANAGED_THINKING_MARKER]
+            .get("deepseek-v4.1-flash")
+            .is_some()
+    );
+}
+
+#[test]
+fn snapshot_model_limits_reuses_pi_limits_and_skips_bad_entries() {
+    let data = data_dir();
+    let database = crate::test_support::fresh_schema_database_fast_at(&data);
+    write_loom(
+        &data,
+        DEFAULT_BASE_URL,
+        json!([
+            {"id":"deepseek-v4.1-flash","reasoning":true,"contextWindow":500000,"maxTokens":64000},
+            {"id":""},
+            {"id":"bad","contextWindow":1},
+            {"id":"other","reasoning":false},
+            {"noId":true}
+        ]),
+    );
+    let snapshot = get(database.connection(), &data).unwrap();
+    let limits = snapshot["modelLimits"].as_array().unwrap();
+    assert_eq!(limits.len(), 3);
+    assert_eq!(limits[0]["id"], "deepseek-v4.1-flash");
+    assert_eq!(limits[0]["contextWindow"], 500000);
+    assert_eq!(limits[0]["maxTokens"], 64000);
+    assert_eq!(limits[0]["reasoning"], true);
+    assert_eq!(limits[1]["id"], "bad");
+    assert_eq!(limits[1]["contextWindow"], 4096);
+    assert_eq!(limits[2]["id"], "other");
+    assert_eq!(limits[2]["reasoning"], false);
+    for item in limits {
+        assert!(
+            item.as_object().unwrap().keys().all(|key| [
+                "id",
+                "contextWindow",
+                "maxTokens",
+                "reasoning"
+            ]
+            .contains(&key.as_str()))
+        );
+    }
+}
+
 #[test]
 fn an_explicit_reasoning_choice_overrides_the_model_id_suggestion() {
     let data = data_dir();
@@ -1062,6 +1486,11 @@ fn retired_managed_glm_catalog_rotates_to_deepseek_without_touching_the_key() {
     assert_eq!(rotated["modelIds"], json!(["deepseek-v4.1-flash"]));
     assert_eq!(rotated["keyLast4"], "1234");
     assert!(!rotated.to_string().contains("sk-live-secret-1234"));
+    // The rotated managed default on OCT carries the evidenced max map like a fresh save.
+    assert_eq!(
+        stored_model(&data, DEFAULT_MODEL_ID)["thinkingLevelMap"],
+        json!({"max": "max"})
+    );
     assert!(!rotate_retired_managed_model(&mut database, &data).unwrap());
 }
 
