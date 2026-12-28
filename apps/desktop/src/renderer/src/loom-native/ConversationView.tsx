@@ -482,7 +482,7 @@ function OptimisticUserMessage({ send, pending }: { send: OutgoingSend; pending:
     <div className="ln-message-body">
       <div className="ln-message-header ln-message-author"><span>{senderName}</span><time dateTime={send.createdAt}>{timeText}</time></div>
       <div className="ln-message-content">
-        {pending ? <p role="status">待确认…</p> : <CollapsibleMessage>{quoted.quote && <ArtifactQuoteLine quote={quoted.quote}/>}<AgentMarkdown text={quoted.text}/></CollapsibleMessage>}
+        {pending ? <p role="status">{uiAttribute('待确认…')}</p> : <CollapsibleMessage>{quoted.quote && <ArtifactQuoteLine quote={quoted.quote}/>}<AgentMarkdown text={quoted.text}/></CollapsibleMessage>}
         {!pending && send.draft.files.length > 0 && <div className="ln-message-files">{send.draft.files.map((file, index) =>
           <span className="ln-file-card" key={`${send.localId}:${index}:${file.name}`}>{file.name}</span>)}</div>}
       </div>
@@ -648,8 +648,7 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
     return steerTargetsFor(snapshot, addressedRecipients, activeAgent?.agentId,
       rawActiveMembers.map(member => member.agentId))
   }, [snapshot, item?.threadId, addressedRecipients, rawActiveMembers, activeAgent?.agentId])
-  // The shell infers the actual steer target again at send time (from fresh same-thread
-  // state for a queued supplement), so the composer passes addressed recipients only.
+  // Freeze a known target at submit. A queued supplement without one can use the next same-thread snapshot.
   const composerRecipientsForSend = () => steerTargets.length ? { ...addressedRecipients, steerTargets } : addressedRecipients
   const sendComposer = () => onSend(composerRecipientsForSend())
   const hasDraftContent = Boolean(draft.trim() || files.length)
@@ -1058,7 +1057,21 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
         ? <UnreadPill count={bottomNewCount} onJump={jump} onDismiss={() => setDismissedLatestKey(lastId ?? null)}/>
         : bottomNewCount === 0 && <button type="button" className="ln-jump-latest" title={t('回到最新消息')} aria-label={t('回到最新消息')} onClick={jump}><Icon name="down" size={18}/></button>)}
       {chatNotice && <div role="status" className="ln-composer-hint">{chatNotice} <button type="button" aria-label={t('关闭')} onClick={() => setChatNotice('')}>×</button></div>}
-      {error && <div className="ln-send-error" role="alert" data-slot="send-error"><strong>请求失败，请稍后重试。</strong>{error.trim() && error.trim() !== '请求失败，请稍后重试。' && <small>{error}</small>}{errorDiagnostic && <details className="ln-send-diagnostics"><summary>{t('诊断详情')}</summary><pre>{errorDiagnostic}</pre></details>}{errorRecovery && <details className="ln-send-diagnostics" data-slot="send-recovery"><summary>未发出的原文</summary><pre>{errorRecovery.text}{errorRecovery.files.length > 0 ? `${errorRecovery.text ? '\n' : ''}${errorRecovery.files.map(file => file.name).join('\n')}` : ''}</pre></details>}<p>你的输入已保留。</p>{errorRecovery && onRecoverFailed && <button type="button" onClick={onRecoverFailed}>找回原文</button>}<button type="button" disabled={sending || (errorRecovery ? !onRetryFailed : (!draft.trim() && !files.length))} onClick={errorRecovery && onRetryFailed ? onRetryFailed : () => onSend(composerRecipientsForSend(), true)}>{sending ? '正在重试…' : errorRecovery ? '重试失败消息' : '重试此回复'}</button></div>}
+      {error && <div className="ln-send-error" role="alert" data-slot="send-error">
+        <strong>{t('请求失败，请稍后重试。')}</strong>
+        {error.trim() && error.trim() !== '请求失败，请稍后重试。' && <small>{error}</small>}
+        {errorDiagnostic && <details className="ln-send-diagnostics"><summary>{t('诊断详情')}</summary><pre>{errorDiagnostic}</pre></details>}
+        {errorRecovery && <details className="ln-send-diagnostics" data-slot="send-recovery">
+          <summary>{t('未发出的原文')}</summary>
+          <pre>{[errorRecovery.text, ...errorRecovery.files.map(file => file.name)].filter(Boolean).join('\n')}</pre>
+        </details>}
+        <p>{t('你的输入已保留。')}</p>
+        {errorRecovery && onRecoverFailed && <button type="button" onClick={onRecoverFailed}>{t('找回原文')}</button>}
+        <button type="button" disabled={sending || (errorRecovery ? !onRetryFailed : !hasDraftContent)}
+          onClick={errorRecovery && onRetryFailed ? onRetryFailed : () => onSend(composerRecipientsForSend(), true)}>
+          {sending ? t('正在重试…') : errorRecovery ? t('重试失败消息') : t('重试此回复')}
+        </button>
+      </div>}
       {deliveryThreadId && onToggleReview
         ? <ApprovalDockBar approvals={snapshot?.approvals ?? []} agents={displayAgents} busy={approvalBusy} expanded={Boolean(reviewExpanded)}
             onToggleExpand={onToggleReview} onBatchApprove={onBatchApprove ?? onToggleReview} onBatchReject={onBatchReject}/>
