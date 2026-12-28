@@ -403,22 +403,27 @@ fn text<'a>(section: Option<&'a Map<String, Value>>, field: &str) -> &'a str {
 /// value in Pi (provider-composer.js:49), and a section with neither is on the historical default.
 /// Only this one value is in force: a stray `api` left on another old model is not.
 fn effective_api<'a>(section: Option<&'a Map<String, Value>>, model_id: &str) -> &'a str {
-    let stored_api = section
+    let model = section
         .and_then(|section| section.get("models"))
         .and_then(Value::as_array)
         .and_then(|models| {
             models
                 .iter()
                 .find(|model| model.get("id").and_then(Value::as_str) == Some(model_id))
-        })
+        });
+    model_api(model, text(section, "api"))
+}
+
+fn model_api<'a>(model: Option<&'a Value>, provider: &'a str) -> &'a str {
+    model
         .and_then(|model| model.get("api"))
         .and_then(Value::as_str)
         .filter(|value| !value.is_empty())
-        .or_else(|| {
-            let provider_api = text(section, "api");
-            (!provider_api.is_empty()).then_some(provider_api)
-        });
-    stored_api.unwrap_or(DEFAULT_API)
+        .unwrap_or(if provider.is_empty() {
+            DEFAULT_API
+        } else {
+            provider
+        })
 }
 
 fn last4(value: &str) -> String {
@@ -532,6 +537,7 @@ fn snapshot(
                             .ok()?;
                     let mut item = json!({
                         "id": id,
+                        "api": model_api(Some(model), text(section, "api")),
                         "contextWindow": limits.window,
                         "maxTokens": limits.output,
                     });
@@ -700,12 +706,8 @@ pub(crate) fn is_product_thinking_marker(marker: &Value) -> bool {
 /// spawned. Verifies the managed provider section, exact model, effective api/baseUrl, current
 /// runtime map and complete product v1 marker. Read failures or unknown markers return `None`.
 pub(crate) fn read_probe_generated_markers(agent_dir: &Path) -> Option<Value> {
-    let home = agent_dir.to_path_buf();
-    if !normalized_absolute(&home) {
-        return None;
-    }
-    let path = confined_file(&home, MODELS_FILE).ok()?;
-    crate::camp_attachment_view::reject_existing_symlink_components(&home).ok()?;
+    let path = confined_file(agent_dir, MODELS_FILE).ok()?;
+    crate::camp_attachment_view::reject_existing_symlink_components(agent_dir).ok()?;
     reject_symlink(&path, MODELS_LABEL).ok()?;
     let models = read_json(&path, MODELS_LABEL).ok()?;
     let markers = models.get(MANAGED_THINKING_MARKER)?.as_object()?;
@@ -727,12 +729,7 @@ pub(crate) fn read_probe_generated_markers(agent_dir: &Path) -> Option<Value> {
         else {
             continue;
         };
-        let model_api = model
-            .get("api")
-            .and_then(Value::as_str)
-            .filter(|value| !value.is_empty())
-            .unwrap_or(provider_api);
-        if model_api != DEFAULT_API
+        if model_api(Some(model), provider_api) != DEFAULT_API
             || model.get("reasoning").and_then(Value::as_bool) != Some(true)
             || model.get("thinkingLevelMap") != marker.get("map")
         {
@@ -763,75 +760,52 @@ fn reconcile_managed_thinking_maps(
             return false;
         }
     };
-    let mut markers_changed = false;
     let mut changed = false;
     if let Some(catalog) = models
         .get_mut("providers")
-        .and_then(Value::as_object_mut)
         .and_then(|providers| providers.get_mut(PROVIDER_ID))
         .and_then(|provider| provider.get_mut("models"))
         .and_then(Value::as_array_mut)
     {
         for model in catalog {
-            let Some(model_id) = model.get("id").and_then(Value::as_str) else {
+            let Some(id) = model.get("id").and_then(Value::as_str) else {
                 continue;
             };
-            let model_id = model_id.to_owned();
-            let model_api = model
-                .get("api")
-                .and_then(Value::as_str)
-                .filter(|value| !value.is_empty())
-                .unwrap_or(provider_api);
-            let eligible = local_catalog_thinking_levels(&model_id).is_some()
-                && model.get("reasoning").and_then(Value::as_bool) == Some(true)
-                && model_api == DEFAULT_API
-                && is_managed_oct_endpoint(base_url);
-            if let Some(marker) = markers.get(&model_id) {
-                let owned = is_product_thinking_marker(marker)
-                    && local_catalog_thinking_levels(&model_id).is_some();
-                if !owned {
-                    // Unknown/bad marker for this model: never overwrite it or add a map.
+            if local_catalog_thinking_levels(id).is_none() {
+                continue;
+            }
+            let eligible = is_managed_oct_endpoint(base_url)
+                && model_api(Some(model), provider_api) == DEFAULT_API
+                && model.get("reasoning").and_then(Value::as_bool) == Some(true);
+            let id = id.to_owned();
+            if let Some(marker) = markers.get(&id) {
+                if !is_product_thinking_marker(marker) {
                     continue;
                 }
-                let original = marker.get("map");
-                let current_is_original = model
-                    .get("thinkingLevelMap")
-                    .is_some_and(|map| Some(map) == original);
-                if current_is_original {
-                    if !eligible {
-                        if let Some(fields) = model.as_object_mut() {
-                            fields.remove("thinkingLevelMap");
-                        }
-                        markers.remove(&model_id);
-                        markers_changed = true;
-                        changed = true;
+                if model.get("thinkingLevelMap") == marker.get("map") {
+                    if eligible {
+                        continue;
                     }
-                } else {
-                    markers.remove(&model_id);
-                    markers_changed = true;
+                    if let Some(fields) = model.as_object_mut() {
+                        fields.remove("thinkingLevelMap");
+                    }
                 }
+                // An edited map belongs to the user. Release only the ownership record.
+                markers.remove(&id);
+                changed = true;
             }
             if eligible && model.get("thinkingLevelMap").is_none() {
-                if let Some(fields) = model.as_object_mut() {
-                    fields.insert("thinkingLevelMap".into(), json!({ "max": "max" }));
-                    markers.insert(model_id.clone(), generated_thinking_marker());
-                    markers_changed = true;
-                    changed = true;
-                }
+                let marker = generated_thinking_marker();
+                model["thinkingLevelMap"] = marker["map"].clone();
+                markers.insert(id, marker);
+                changed = true;
             }
         }
     }
-    if markers.is_empty() && !had_marker {
-        return changed;
-    }
-    if markers.is_empty() && !markers_changed && !changed {
-        models.insert(MANAGED_THINKING_MARKER.into(), Value::Object(markers));
-        return false;
-    }
-    if !markers.is_empty() {
+    if !markers.is_empty() || (had_marker && !changed) {
         models.insert(MANAGED_THINKING_MARKER.into(), Value::Object(markers));
     }
-    changed || markers_changed
+    changed
 }
 
 /// Startup maintenance: idempotently reconcile product-owned runtime maps in an existing
@@ -1066,6 +1040,7 @@ fn save_provider(
         update_patch(&mut patch, base_url)?;
     }
     let api = api.to_owned();
+    let previous_api = model_api(None, text(existing, "api")).to_owned();
     let providers = models
         .entry("providers")
         .or_insert_with(|| json!({}))
@@ -1092,6 +1067,22 @@ fn save_provider(
     // An editor save never removes another model, even when switching to the managed default.
     if retire_managed_glm {
         catalog.retain(|m| m["id"] != "glm-5.3");
+    }
+    // Only models that inherited the old provider protocol need an override.
+    if previous_api != api {
+        for other in catalog.iter_mut() {
+            if other
+                .get("id")
+                .and_then(Value::as_str)
+                .is_some_and(|id| id != model_id)
+                && other
+                    .get("api")
+                    .and_then(Value::as_str)
+                    .is_none_or(str::is_empty)
+            {
+                other["api"] = json!(previous_api);
+            }
+        }
     }
     let index = match catalog.iter().position(|m| m["id"] == model_id) {
         Some(index) => index,

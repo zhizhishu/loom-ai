@@ -1551,7 +1551,9 @@ pub(crate) fn pi_thinking_levels(model: &Value) -> Option<Vec<&'static str>> {
 /// user declaration. Exact model IDs come from `mikka-current/lib/model-catalog-snapshot.json`
 /// lines 517/542 (`none/low/high/max`); this is a local catalog fact, not an OCT live measurement.
 fn pi_local_oct_fallback(model: &Value) -> Option<Vec<&'static str>> {
-    if model.get("provider").and_then(Value::as_str) != Some("loom") {
+    if model.get("provider").and_then(Value::as_str)
+        != Some(crate::pi_provider_settings::PROVIDER_ID)
+    {
         return None;
     }
     let id = model.get("id").and_then(Value::as_str)?;
@@ -1559,11 +1561,8 @@ fn pi_local_oct_fallback(model: &Value) -> Option<Vec<&'static str>> {
     if model.get("reasoning").and_then(Value::as_bool) != Some(true) {
         return None;
     }
-    let api = model
-        .get("api")
-        .and_then(Value::as_str)
-        .unwrap_or("openai-completions");
-    if api != "openai-completions" {
+    let api = model.get("api").and_then(Value::as_str);
+    if api.is_some_and(|api| api != crate::pi_provider_settings::DEFAULT_API) {
         return None;
     }
     let base = model.get("baseUrl").and_then(Value::as_str)?;

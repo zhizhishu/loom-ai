@@ -462,8 +462,8 @@ export interface PiModelProviderSettings {
   compactionEnabled?: boolean
   compactionReserveTokens?: number
   compactionKeepRecentTokens?: number
-  /** Resolved limits for stored models, including ones that are not currently selected. */
-  modelLimits?: Array<{ id: string; contextWindow: number; maxTokens: number; reasoning?: boolean }>
+  /** Resolved limits and effective protocol for stored models, including ones not currently selected. */
+  modelLimits?: Array<{ id: string; contextWindow: number; maxTokens: number; reasoning?: boolean; api?: string }>
 }
 
 export type RuntimeDiscoveryStatus = 'detecting' | 'found' | 'missing'

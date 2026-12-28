@@ -26,9 +26,34 @@ const levelNames: Record<string, string> = {
   xhigh: '极高', 'extra-high': '极高', max: '最高', auto: '自动', on: '开'
 }
 
-export function explicitModelSelection(row: ModelDescriptor): Extract<ModelSelection, { mode: 'explicit' }> {
+export function thinkingLevelName(level: { value: string; label: string }) {
+  return levelNames[level.value.toLowerCase()] ?? (level.label || level.value)
+}
+
+export function thinkingLevelChoiceLabel(adapterKind: string | undefined, option: ModelDescriptor['options'][number], choice: { value: string; label: string }) {
+  return adapterKind === 'pi' && option.key === 'thinking_level' ? thinkingLevelName(choice) : (choice.label || choice.value)
+}
+
+function piThinkingLevels(model?: ModelDescriptor | null, adapterKind?: string) {
+  const raw = model?.runtimeMetadata?.piThinkingLevels
+  return adapterKind === 'pi' && Array.isArray(raw)
+    ? raw.filter((value): value is string => typeof value === 'string') : []
+}
+
+/** Shared Pi `thinking_level` candidate filter: only a Pi model with declared menu levels narrows. */
+export function thinkingLevelValues(model: ModelDescriptor | null | undefined, adapterKind: string | undefined, option: ModelDescriptor['options'][number]) {
+  const allowed = piThinkingLevels(model, adapterKind)
+  return allowed.length && option.key === 'thinking_level'
+    ? option.values.filter(level => allowed.includes(level.value)) : option.values
+}
+
+export function explicitModelSelection(row: ModelDescriptor, adapterKind?: string): Extract<ModelSelection, { mode: 'explicit' }> {
   const dshSource = sourceOf(row)
-  return { mode: 'explicit', modelId: row.id, options: Object.fromEntries(row.options.filter(option => option.defaultValue !== null).map(option => [option.key, option.defaultValue])), ...(dshSource ? { dshSource } : {}) }
+  const narrowed = piThinkingLevels(row, adapterKind).length > 0
+  const options = Object.fromEntries(row.options.filter(option => option.defaultValue !== null
+    && (!narrowed || option.key !== 'thinking_level' || thinkingLevelValues(row, adapterKind, option).some(choice => choice.value === option.defaultValue)))
+    .map(option => [option.key, option.defaultValue]))
+  return { mode: 'explicit', modelId: row.id, options, ...(dshSource ? { dshSource } : {}) }
 }
 
 export function ComposerModelPicker({ client, agent, permissions, catalog, theme = 'day', onSaved, onRetry }: {
@@ -61,14 +86,8 @@ export function ComposerModelPicker({ client, agent, permissions, catalog, theme
   const disabled = busy || !runtime || catalog.status !== 'ready'
 
   const optionValue = (opt: ModelDescriptor['options'][number]) => explicit?.options[opt.key] ?? opt.defaultValue
-  const displayLevel = (level: { value: string; label: string }) => t(levelNames[level.value.toLowerCase()] ?? (level.label || level.value))
-  const rawMenuLevels = effectiveModel?.runtimeMetadata?.piThinkingLevels
-  const allowedLevels = runtime?.adapterKind === 'pi' && Array.isArray(rawMenuLevels)
-    ? rawMenuLevels.filter((value): value is string => typeof value === 'string')
-    : []
-  const menuValues = (option: ModelDescriptor['options'][number]) => allowedLevels.length
-    && runtime?.adapterKind === 'pi' && option.key === 'thinking_level'
-    ? option.values.filter(level => allowedLevels.includes(level.value)) : option.values
+  const displayLevel = (level: { value: string; label: string }) => t(thinkingLevelName(level))
+  const menuValues = (option: ModelDescriptor['options'][number]) => thinkingLevelValues(effectiveModel, runtime?.adapterKind, option)
   const first = thinking[0], selectedValue = first ? optionValue(first) : undefined
   const explicitValue = first ? explicit?.options[first.key] : undefined
   const current = first ? menuValues(first).find(level => level.value === selectedValue) : undefined
@@ -143,7 +162,7 @@ export function ComposerModelPicker({ client, agent, permissions, catalog, theme
             return <Menu.RadioItem className="ln-choice-item" key={modelMenuValue(row)} value={modelMenuValue(row)} disabled={disabled}
             onSelect={event => {
               event.preventDefault(); if (selected === row) return
-              void save(explicitModelSelection(row))
+              void save(explicitModelSelection(row, runtime?.adapterKind))
             }}><span><strong>{modelDisplayName(row, runtime?.adapterKind)}</strong>{source && <small>{source}</small>}</span>
             <Menu.ItemIndicator className="ln-choice-check"><Icon name="check" size={14}/></Menu.ItemIndicator></Menu.RadioItem>})}
         </Menu.RadioGroup>
@@ -163,7 +182,7 @@ export function ComposerModelPicker({ client, agent, permissions, catalog, theme
             {menuValues(option).map(level => <Menu.RadioItem key={level.value} value={level.value} disabled={unavailable} className="ln-choice-item" onSelect={event => {
               event.preventDefault()
               if (!effectiveModel || (explicit && level.value === optionValue(option))) return
-              const base = explicit ?? explicitModelSelection(effectiveModel)
+              const base = explicit ?? explicitModelSelection(effectiveModel, runtime?.adapterKind)
               void save({ ...base, options: { ...base.options, [option.key]: level.value } })
             }}>{displayLevel(level)}<Menu.ItemIndicator><Icon name="check" size={12}/></Menu.ItemIndicator></Menu.RadioItem>)}
           </Menu.RadioGroup></div>)}

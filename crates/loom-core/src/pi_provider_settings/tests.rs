@@ -687,6 +687,44 @@ fn startup_maintenance_upgrades_only_managed_oct_reasoning_models_without_a_map(
     );
     assert!(!ensure_managed_thinking_map(&data).unwrap());
     assert_eq!(map_of(&data, DEFAULT_MODEL_ID), Value::Null);
+    // Missing provider api falls back to DEFAULT_API in startup repair and marker reading.
+    let data = data_dir();
+    write_models(
+        &data,
+        json!({"providers":{"loom":{"baseUrl":DEFAULT_BASE_URL,"apiKey":"$OCT_API_KEY","models":[{"id":DEFAULT_MODEL_ID,"reasoning":true}]}}}),
+    );
+    assert!(ensure_managed_thinking_map(&data).unwrap());
+    assert_eq!(map_of(&data, DEFAULT_MODEL_ID), json!({"max": "max"}));
+    assert!(read_probe_generated_markers(&runtime_home(&data)).is_some());
+}
+
+#[test]
+fn switching_model_preserves_other_models_effective_protocol() {
+    let data = data_dir();
+    let mut database = crate::test_support::fresh_schema_database_fast_at(&data);
+    write_models(
+        &data,
+        json!({"providers":{"loom":{"baseUrl":"https://gateway.example/v1","apiKey":"$OCT_API_KEY","api":"openai-completions","models":[
+            {"id":"a"},
+            {"id":"b","api":"anthropic-messages"},
+            {"id":"c"}
+        ]}}}),
+    );
+    save(
+        &mut database,
+        &data,
+        SaveParams {
+            base_url: "https://gateway.example/v1".into(),
+            model_id: "a".into(),
+            api: Some("anthropic-messages".into()),
+            key_revision: 0,
+            ..SaveParams::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(stored_model(&data, "a").get("api"), None);
+    assert_eq!(stored_model(&data, "b")["api"], "anthropic-messages");
+    assert_eq!(stored_model(&data, "c")["api"], "openai-completions");
 }
 
 #[test]
@@ -725,7 +763,7 @@ fn save_reclaims_only_marked_generated_maps_across_the_catalog_on_route_change()
     );
     models["providers"]["loom"]["models"][1]["thinkingLevelMap"] =
         json!({"low": "low", "max": "max"});
-    write_models(&data, models);
+    write_models(&data, Value::Object(models));
     save(
         &mut database,
         &data,
@@ -819,6 +857,7 @@ fn snapshot_model_limits_reuses_pi_limits_and_skips_bad_entries() {
     let limits = snapshot["modelLimits"].as_array().unwrap();
     assert_eq!(limits.len(), 3);
     assert_eq!(limits[0]["id"], "deepseek-v4.1-flash");
+    assert_eq!(limits[0]["api"], "openai-completions");
     assert_eq!(limits[0]["contextWindow"], 500000);
     assert_eq!(limits[0]["maxTokens"], 64000);
     assert_eq!(limits[0]["reasoning"], true);
@@ -827,15 +866,9 @@ fn snapshot_model_limits_reuses_pi_limits_and_skips_bad_entries() {
     assert_eq!(limits[2]["id"], "other");
     assert_eq!(limits[2]["reasoning"], false);
     for item in limits {
-        assert!(
-            item.as_object().unwrap().keys().all(|key| [
-                "id",
-                "contextWindow",
-                "maxTokens",
-                "reasoning"
-            ]
-            .contains(&key.as_str()))
-        );
+        assert!(item.as_object().unwrap().keys().all(|key| {
+            ["id", "api", "contextWindow", "maxTokens", "reasoning"].contains(&key.as_str())
+        }));
     }
 }
 

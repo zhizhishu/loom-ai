@@ -1031,9 +1031,6 @@ impl PiHost {
             "PI_CODING_AGENT_DIR",
         )
         .map(PathBuf::from);
-        if let Some(dir) = &pi_agent_dir {
-            command.env("PI_CODING_AGENT_DIR", dir);
-        }
         if let Some(config) = &launch.builtin_tools {
             config.configure_command(&mut command)?;
         }
@@ -4467,9 +4464,13 @@ impl PiRpcRuntimeAdapter {
             .host
             .into_pi()
             .map_err(|error| activation_failure(PiActivationFailureKind::HostFailed, error))?;
-        let activation = match host
-            .activate(&seed, &locator_root, request.frozen_runtime)
-            .await
+        // Fleet may spawn or reuse a Host in a different task. Missing session parents
+        // must be validated under that Host's original member overlay, not the caller's.
+        let activation = match loom_core::runtime_discovery::with_launch_environment(
+            host.launch_environment().cloned(),
+            host.activate(&seed, &locator_root, request.frozen_runtime),
+        )
+        .await
         {
             Ok(activation) => activation,
             Err(error) => {
@@ -5019,7 +5020,9 @@ fn tag_generated_thinking_maps(catalog: &mut Value, markers: &Value) {
         let Some(fields) = model.as_object_mut() else {
             continue;
         };
-        if fields.get("provider").and_then(Value::as_str) != Some("loom") {
+        if fields.get("provider").and_then(Value::as_str)
+            != Some(crate::pi_provider_settings::PROVIDER_ID)
+        {
             continue;
         }
         let Some(id) = fields.get("id").and_then(Value::as_str).map(str::to_owned) else {
@@ -5037,7 +5040,9 @@ fn tag_generated_thinking_maps(catalog: &mut Value, markers: &Value) {
         if marker.get("map") != fields.get("thinkingLevelMap") {
             continue;
         }
-        if fields.get("api").and_then(Value::as_str) != Some("openai-completions") {
+        if fields.get("api").and_then(Value::as_str)
+            != Some(crate::pi_provider_settings::DEFAULT_API)
+        {
             continue;
         }
         let Some(base) = fields.get("baseUrl").and_then(Value::as_str) else {

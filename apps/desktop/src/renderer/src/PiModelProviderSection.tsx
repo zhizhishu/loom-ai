@@ -14,8 +14,8 @@ type PiLimits = Pick<PiModelProviderSettings,
 export type PiModelProviderDraft = PiLimits & {
   baseUrl: string
   modelId: string
-  /** Exact Pi protocol string written to models.json; a stored protocol is echoed back as it is. */
-  api: string
+  /** Omit only for another stored model whose effective protocol an old server did not report. */
+  api?: string
   /** Empty keeps the key already stored in the shared runtime environment. */
   apiKey: string
   /** Whether this model exposes Pi thinking levels. */
@@ -190,6 +190,21 @@ function piStoredModelReasoning(saved: PiModelProviderSettings | null, modelId: 
   return saved?.modelId === id ? storedPiModelReasoning(saved) : null
 }
 
+/** The effective protocol a stored model already uses; absent on older snapshots or free-form IDs. */
+function piStoredModelApi(saved: PiModelProviderSettings | null, modelId: string): string | undefined {
+  const id = modelId.trim()
+  if (!saved) return undefined
+  const stored = saved.modelLimits?.find(model => model.id === id)
+  if (stored?.api) return stored.api
+  return saved.modelId === id ? saved.api || DEFAULT_PI_PROVIDER_API : undefined
+}
+
+function piIsStoredModel(saved: PiModelProviderSettings | null, modelId: string): boolean {
+  const id = modelId.trim()
+  if (!saved || !id) return false
+  return saved.modelId === id || saved.modelIds.includes(id) || (saved.modelLimits?.some(model => model.id === id) ?? false)
+}
+
 // Mirror PiLimits::resolve: model limits belong to one ID; compaction is shared.
 function piLimits(saved: PiModelProviderSettings | null, modelId: string, edits: PiLimits = {}, reservePercent?: number): Required<PiLimits> {
   const baseline = piModelSuggestedLimits(saved, modelId)
@@ -242,7 +257,8 @@ export async function savePiModelProvider(client: Pick<ThreadClient, 'request'>,
   if (!baseUrl) throw new Error(uiAttribute('请填写网关地址'))
   if (!modelId) throw new Error(uiAttribute('请填写模型 ID'))
   const saved = await client.request<PiModelProviderSettings>('pi.modelProvider.save', {
-    baseUrl, modelId, api: draft.api, keyRevision: draft.keyRevision, reasoning: draft.reasoning,
+    baseUrl, modelId, keyRevision: draft.keyRevision, reasoning: draft.reasoning,
+    ...(draft.api !== undefined ? { api: draft.api } : {}),
     ...(contextWindow !== undefined ? { contextWindow } : {}),
     ...(maxTokens !== undefined ? { maxTokens } : {}),
     ...(compactionEnabled !== undefined ? { compactionEnabled } : {}),
@@ -263,11 +279,14 @@ export function PiModelProviderSection({ disabled, onDraftState }: { disabled: b
   const id = useId()
   const [saved, setSaved] = useState<PiModelProviderSettings | null>(null)
   const [baseUrl, setBaseUrl] = useState(''), [modelId, setModelId] = useState(''), [api, setApi] = useState<string>(DEFAULT_PI_PROVIDER_API), [apiKey, setApiKey] = useState('')
-  // Manual thinking toggle: it wins on its own model, never over another model's declared flag.
-  const [reasoningChoice, setReasoningChoice] = useState<{ modelId: string; value: boolean } | null>(null)
+  // Manual thinking toggles are per model; only free-form IDs carry a preference between each other.
+  const [reasoningByModel, setReasoningByModel] = useState<Record<string, boolean>>({})
+  const [freeFormReasoning, setFreeFormReasoning] = useState<boolean | null>(null)
   const [advancedOpen, setAdvancedOpen] = useState(false)
   // Edits are kept per model ID so switching models never leaks one model's values into another.
   const [editsByModel, setEditsByModel] = useState<Record<string, PiModelEdit>>({})
+  // Explicit protocol picks are per model so switching to a stored model restores its own api.
+  const [apiByModel, setApiByModel] = useState<Record<string, string>>({})
   const [busy, setBusy] = useState<'load' | 'save' | null>('load')
   const [errorState, setErrorState] = useState<{ message: string; source: 'load' | 'save' } | null>(null)
   const error = errorState?.message ?? null
@@ -280,8 +299,8 @@ export function PiModelProviderSection({ disabled, onDraftState }: { disabled: b
   const { reservePercent, ...edits } = editsByModel[modelKey] ?? EMPTY_MODEL_EDITS
   const declaredReasoning = piStoredModelReasoning(saved, modelId)
   const modelReasoningBaseline = declaredReasoning ?? piModelReasoningSupported(modelId.trim())
-  const manualReasoning = reasoningChoice && reasoningChoice.modelId === modelKey ? reasoningChoice.value : undefined
-  const reasoning = manualReasoning ?? declaredReasoning ?? reasoningChoice?.value ?? modelReasoningBaseline
+  const carriedReasoning = piIsStoredModel(saved, modelKey) ? undefined : freeFormReasoning ?? undefined
+  const reasoning = Object.hasOwn(reasoningByModel, modelKey) ? reasoningByModel[modelKey]! : carriedReasoning ?? modelReasoningBaseline
   const limits = piLimits(saved, modelId, edits, reservePercent)
   const suggested = piModelSuggestedLimits(saved, modelId)
   const invalid = limitError(limits)
@@ -299,8 +318,13 @@ export function PiModelProviderSection({ disabled, onDraftState }: { disabled: b
     const baseline = field === 'contextWindow' || field === 'maxTokens' ? suggested[field] : saved?.[field]
     if (changes[field] === baseline) delete changes[field]
   }
-  const state = useRef({ saved, baseUrl, modelId, api, apiKey, reasoning, changes, invalid, busy })
-  state.current = { saved, baseUrl, modelId, api, apiKey, reasoning, changes, invalid, busy }
+  // On older snapshots the server alone knows the target model's protocol. An untouched
+  // selector must not silently assign the previous model's API to it.
+  const preserveApi = piIsStoredModel(saved, modelKey) && !piStoredModelApi(saved, modelKey)
+    && !Object.hasOwn(apiByModel, modelKey)
+  const form = { saved, baseUrl, modelId, api: preserveApi ? undefined : api, apiKey, reasoning, changes, invalid, busy }
+  const state = useRef(form)
+  state.current = form
   const applySnapshot = (next: PiModelProviderSettings): void => {
     // A stored protocol the selector does not know is kept verbatim; only a truly absent one
     // falls back to the default, so a Key-only save never rewrites the protocol.
@@ -309,25 +333,28 @@ export function PiModelProviderSection({ disabled, onDraftState }: { disabled: b
   }
   const acceptLoaded = (next: PiModelProviderSettings): void => {
     applySnapshot(next)
-    setEditsByModel({}); setReasoningChoice(null)
+    setEditsByModel({}); setReasoningByModel({}); setFreeFormReasoning(null); setApiByModel({})
   }
   const acceptSaved = (next: PiModelProviderSettings, committedId: string): void => {
     applySnapshot(next)
     // Only the saved model's draft is committed; other models keep their uncommitted inputs.
-    setEditsByModel(previous => {
-      if (!(committedId in previous)) return previous
+    function withoutSaved<T>(previous: Record<string, T>) {
+      if (!Object.hasOwn(previous, committedId)) return previous
       const remaining = { ...previous }
       delete remaining[committedId]
       return remaining
-    })
-    setReasoningChoice(previous => previous?.modelId === committedId ? null : previous)
+    }
+    setEditsByModel(withoutSaved)
+    setReasoningByModel(withoutSaved)
+    setApiByModel(withoutSaved)
+    setFreeFormReasoning(null)
   }
 
   useEffect(() => {
     let active = true
     const request = ++sequence.current
     // Loading a snapshot (initial mount, retry, or a new client) never carries another client's draft.
-    setEditsByModel({}); setReasoningChoice(null)
+    setEditsByModel({}); setReasoningByModel({}); setFreeFormReasoning(null); setApiByModel({})
     setBusy('load'); setErrorState(null); setCompleted(false); setCheckProblem(false)
     void client.request<PiModelProviderSettings>('pi.modelProvider.get', {}).then((next) => {
       if (active && sequence.current === request) acceptLoaded(next)
@@ -392,14 +419,19 @@ export function PiModelProviderSection({ disabled, onDraftState }: { disabled: b
   const changeModelId = (next: string): void => {
     setCompleted(false)
     const to = next.trim()
-    const sourcePercent = editsByModel[modelKey]?.reservePercent
-    // A dragged ratio follows the new model unless that model already has its own reserve choice.
-    if (to !== modelKey && sourcePercent !== undefined) {
-      setEditsByModel(previous => {
-        const target = previous[to]
-        if (target && (target.reservePercent !== undefined || target.compactionReserveTokens !== undefined)) return previous
-        return { ...previous, [to]: { ...target, reservePercent: sourcePercent } }
-      })
+    if (to !== modelKey) {
+      // Stored models restore their own (or explicitly picked) protocol; free-form IDs keep the current one.
+      const targetApi = Object.hasOwn(apiByModel, to) ? apiByModel[to] : piStoredModelApi(saved, to)
+      if (targetApi) setApi(targetApi)
+      const sourcePercent = editsByModel[modelKey]?.reservePercent
+      // A dragged ratio follows the new model unless that model already has its own reserve choice.
+      if (sourcePercent !== undefined) {
+        setEditsByModel(previous => {
+          const target = previous[to]
+          if (target && (target.reservePercent !== undefined || target.compactionReserveTokens !== undefined)) return previous
+          return { ...previous, [to]: { ...target, reservePercent: sourcePercent } }
+        })
+      }
     }
     setModelId(next)
   }
@@ -434,10 +466,14 @@ export function PiModelProviderSection({ disabled, onDraftState }: { disabled: b
         const option = PI_PROVIDER_API_OPTIONS.find((item) => item.value === choice.value)
         const label = option?.shortLabel ?? choice.label
         const detail = option?.detail ?? uiAttribute('{0}（当前配置，保持原样）', choice.label)
-        return <label className={`pi-api-option${choice.value === api ? ' is-selected' : ''}${choice.selectable ? '' : ' is-locked'}`} key={choice.value}>
-          <input className="pi-api-input" type="radio" name={radioName} value={choice.value} checked={choice.value === api}
+        return <label className={`pi-api-option${!preserveApi && choice.value === api ? ' is-selected' : ''}${choice.selectable ? '' : ' is-locked'}`} key={choice.value}>
+          <input className="pi-api-input" type="radio" name={radioName} value={choice.value} checked={!preserveApi && choice.value === api}
             disabled={locked || !choice.selectable} aria-label={option ? `${label} · ${detail}` : uiAttribute('{0}（当前配置，保持原样）', choice.label)}
-            onChange={() => { if (!choice.selectable) return; setCompleted(false); setApi(choice.value) }}/>
+            onChange={() => {
+              if (!choice.selectable) return
+              setCompleted(false); setApi(choice.value)
+              setApiByModel(previous => ({ ...previous, [modelKey]: choice.value }))
+            }}/>
           <span className="pi-api-card">
             <span className="pi-api-icon"><Icon name={option?.icon ?? 'globe'} size={17}/></span>
             <span className="pi-api-copy"><strong>{label}</strong></span>
@@ -478,7 +514,12 @@ export function PiModelProviderSection({ disabled, onDraftState }: { disabled: b
       }>
         <button type="button" className="ln-toggle" role="switch" aria-checked={reasoning} aria-label={uiAttribute('支持思考')}
           aria-describedby={`${id}-reasoning-hint`} disabled={locked}
-          onClick={() => { setCompleted(false); setReasoningChoice({ modelId: modelKey, value: !reasoning }) }}><i/></button>
+          onClick={() => {
+            setCompleted(false)
+            const value = !reasoning
+            setReasoningByModel(previous => ({ ...previous, [modelKey]: value }))
+            if (!piIsStoredModel(saved, modelKey)) setFreeFormReasoning(value)
+          }}><i/></button>
       </SettingRow>
     </div>
     <datalist id={`${id}-model-list`}>
@@ -523,7 +564,7 @@ export function PiModelProviderSection({ disabled, onDraftState }: { disabled: b
             {limits.compactionEnabled && <>
               <label className="pi-provider-field" htmlFor={`${id}-trigger`}>
                 <span><UiText zh={"压缩触发比例"}/> · {percentText}</span>
-                <input id={`${id}-trigger`} type="range" className="pi-provider-range"
+                <input id={`${id}-trigger`} type="range"
                   aria-label={uiAttribute('压缩触发比例')} aria-valuetext={sliderText} aria-describedby={`${id}-compaction-hint`}
                   min={percentBounds.min} max={percentBounds.max} step={percentBounds.step}
                   value={sliderValue} disabled={locked || !advancedOpen || !windowValid}

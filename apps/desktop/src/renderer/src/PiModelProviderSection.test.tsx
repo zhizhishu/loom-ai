@@ -204,7 +204,7 @@ describe('Pi 高级设置', () => {
     ...snapshot, modelId: 'deepseek-v4.1-flash', modelIds: ['deepseek-v4.1-flash', 'claude-saved-4096'],
     modelLimits: [
       { id: 'deepseek-v4.1-flash', contextWindow: 1_000_000, maxTokens: 65_536 },
-      { id: 'claude-saved-4096', contextWindow: 4096, maxTokens: 2048, reasoning: false }
+      { id: 'claude-saved-4096', contextWindow: 4096, maxTokens: 2048, reasoning: false, api: 'openai-completions' }
     ],
     contextWindow: 1_000_000, maxTokens: 65_536, compactionEnabled: true,
     compactionReserveTokens: 32_768, compactionKeepRecentTokens: 20_000
@@ -547,12 +547,62 @@ describe('Pi 高级设置', () => {
     expect(switchButton(host, '支持思考').getAttribute('aria-checked')).toBe('false')
     await act(async () => button(host, '保存连接').click())
     const payload = calls.find(([method]) => method === 'pi.modelProvider.save')?.[1] as Record<string, unknown>
-    expect(payload).toMatchObject({ modelId: 'claude-saved-4096', reasoning: false })
+    expect(payload).toMatchObject({ modelId: 'claude-saved-4096', reasoning: false, api: 'openai-completions' })
     expect(payload).not.toHaveProperty('contextWindow')
     expect(payload).not.toHaveProperty('maxTokens')
     expect(payload).not.toHaveProperty('compactionEnabled')
     expect(payload).not.toHaveProperty('compactionReserveTokens')
     expect(payload).not.toHaveProperty('compactionKeepRecentTokens')
+    unmount()
+  })
+
+  it('旧快照只给已存 ID 时不把当前模型的协议写给另一个模型', async () => {
+    const { host, calls, unmount } = await mountSection({ ...snapshot, modelIds: ['oct-model', 'legacy-b'] })
+    act(() => setValue(textInput(host, '模型 ID'), 'legacy-b'))
+    expect(host.querySelector('.pi-api-input:checked')).toBeNull()
+    await act(async () => button(host, '保存连接').click())
+    const payload = calls.find(([method]) => method === 'pi.modelProvider.save')?.[1]
+    expect(payload).toMatchObject({ modelId: 'legacy-b' })
+    expect(payload).not.toHaveProperty('api')
+    unmount()
+  })
+
+  it('切到已存模型恢复其协议与建议思考值，不继承 A 的手动选择', async () => {
+    const apiSnapshot = {
+      ...snapshot, modelId: 'deepseek-v4.1-flash', api: 'openai-completions', reasoning: true,
+      modelIds: ['deepseek-v4.1-flash', 'claude-saved-4096'],
+      modelLimits: [
+        { id: 'deepseek-v4.1-flash', contextWindow: 1_000_000, maxTokens: 65_536, api: 'openai-completions' },
+        { id: 'claude-saved-4096', contextWindow: 4096, maxTokens: 2048, api: 'anthropic-messages' }
+      ],
+      contextWindow: 1_000_000, maxTokens: 65_536, compactionEnabled: true,
+      compactionReserveTokens: 32_768, compactionKeepRecentTokens: 20_000
+    }
+    const { host, calls, unmount } = await mountSection(apiSnapshot)
+    open(host)
+    const radio = (value: string) => host.querySelector<HTMLInputElement>(`input[type="radio"][value="${value}"]`)!
+    // A 手动关掉思考；切到无 flag 的已存 B 仍按 B 的建议 true，且协议恢复为 B 自己的 Anthropic。
+    act(() => switchButton(host, '支持思考').click())
+    expect(switchButton(host, '支持思考').getAttribute('aria-checked')).toBe('false')
+    act(() => setValue(textInput(host, '模型 ID'), 'claude-saved-4096'))
+    expect(switchButton(host, '支持思考').getAttribute('aria-checked')).toBe('true')
+    expect(radio('anthropic-messages').checked).toBe(true)
+    // 用户明确改协议可覆盖；切回 A 看到 A 原协议与手动思考编辑，再切 B 保留 B 的覆盖。
+    act(() => radio('openai-responses').click())
+    expect(radio('openai-responses').checked).toBe(true)
+    act(() => setValue(textInput(host, '模型 ID'), 'deepseek-v4.1-flash'))
+    expect(radio('openai-completions').checked).toBe(true)
+    expect(switchButton(host, '支持思考').getAttribute('aria-checked')).toBe('false')
+    act(() => setValue(textInput(host, '模型 ID'), 'claude-saved-4096'))
+    expect(radio('openai-responses').checked).toBe(true)
+    const saves = () => calls.filter(([method]) => method === 'pi.modelProvider.save')
+    await act(async () => button(host, '保存连接').click())
+    expect(saves()[0]?.[1]).toMatchObject({ modelId: 'claude-saved-4096', api: 'openai-responses', reasoning: true })
+    // 自由输入新型号保留当前选择的协议，不强制切回模型默认。
+    act(() => setValue(textInput(host, '模型 ID'), 'my-private-model'))
+    expect(radio('openai-responses').checked).toBe(true)
+    await act(async () => button(host, '保存连接').click())
+    expect(saves()[1]?.[1]).toMatchObject({ modelId: 'my-private-model', api: 'openai-responses', reasoning: false })
     unmount()
   })
 })
