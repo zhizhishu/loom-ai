@@ -2,11 +2,12 @@
 //
 // Adapted for LOOM from rakazo@c9baf18b `apps/mobile/ios-widgets/` (MIT; provenance and the
 // divergences are recorded in `../THIRD_PARTY_NOTICES.md` §4). Rakazo's widgets drew live
-// work and recording state out of a shared module. LOOM has no shared container, no Host
-// subscription and no Live Activity, so these widgets draw no Host data at all: the home
-// card opens `loom://`, and the configurable thread card opens an existing
-// `loom://thread/<id>` route whose id the user typed into the widget settings. Both
-// timelines use `.never` because nothing here can observe a change worth redrawing for.
+// work and recording state out of a shared module. LOOM's static widgets have no shared
+// container, no Host subscription and no Host data at all: the home card opens
+// `loom://`, and the configurable thread card opens an existing `loom://thread/<id>`
+// route whose id the user typed into the widget settings. Both timelines use `.never`
+// because nothing here can observe a change worth redrawing for. The optional Live
+// Activity card lives in LoomLiveCard.swift behind the LOOM_LIVE_ACTIVITY condition.
 //
 // This file reaches a build only when `LOOM_APP_INTENTS=1` makes
 // `plugins/with-app-intents.js` copy it into the `LoomWidgets` extension target (extension
@@ -221,5 +222,10 @@ struct LoomWidgetsBundle: WidgetBundle {
         if #available(iOS 17.0, *) {
             LoomThreadWidget()
         }
+        #if LOOM_LIVE_ACTIVITY
+        if #available(iOS 16.2, *) {
+            LoomLiveCard()
+        }
+        #endif
     }
 }

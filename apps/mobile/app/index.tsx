@@ -2,6 +2,7 @@ import { useRouter } from 'expo-router'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ActivityIndicator,
+  NativeModules,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -18,6 +19,13 @@ import {
   type ActivitySummary
 } from '../src/loom/activity-summary.mjs'
 import { newCommandId } from '../src/loom/client.mjs'
+import {
+  createLiveActivityController,
+  describeLiveActivityError,
+  resolveLiveBridge,
+  type LiveActivityController,
+  type LiveActivityState
+} from '../src/loom/live-activity.mjs'
 import {
   describeError,
   isSessionLost,
@@ -66,6 +74,15 @@ export default function ThreadListScreen() {
   const [error, setError] = useState<string | null>(null)
   const [refreshing, setRefreshing] = useState(false)
   const [summary, setSummary] = useState<ActivitySummary | null>(null)
+  // Optional Lock Screen counts: off until the user explicitly turns them on with a
+  // fresh, fully verified snapshot for the current account generation and live link.
+  const live = useMemo(
+    () => createLiveActivityController({ bridge: resolveLiveBridge(NativeModules) }),
+    []
+  )
+  const liveRef = useRef<LiveActivityController>(live)
+  liveRef.current = live
+  const [liveState, setLiveState] = useState<LiveActivityState>(() => live.getState())
 
   const { client, reportSessionLost, revision, generation, connectionState } = session
   const connection = connectionState
@@ -84,6 +101,17 @@ export default function ThreadListScreen() {
       mountedRef.current = false
     }
   }, [])
+
+  useEffect(() => live.subscribe(setLiveState), [live])
+
+  // Teardown ends any LOOM activity and retires every pending native call.
+  useEffect(() => () => { void live.dispose() }, [live])
+
+  // Sign-in, account switch, sign-out or leaving `live` drops the verified snapshot
+  // and ends the activity immediately, including a start that is still in flight.
+  useEffect(() => {
+    void live.setSession(generation, connection === 'live')
+  }, [live, generation, connection])
 
   // A new account or session never inherits rows or activity read under the old one.
   useEffect(() => {
@@ -150,7 +178,13 @@ export default function ThreadListScreen() {
         }
       )
       if (!stillCurrent()) return
-      setSummary(summarizeActivity(listed, Array.from(reads.values())))
+      const s = summarizeActivity(listed, Array.from(reads.values()))
+      setSummary(s)
+      liveRef.current.applyVerified({
+        generation: startedGeneration,
+        live: connectionRef.current === 'live',
+        summary: s
+      })
     },
     [client, reportSessionLost]
   )
@@ -162,6 +196,8 @@ export default function ThreadListScreen() {
         setSummary(null)
         setError(null)
         setRefreshing(false)
+        // No verified list for this generation: withdraw the old snapshot and Lock Screen.
+        liveRef.current.reset()
         return
       }
       if (mode === 'refresh') setRefreshing(true)
@@ -187,16 +223,20 @@ export default function ThreadListScreen() {
           setRows(null)
           setError(read.error)
           setSummary(null)
+          // Current-generation list verification failed: withdraw at once.
+          liveRef.current.reset()
         }
       } catch (failure) {
         if (!current()) return
         if (isSessionLost(failure)) {
+          liveRef.current.reset()
           reportSessionLost(describeError(failure, 'The session has ended. Sign in again.'))
           return
         }
         setRows(null)
         setError(describeError(failure, 'The thread list could not be read.'))
         setSummary(null)
+        liveRef.current.reset()
       } finally {
         if (current()) setRefreshing(false)
       }
@@ -311,6 +351,40 @@ export default function ThreadListScreen() {
             >
               <Text style={{ color: theme.colors.text, fontSize: theme.text.body }}>Retry</Text>
             </Pressable>
+          </View>
+        ) : null}
+
+        {liveState.available ? (
+          <View style={[styles.panel, { backgroundColor: theme.colors.card, borderColor: theme.colors.border, borderRadius: theme.radius.surface }]}>
+            <Text style={{ color: theme.colors.text, fontSize: theme.text.body, fontWeight: '600' }}>Live Activity</Text>
+            <Text style={{ color: theme.colors.muted, fontSize: theme.text.meta }}>
+              Optional Lock Screen card. Shows only the verified active and pending counts from this account, plus when they were last updated or expired. Off by default.
+            </Text>
+            <Pressable
+              testID="live-activity-toggle"
+              disabled={liveState.phase === 'starting'}
+              onPress={() => {
+                if (liveState.enabled) void live.disable()
+                else void live.enable()
+              }}
+              accessibilityRole="button"
+              accessibilityLabel={liveState.enabled ? 'Turn off Live Activity' : 'Turn on Live Activity'}
+              accessibilityState={{ checked: liveState.enabled, disabled: liveState.phase === 'starting' }}
+              style={[styles.retry, { borderColor: theme.colors.border, borderRadius: theme.radius.control }]}
+            >
+              <Text style={{ color: theme.colors.text, fontSize: theme.text.body }}>
+                {liveState.phase === 'starting'
+                  ? 'Starting Live Activity…'
+                  : liveState.enabled
+                    ? 'Turn off Live Activity'
+                    : 'Turn on Live Activity'}
+              </Text>
+            </Pressable>
+            {liveState.error !== null ? (
+              <Text accessibilityRole="alert" style={{ color: theme.colors.muted, fontSize: theme.text.meta }}>
+                {describeLiveActivityError(liveState.error)}
+              </Text>
+            ) : null}
           </View>
         ) : null}
 

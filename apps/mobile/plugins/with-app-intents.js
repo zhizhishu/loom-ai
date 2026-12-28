@@ -37,6 +37,20 @@ const WIDGET_TARGET_SOURCES = ['LoomWidgets.swift']
 const WIDGET_TARGET_ASSETS = ['Info.plist', 'Assets.xcassets']
 /** Set to `1` only after the inputs below exist; then the pbxproj is touched. */
 const PBX_GATE_ENV = 'LOOM_APP_INTENTS'
+/** Optional Live Activity wiring: effective only with the pbxproj gate AND this `1`. */
+const LIVE_ENV = 'LOOM_LIVE_ACTIVITY'
+/** Shared attributes, compiled into both the app and widget targets. */
+const LIVE_SHARED_SOURCE = 'LoomCounts.swift'
+/** App-target bridge sources (Swift + Objective-C export). */
+const LIVE_APP_SOURCES = ['LoomLiveBridge.swift', 'LoomLiveBridge.m']
+/** Widget extension Live Activity card. */
+const LIVE_WIDGET_SOURCES = ['LoomLiveCard.swift']
+
+/** Source path for one optional Live Activity input: the card lives under ios-widgets. */
+function liveSourcePath(file, mobileRoot = MOBILE_ROOT) {
+  const dir = LIVE_WIDGET_SOURCES.includes(file) ? WIDGETS_DIR : APP_INTENTS_DIR
+  return path.join(mobileRoot, dir, file)
+}
 
 /** Raised when the pbxproj gate is on but its inputs are not in the tree. */
 class LoomAppIntentsIncomplete extends Error {
@@ -86,10 +100,138 @@ function ensureLoomUrlScheme(plist) {
  * `loom` scheme. It deliberately adds no background mode, no Live Activity key and no
  * compiled-in default server: each of those belongs to code that does not exist yet.
  */
-function loomInfoPlist(plist) {
+function loomInfoPlist(plist, live = false) {
   assertAtsRestricted(plist)
   ensureLoomUrlScheme(plist)
+  if (live) plist.NSSupportsLiveActivities = true
+  // Owned key only: a non-clean off must not leave the Live Activity plist flag behind.
+  else if (Object.hasOwn(plist, 'NSSupportsLiveActivities')) delete plist.NSSupportsLiveActivities
   return plist
+}
+
+/** Whether the opt-in Live Activity wiring is requested for this build. */
+function liveActivityEnabled(env = process.env) {
+  return pbxWiringEnabled(env) && env?.[LIVE_ENV] === '1'
+}
+
+/** Every input the optional Live Activity wiring needs, as absolute paths. */
+function livePbxInputs(mobileRoot = MOBILE_ROOT) {
+  return [LIVE_SHARED_SOURCE, ...LIVE_APP_SOURCES, ...LIVE_WIDGET_SOURCES].map((file) =>
+    liveSourcePath(file, mobileRoot),
+  )
+}
+
+/** Missing Live Activity inputs; never consulted when the live gate is off. */
+function missingLiveInputs(mobileRoot = MOBILE_ROOT, exists = fs.existsSync) {
+  return livePbxInputs(mobileRoot).filter((file) => !exists(file))
+}
+
+function assertLiveInputs(mobileRoot = MOBILE_ROOT, exists = fs.existsSync) {
+  const missing = missingLiveInputs(mobileRoot, exists)
+  if (missing.length > 0) throw new LoomAppIntentsIncomplete(missing)
+  return true
+}
+
+/** Adds or removes only LOOM_LIVE_ACTIVITY on widget configurations. */
+function applyLiveCompilationCondition(project, enabled) {
+  for (const entry of Object.values(project.pbxXCBuildConfigurationSection())) {
+    const settings = entry?.buildSettings
+    if (!settings) continue
+    const product = settings.PRODUCT_NAME?.replaceAll?.('"', '')
+    if (product !== WIDGET_TARGET) continue
+    const existing = String(settings.SWIFT_ACTIVE_COMPILATION_CONDITIONS ?? '')
+      .replace(/^"|"$/g, '')
+      .trim()
+    const flags = existing.split(/\s+/).filter(Boolean)
+    if (enabled) {
+      if (!flags.includes(LIVE_ENV)) flags.push(LIVE_ENV)
+      settings.SWIFT_ACTIVE_COMPILATION_CONDITIONS = `"${flags.join(' ')}"`
+    } else if (flags.includes(LIVE_ENV)) {
+      const kept = flags.filter((flag) => flag !== LIVE_ENV)
+      if (kept.length > 0) settings.SWIFT_ACTIVE_COMPILATION_CONDITIONS = `"${kept.join(' ')}"`
+      else delete settings.SWIFT_ACTIVE_COMPILATION_CONDITIONS
+    }
+  }
+}
+
+/** Generated Live Activity leftovers that need a clean prebuild to remove safely. */
+function liveResidue(project, root, name, exists = fs.existsSync) {
+  const appDir = path.join(root, name)
+  const widgetDir = path.join(root, WIDGET_TARGET)
+  const entries = [
+    [path.join(appDir, LIVE_SHARED_SOURCE), `${name}/${LIVE_SHARED_SOURCE}`],
+    ...LIVE_APP_SOURCES.map((file) => [path.join(appDir, file), `${name}/${file}`]),
+    [path.join(widgetDir, LIVE_SHARED_SOURCE), LIVE_SHARED_SOURCE],
+    ...LIVE_WIDGET_SOURCES.map((file) => [path.join(widgetDir, file), file]),
+  ]
+  const hits = []
+  for (const [absolute, filepath] of entries) {
+    const referenced = typeof project?.hasFile === 'function' && project.hasFile(filepath)
+    if ((referenced || exists(absolute)) && !hits.includes(filepath)) hits.push(filepath)
+  }
+  return hits
+}
+
+/** Names this feature owns in a previously generated iOS project. */
+const LIVE_RESIDUE_FILES = [LIVE_SHARED_SOURCE, ...LIVE_APP_SOURCES, ...LIVE_WIDGET_SOURCES]
+
+/**
+ * Read-only scan of the generated ios/ tree for Live Activity leftovers. Used when the
+ * App Intents gate is off too, so double-off cannot return before noticing a non-clean
+ * project; it never opens or mutates the Xcode project on a clean default run.
+ */
+function generatedLiveResidue(iosRoot = path.join(MOBILE_ROOT, 'ios'), exists = fs.existsSync, readFile = fs.readFileSync) {
+  if (!exists(iosRoot)) return []
+  const hits = []
+  const visit = (dir, depth) => {
+    let entries
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true })
+    } catch {
+      return
+    }
+    for (const entry of entries) {
+      const full = path.join(dir, entry.name)
+      const rel = path.relative(iosRoot, full).split(path.sep).join('/')
+      if (entry.isDirectory()) {
+        if (depth < 3) visit(full, depth + 1)
+        continue
+      }
+      if (LIVE_RESIDUE_FILES.includes(entry.name)) {
+        hits.push(rel)
+        continue
+      }
+      if (entry.name === 'project.pbxproj') {
+        let text = ''
+        try {
+          text = String(readFile(full, 'utf8'))
+        } catch {
+          continue
+        }
+        for (const name of LIVE_RESIDUE_FILES) {
+          if (text.includes(name) && !hits.includes(name)) hits.push(name)
+        }
+        if (text.includes(LIVE_ENV) && !hits.includes(LIVE_ENV)) hits.push(LIVE_ENV)
+      }
+    }
+  }
+  visit(iosRoot, 0)
+  return hits
+}
+
+/** Raised when a non-clean off run still has Live Activity sources it must not unlink. */
+class LoomLiveCleanRequired extends Error {
+  constructor(residue) {
+    super(
+      `LOOM_LIVE_ACTIVITY is off, but this generated iOS project still contains optional ` +
+        `Live Activity wiring (${residue.join(', ')}). Its Xcode target/group references cannot ` +
+        `be removed safely here, so a clean prebuild is required: run ` +
+        `\`expo prebuild --clean\` (or delete the generated ios project) and regenerate ` +
+        `without Live Activity sources.`,
+    )
+    this.name = 'LoomLiveCleanRequired'
+    this.residue = residue
+  }
 }
 
 /** Every input the opt-in pbxproj wiring needs, as absolute paths. */
@@ -174,21 +316,39 @@ function addWidgetTarget(config, project) {
 function withLoomAppIntents(config) {
   const { IOSConfig, withInfoPlist, withXcodeProject } = require('expo/config-plugins')
 
+  const live = liveActivityEnabled()
   config = withInfoPlist(config, (mod) => {
-    loomInfoPlist(mod.modResults)
+    loomInfoPlist(mod.modResults, live)
     return mod
   })
+
+  if (!live) {
+    // Turning live off (or double-off after a previous double-on) still has to refuse
+    // a dirty generated project. On the ordinary default run the generated ios/ tree
+    // has no residue, so the config is returned unchanged without opening Xcode.
+    const residue = generatedLiveResidue()
+    if (residue.length > 0) throw new LoomLiveCleanRequired(residue)
+  }
 
   if (!pbxWiringEnabled()) return config
 
   // Checked before the mod runs, so a missing Swift tree cannot produce a project that
   // points at files nobody wrote.
   assertPbxInputs()
+  if (live) assertLiveInputs()
 
   return withXcodeProject(config, (mod) => {
     const project = mod.modResults
     const root = mod.modRequest.platformProjectRoot
     const name = IOSConfig.XcodeUtils.getProjectName(mod.modRequest.projectRoot)
+
+    if (!live) {
+      // Remove only this feature's build condition, then refuse a dirty tree whose
+      // old target/group references cannot be unbuilt safely without a clean prebuild.
+      applyLiveCompilationCondition(project, false)
+      const residue = liveResidue(project, root, name)
+      if (residue.length > 0) throw new LoomLiveCleanRequired(residue)
+    }
 
     for (const file of APP_TARGET_SOURCES) {
       fs.copyFileSync(path.join(MOBILE_ROOT, APP_INTENTS_DIR, file), path.join(root, name, file))
@@ -219,6 +379,35 @@ function withLoomAppIntents(config) {
       })
     }
     setWidgetBuildSettings(config, project)
+
+    // Optional Live Activity wiring. Default builds, and builds with only the
+    // App Intents gate on, take none of the branches below.
+    if (live) {
+      for (const file of [LIVE_SHARED_SOURCE, ...LIVE_APP_SOURCES]) {
+        fs.copyFileSync(liveSourcePath(file), path.join(root, name, file))
+        const filepath = `${name}/${file}`
+        if (!project.hasFile(filepath)) {
+          IOSConfig.XcodeUtils.addBuildSourceFileToGroup({ filepath, groupName: name, project })
+        }
+      }
+      for (const file of [LIVE_SHARED_SOURCE, ...LIVE_WIDGET_SOURCES]) {
+        // LoomLiveCard.swift comes from ios-widgets; LoomCounts.swift from ios-intents.
+        fs.copyFileSync(liveSourcePath(file), path.join(widgetDir, file))
+      }
+      // The shared attributes and the card compile into the extension; the app-side
+      // bridge never does.
+      for (const file of [LIVE_SHARED_SOURCE, ...LIVE_WIDGET_SOURCES]) {
+        if (project.hasFile(file)) continue
+        IOSConfig.XcodeUtils.addBuildSourceFileToGroup({
+          filepath: file,
+          groupName: WIDGET_TARGET,
+          project,
+          targetUuid: widget,
+        })
+      }
+      // LOOM_LIVE_ACTIVITY guards LoomLiveCard in the extension build only.
+      applyLiveCompilationCondition(project, true)
+    }
     return mod
   })
 }
@@ -230,6 +419,20 @@ module.exports.LOOM_SCHEME = LOOM_SCHEME
 module.exports.LoomAppIntentsIncomplete = LoomAppIntentsIncomplete
 module.exports.MOBILE_ROOT = MOBILE_ROOT
 module.exports.PBX_GATE_ENV = PBX_GATE_ENV
+module.exports.LIVE_ENV = LIVE_ENV
+module.exports.LIVE_APP_SOURCES = LIVE_APP_SOURCES
+module.exports.LIVE_SHARED_SOURCE = LIVE_SHARED_SOURCE
+module.exports.LIVE_WIDGET_SOURCES = LIVE_WIDGET_SOURCES
+module.exports.LoomLiveCleanRequired = LoomLiveCleanRequired
+module.exports.applyLiveCompilationCondition = applyLiveCompilationCondition
+module.exports.assertLiveInputs = assertLiveInputs
+module.exports.generatedLiveResidue = generatedLiveResidue
+module.exports.LIVE_RESIDUE_FILES = LIVE_RESIDUE_FILES
+module.exports.liveResidue = liveResidue
+module.exports.liveSourcePath = liveSourcePath
+module.exports.liveActivityEnabled = liveActivityEnabled
+module.exports.livePbxInputs = livePbxInputs
+module.exports.missingLiveInputs = missingLiveInputs
 module.exports.WIDGETS_DIR = WIDGETS_DIR
 module.exports.WIDGET_TARGET = WIDGET_TARGET
 module.exports.WIDGET_TARGET_ASSETS = WIDGET_TARGET_ASSETS
