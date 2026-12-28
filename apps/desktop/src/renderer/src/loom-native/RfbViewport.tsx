@@ -318,7 +318,9 @@ export function RfbViewport({ port, canControl, onDisconnect }: {
       if (closed || !ready || !owner.current || e.button > 2 || !e.isPrimary) return
       // A mouse and a pen can both be primary. Only one can own a drag.
       if (activePointer !== null || !update(e)) return
-      activePointer = e.pointerId; el.setPointerCapture?.(e.pointerId); el.focus({ preventScroll: true })
+      // WebKit can reclaim a touch before capture. Do not start a remote drag without it.
+      try { el.setPointerCapture?.(e.pointerId) } catch { return }
+      activePointer = e.pointerId; el.focus({ preventScroll: true })
       mask = buttonMask(e.buttons); pointer(mask); e.preventDefault()
     }
     const syncButtons = (buttons: number) => {
