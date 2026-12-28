@@ -1,4 +1,4 @@
-import { useRef, type RefObject } from 'react'
+import { useCallback, useLayoutEffect, useRef, type RefObject } from 'react'
 import { clampPanelWidth, type PanelSide, type PanelWidths } from './panel-resize'
 
 /** Updates the frame CSS variable while dragging (no React rerender of chat
@@ -7,9 +7,7 @@ export function PanelResizeHandle({ side, frame, widths, sidebarOpen, inspectorO
   side: PanelSide; frame: RefObject<HTMLElement | null>; widths: PanelWidths
   sidebarOpen: boolean; inspectorOpen: boolean; onResize(side: PanelSide, value: number): void
 }) {
-  const dragging = useRef(false)
-  const animation = useRef(0)
-  const pending = useRef<number | null>(null)
+  const drag = useRef<{ id: number; host: HTMLElement; original: string; pending: number | null; animation: number } | null>(null)
   const variable = side === 'sidebar' ? '--ln-sidebar-width' : '--ln-inspector-width'
   const update = (wanted: number) => {
     const host = frame.current
@@ -23,36 +21,39 @@ export function PanelResizeHandle({ side, frame, widths, sidebarOpen, inspectorO
     host.style.setProperty(variable, `${value}px`)
     return value
   }
+  const finish = useCallback((commit = false) => {
+    const current = drag.current
+    if (!current) return
+    drag.current = null
+    if (current.animation) cancelAnimationFrame(current.animation)
+    current.host.classList.remove('ln-is-resizing')
+    if (!commit) current.host.style.setProperty(variable, current.original)
+  }, [variable])
+  useLayoutEffect(() => () => finish(), [finish])
   const start = (event: React.PointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0 || !frame.current) return
+    const host = frame.current
+    if (event.button !== 0 || !host || host.classList.contains('ln-is-resizing')) return
     event.preventDefault()
-    const handle = event.currentTarget
-    dragging.current = true
-    pending.current = null
-    handle.setPointerCapture(event.pointerId)
-    frame.current.classList.add('ln-is-resizing')
+    try { event.currentTarget.setPointerCapture(event.pointerId) } catch { return }
+    drag.current = { id: event.pointerId, host, original: host.style.getPropertyValue(variable), pending: null, animation: 0 }
+    host.classList.add('ln-is-resizing')
   }
   const move = (event: React.PointerEvent<HTMLDivElement>) => {
-    if (!dragging.current || !frame.current) return
-    const rect = frame.current.getBoundingClientRect()
-    pending.current = side === 'sidebar' ? event.clientX - rect.left : rect.right - event.clientX
-    if (!animation.current) animation.current = requestAnimationFrame(() => {
-      animation.current = 0
-      if (dragging.current && pending.current !== null) update(pending.current)
+    const current = drag.current
+    if (!current || current.id !== event.pointerId) return
+    const rect = current.host.getBoundingClientRect()
+    current.pending = side === 'sidebar' ? event.clientX - rect.left : rect.right - event.clientX
+    if (!current.animation) current.animation = requestAnimationFrame(() => {
+      current.animation = 0
+      if (current.pending !== null) update(current.pending)
     })
   }
   const stop = (event: React.PointerEvent<HTMLDivElement>) => {
-    if (!dragging.current) return
-    if (animation.current) cancelAnimationFrame(animation.current)
-    animation.current = 0
-    if (pending.current !== null) update(pending.current)
-    pending.current = null
-    dragging.current = false
-    const host = frame.current
-    host?.classList.remove('ln-is-resizing')
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId)
-    const value = host && Number.parseFloat(host.style.getPropertyValue(variable))
-    if (typeof value === 'number' && Number.isFinite(value)) onResize(side, value)
+    const current = drag.current
+    if (!current || current.id !== event.pointerId) return
+    const value = event.type === 'pointerup' && current.pending !== null ? update(current.pending) : undefined
+    finish(value !== undefined)
+    if (value !== undefined) onResize(side, value)
   }
   const keyboard = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
@@ -67,6 +68,6 @@ export function PanelResizeHandle({ side, frame, widths, sidebarOpen, inspectorO
     aria-valuemax={side === 'sidebar' ? 510 : 720} aria-valuenow={Math.round(widths[side])}
     title="拖动改变宽度 · 键盘左右箭头也可调整"
     onPointerDown={start} onPointerMove={move} onPointerUp={stop}
-    onPointerCancel={stop} onLostPointerCapture={() => { dragging.current = false; pending.current = null; if(animation.current) cancelAnimationFrame(animation.current); animation.current=0; frame.current?.classList.remove('ln-is-resizing') }}
+    onPointerCancel={stop} onLostPointerCapture={stop}
     onKeyDown={keyboard}><span aria-hidden="true"/></div>
 }
