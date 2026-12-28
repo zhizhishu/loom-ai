@@ -39,6 +39,9 @@ export function measureOnboarding(width, height, theme, expanded = false) {
   const inputHits=inputFullyInView && [0.1,0.5,0.9].every(x => [0.1,0.5,0.9].every(y =>
     hits(input,inputRect.left+x*inputRect.width,inputRect.top+y*inputRect.height)))
   const inputUnobscured=inputFullyInView && inputGuideOverlap === 0 && inputHits
+  const send=q('.ln-composer .ln-send-button'), review=q('.ln-review-dock')
+  const clear = el => !!shown(el) && area(visibleBox(el)) === area(rect(el)) && !area(intersect(guideBox,rect(el)))
+  const sendVisible=clear(send), reviewVisible=clear(review)
 
   const cx=closeRect && closeRect.left+closeRect.width/2, cy=closeRect && closeRect.top+closeRect.height/2
   const closeVisible=!!shown(close)
@@ -57,6 +60,8 @@ export function measureOnboarding(width, height, theme, expanded = false) {
   const observations={
     header:{checklistOverlapPx2:headerOverlap},
     transcript:{visibleAreaPx2:transcriptArea,checklistOverlapPx2:coveredArea,coveredPercent:100*coveredArea/transcriptArea},
+    send:{fullyVisible:sendVisible},
+    review:{fullyVisible:reviewVisible},
     input:{fullyInView:inputFullyInView,checklistOverlapPx2:inputGuideOverlap,hitTestsPassed:inputHits,unobscured:inputUnobscured},
     close:{visible:closeVisible,clickable:closeClickable,boxWidth:closeRect?.width ?? 0,boxHeight:closeRect?.height ?? 0,
       targetWidth,targetHeight,targetAtLeast44:targetWidth>=44 && targetHeight>=44},
@@ -65,6 +70,8 @@ export function measureOnboarding(width, height, theme, expanded = false) {
   }
   const failures=[]
   if (!inputUnobscured) failures.push({rule:'G9',target:'composer-input',actual:observations.input})
+  if (!sendVisible) failures.push({rule:'G9',target:'composer-send',actual:observations.send})
+  if (!reviewVisible) failures.push({rule:'G9',target:'pending-review',actual:observations.review})
   if (headerOverlap || coveredArea) failures.push({rule:'G9',target:'checklist-over-chat',actual:{headerOverlap,coveredArea}})
   if (!observations.close.targetAtLeast44) failures.push({rule:'G9',target:'dismiss-button',actual:observations.close})
   if (!initialHeightOk) failures.push({rule:'G9',target:'checklist-initial-height',actual:observations.checklist})

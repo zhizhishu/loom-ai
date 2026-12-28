@@ -27,7 +27,6 @@
 /* 顶部锚定的搜索弹窗：left:50% + translateX(-50%) 居中。 */
 @keyframes ln-dialog-top{from{opacity:0;transform:translateX(-50%) translateY(8px)}to{opacity:1;transform:translateX(-50%) translateY(0)}}
 /* 顶部居中的浮条：准备清单同样靠 translateX(-50%) 居中。 */
-@keyframes ln-drop-center{from{opacity:0;transform:translateX(-50%) translateY(-6px)}to{opacity:1;transform:translateX(-50%) translateY(0)}}
 /* 右侧抽屉。 */
 @keyframes ln-drawer-right{from{opacity:0;transform:translateX(28px)}to{opacity:1;transform:translateX(0)}}
 /* 底部面板，以及贴着输入区出现的授权卡。 */
@@ -75,7 +74,7 @@
 .ln-portal .ln-choice-menu[data-state=open],.ln-app .ln-choice-menu[data-state=open]{animation:ln-menu-in 200ms var(--ease-enter)}
 .ln-portal .ln-choice-menu[data-state=closed],.ln-app .ln-choice-menu[data-state=closed]{animation:ln-menu-out 140ms var(--ease-exit) forwards}
 .ln-app .ln-thread-find-panel{animation:ln-rise var(--dur-fast) var(--ease-out)}
-.ln-app .ln-setup-checklist:not([data-compact]){animation:ln-drop-center var(--dur-base) var(--ease-enter)}
+.ln-app .ln-setup-checklist{animation:ln-fade var(--dur-base) var(--ease-enter)}
 .ln-app .ln-notice{animation:ln-toast-in var(--dur-base) var(--ease-enter)}
 .ln-app .ln-approval-request{animation:ln-sheet-up var(--dur-base) var(--ease-enter)}
 .ln-app .ln-unread-pill{animation:ln-rise var(--dur-fast) var(--ease-out)}
