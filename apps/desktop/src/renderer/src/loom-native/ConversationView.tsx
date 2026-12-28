@@ -59,7 +59,7 @@ import type { ComputerAgentPort } from './host-services'
 import { CURRENT_USER_LABEL, HOST_DEFAULT_ROOT_LABEL, displayAgentCopy } from '../seed-copy'
 import { formatThreadTitle } from '../camp-title'
 import { steerTargetsFor, type SendThreadMessageInput } from './service'
-import { classifyMidturn } from './progress-question'
+import { classifyMidturn, isActiveRootRun } from './progress-question'
 import { ForegroundAsk, useForegroundAsk } from './ForegroundAsk'
 import { knownSubagentUsage, subagentUsageText, type SubagentUsage } from './subagent-usage'
 import type { OutgoingSend } from './outgoing-sends'
@@ -622,6 +622,7 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
   const pendingApprovalRunIds = (snapshot?.approvals ?? []).filter(approval => approval.status === 'pending').map(approval => approval.agentRunId)
   const waitingRuns = new Set([...pendingQuestions.map(question => question.agentRunId), ...pendingApprovalRunIds])
   const running = useMemo(() => snapshot?.agentRuns.filter(run => ['running', 'queued', 'waiting'].includes(run.status)) ?? [], [snapshot?.agentRuns])
+  const activeRootRuns = useMemo(() => running.filter(isActiveRootRun), [running])
   const wakeLines = useMemo(() => snapshot ? wakeRestoreLines(snapshot, displayAgents) : [], [snapshot, displayAgents])
   const terminalRuns = useMemo(() => snapshot?.agentRuns.filter(run => ['succeeded', 'failed', 'cancelled'].includes(run.status)) ?? [], [snapshot?.agentRuns])
   // 最近一次运行：失败时仍在末尾保留可操作的失败卡；终态事实本身进入上面的时间流。
@@ -745,23 +746,43 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
   const threadId = snapshot?.thread.id ?? null
   const deliveryThreadId = threadId && item?.threadId === threadId ? threadId : null
   const activeRun = running.length === 1 ? running[0] : undefined
-  const midturnEligible = Boolean(deliveryThreadId && canConfigure && !loading && !approvalBusy
+  const composerBaseEligible = Boolean(deliveryThreadId && canConfigure && !loading && !approvalBusy
+    && !sending && !files.length && !quote && !error && !errorRecovery && !pendingConfirmationIds.length
+    && !outgoing.some(send => send.status !== 'confirmed'))
+  const midturnEligible = Boolean(composerBaseEligible
     && activeRun?.agentId === activeAgent?.agentId && activeRun?.status === 'running'
     && !activeRun.waitReason && !waitingRuns.has(activeRun.id) && !pendingQuestions.length && !pendingApprovalRunIds.length
-    && !sending && !stoppingRunIds.includes(activeRun.id) && !activeRun.cancelRequestedAt
-    && !files.length && !quote && !error && !errorRecovery && !pendingConfirmationIds.length
-    && !outgoing.some(send => send.status !== 'confirmed'))
+    && !stoppingRunIds.includes(activeRun.id) && !activeRun.cancelRequestedAt)
   const target = steerTargets.length === 1 ? steerTargets[0] : undefined
   const exactSteer = !!target && !!activeRun && target.agentRunId === activeRun.id
     && target.executionEpoch === activeRun.executionEpoch
   const hint = midturnEligible ? classifyMidturn(draft, exactSteer) : null
   const showClassifiedHint = Boolean(hint && hint.kind !== 'progress' && (hint.kind !== 'chat' || client))
   const progressQuestionHint = hint?.kind === 'progress'
-  // Foreground ask shares the exact same single-chat/unique-run guard as midturn hints.
-  const foregroundAskEligible = Boolean(midturnEligible && client)
-  const foregroundScopeKey = JSON.stringify([deliveryThreadId, activeRun?.id, activeRun?.executionEpoch])
+  // Independent quick ask works beside one or many healthy root tasks of the matched single assistant.
+  // It reuses the same safety base as midturn hints without widening single-target steer eligibility.
+  const foregroundAskEligible = Boolean(composerBaseEligible && client
+    && activeRootRuns.length > 0 && activeRootRuns.every(run => run.agentId === activeAgent?.agentId
+      && run.status === 'running' && !run.waitReason && !waitingRuns.has(run.id)
+      && !pendingApprovalRunIds.includes(run.id) && !stoppingRunIds.includes(run.id) && !run.cancelRequestedAt)
+    && !pendingQuestions.length && !pendingApprovalRunIds.length)
+  const foregroundScopeKey = activeRootRuns.length
+    ? JSON.stringify([deliveryThreadId, activeAgent?.agentId, activeRootRuns.map(run => [run.id, run.executionEpoch]).sort()])
+    : JSON.stringify([deliveryThreadId, activeRun?.id, activeRun?.executionEpoch])
   const foregroundAsk = useForegroundAsk({ client: client ?? null, threadId: deliveryThreadId, scopeKey: foregroundScopeKey })
-  const plainDraft = !isGroup && !files.length && !quote
+  const plainDraft = !isGroup && !files.length && !quote && !/[@＠]/u.test(draft)
+  // Explicit switcher actions only: default composer Enter/send remains untouched.
+  const canSupplementFromForeground = Boolean(midturnEligible && exactSteer && plainDraft && draft.trim())
+  const supplementScopeKey = canSupplementFromForeground && activeRun && target
+    ? JSON.stringify([deliveryThreadId, activeAgent?.agentId, activeRun.id, activeRun.executionEpoch, target.agentRunId, target.executionEpoch])
+    : null
+  const supplementFromForeground = () => {
+    if (!composing.current && input.current?.value === draft && canSupplementFromForeground) sendComposer()
+  }
+  const canStartNewTaskFromForeground = Boolean(foregroundAskEligible && plainDraft && draft.trim() && onStartNewTask)
+  const startNewTaskFromForeground = () => {
+    if (!composing.current && input.current?.value === draft && canStartNewTaskFromForeground) onStartNewTask?.(draft)
+  }
   const [fileList, setFileList] = useState<{ client: ThreadClient; threadId: string; files: ChatDeliveredFile[]; error?: string } | null>(null)
   const [fileRetry, setFileRetry] = useState(0)
   const lastMessage = messages.at(-1)
@@ -1141,9 +1162,15 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
           onExpandedChange={setProgressExpanded}
           questionHint={progressQuestionHint && !progressExpanded}/>
         {progressExpanded && foregroundAskEligible && <ForegroundAsk
+          key={foregroundScopeKey}
           controller={foregroundAsk}
           draft={draft}
-          plainText={plainDraft}/>}
+          plainText={plainDraft}
+          canSupplement={canSupplementFromForeground}
+          onSupplement={supplementFromForeground}
+          supplementKey={supplementScopeKey}
+          canStartNewTask={canStartNewTaskFromForeground}
+          onStartNewTask={startNewTaskFromForeground}/>}
       </div>}
       {wakeLines.map(line => <p key={`wake:${line.recipientAgentId}`} className="ln-wake-restore" role={line.working ? 'status' : 'alert'} data-state={line.state}>{line.label}</p>)}
       {endedRun?.status === 'failed' && <RunFailure run={endedRun} runs={snapshot?.agentRuns ?? []} agent={displayAgents.find(agent => agent.agentId === endedRun.agentId) ?? null} sending={sending} onRetry={retryHint ? undefined : onRetryRun} retryHint={retryHint} onConfigure={onConfigureRuntime} onOpenRuntimeSetup={onOpenRuntimeSetup} platform={hostPlatform}/>}

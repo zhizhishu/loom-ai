@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { classifyMidturn, isProgressQuestion } from './progress-question'
+import { classifyMidturn, isActiveRootRun, isProgressQuestion } from './progress-question'
 
 const progressCases: ReadonlyArray<readonly [string, boolean]> = [
   ['目前进度呢', true], ['做到哪了', true], ['现在做到哪一步了？', true],
@@ -43,6 +43,21 @@ describe('isProgressQuestion', () => {
     `目前进度呢？${'啊'.repeat(43)}`
   ])('rejects ambiguous, translated, multi-intent, paused, newline or over-long text %j', text => {
     expect(isProgressQuestion(text)).toBe(false)
+  })
+})
+
+describe('isActiveRootRun', () => {
+  it('counts only active top-level tasks and excludes a2a children or terminal runs', () => {
+    expect(isActiveRootRun({ status: 'running' })).toBe(true)
+    expect(isActiveRootRun({ status: 'queued', invocationKind: 'direct' })).toBe(true)
+    expect(isActiveRootRun({ status: 'waiting', invocationKind: 'single_chat' })).toBe(true)
+    expect(isActiveRootRun({ status: 'running', invocationKind: 'a2a', a2aDepth: 1 })).toBe(false)
+    expect(isActiveRootRun({ status: 'running', invocationKind: 'gather_completion', a2aDepth: 1 })).toBe(false)
+    expect(isActiveRootRun({ status: 'running', invocationKind: 'direct', a2aDepth: 2 })).toBe(false)
+    expect(isActiveRootRun({ status: 'running', invocationKind: 'direct', a2aParentAgentRunId: 'parent' })).toBe(false)
+    expect(isActiveRootRun({ status: 'running', invocationKind: 'direct', a2aRootAgentRunId: 'root' })).toBe(false)
+    expect(isActiveRootRun({ status: 'succeeded', invocationKind: 'direct' })).toBe(false)
+    expect(isActiveRootRun({ status: 'failed', invocationKind: 'direct' })).toBe(false)
   })
 })
 

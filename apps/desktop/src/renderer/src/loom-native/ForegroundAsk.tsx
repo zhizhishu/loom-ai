@@ -11,12 +11,25 @@ export const FOREGROUND_ASK_TIMEOUT_MS = 30_000
 export type ForegroundAskStatus = 'idle' | 'asking' | 'answered' | 'failed' | 'expired'
 
 export type ForegroundAskController = {
+  /** Identity of this client + thread + run/epoch scope; changes unmount foreground voice resources. */
+  scope: string
   text: string
   answer: string | null
   status: ForegroundAskStatus
   pending: boolean
   setText(value: string): void
   ask(text?: string): Promise<void>
+}
+
+const clientTokens = new WeakMap<object, number>()
+let nextClientToken = 0
+function clientToken(client: object | null | undefined): string {
+  if (!client) return 'none'
+  const known = clientTokens.get(client)
+  if (known !== undefined) return String(known)
+  const token = ++nextClientToken
+  clientTokens.set(client, token)
+  return String(token)
 }
 
 type ForegroundAskOptions = {
@@ -60,7 +73,7 @@ export function useForegroundAsk({
   scopeKey = null,
   timeoutMs = FOREGROUND_ASK_TIMEOUT_MS
 }: ForegroundAskOptions): ForegroundAskController {
-  const scope = `${threadId ?? ''}:${scopeKey ?? ''}`
+  const scope = `${clientToken(client)}:${threadId ?? ''}:${scopeKey ?? ''}`
   const [text, setTextState] = useState('')
   const [view, setView] = useState<{ client: Pick<ThreadClient, 'request'> | null | undefined; scope: string; answer: string | null; status: ForegroundAskStatus }>({
     client, scope, answer: null, status: 'idle'
@@ -68,6 +81,14 @@ export function useForegroundAsk({
   const textRef = useRef('')
   const currentRef = useRef({ client, threadId, scope })
   currentRef.current = { client, threadId, scope }
+  // Monotonic generation rejects stale callbacks even when the same scope string returns later (A→B→A).
+  const generationRef = useRef(0)
+  const generationScopeRef = useRef(scope)
+  if (generationScopeRef.current !== scope) {
+    generationScopeRef.current = scope
+    generationRef.current += 1
+  }
+  const generation = generationRef.current
   const flightRef = useRef<AskFlight | null>(null)
 
   const clearFlight = useCallback(() => {
@@ -86,9 +107,11 @@ export function useForegroundAsk({
   }, [client, scope, clearFlight])
 
   const setText = useCallback((value: string) => {
+    const current = currentRef.current
+    if (generationRef.current !== generation || current.client !== client || current.scope !== scope) return
     textRef.current = value
     setTextState(value)
-  }, [])
+  }, [client, scope, generation])
 
   const ask = useCallback(async (override?: string) => {
     const question = (override !== undefined ? override : textRef.current).trim()
@@ -133,31 +156,67 @@ export function useForegroundAsk({
   const active = view.client === client && view.scope === scope
   const answer = active ? view.answer : null
   const status: ForegroundAskStatus = active ? view.status : 'idle'
-  return { text: active ? text : '', answer, status, pending: status === 'asking', setText, ask }
+  return { scope, text: active ? text : '', answer, status, pending: status === 'asking', setText, ask }
 }
+
+export type ForegroundAskMode = 'ask' | 'supplement' | 'new-task'
 
 export type ForegroundAskProps = {
   controller: ForegroundAskController
   /** Current composer text for the single explicit manual import; never mutated. */
   draft: string
-  /** True only when the composer holds plain text (no files, quote or group). */
+  /** True only when the composer holds plain text (no files, quote, group or mention). */
   plainText: boolean
+  /** Existing steer callback is available only for an exact current execution target. */
+  canSupplement?: boolean
+  onSupplement?(): void
+  /** Identity of the exact current steer target selected for supplement; any change requires reselection. */
+  supplementKey?: string | null
+  /** Existing independent-new-task callback; absent means no new-task action. */
+  canStartNewTask?: boolean
+  onStartNewTask?(): void
 }
 
-export function ForegroundAsk({ controller, draft, plainText }: ForegroundAskProps) {
+export function ForegroundAsk({ controller, draft, plainText, canSupplement = false, onSupplement, supplementKey = null, canStartNewTask = false, onStartNewTask }: ForegroundAskProps) {
   const t = useUiText()
   const composing = useRef(false)
+  const [choice, setChoice] = useState<{ mode: 'supplement' | 'new-task'; key: string } | null>(null)
+  const scopeRef = useRef(controller.scope)
+  scopeRef.current = controller.scope
   const textRef = useRef(controller.text)
   textRef.current = controller.text
+  const supplementKeyNow = `${controller.scope}|${supplementKey ?? ''}`
+  const supplementReady = Boolean(canSupplement && onSupplement && supplementKey && plainText && draft.trim())
+  const newTaskReady = Boolean(canStartNewTask && onStartNewTask && plainText && draft.trim())
+  const selectedMode = choice?.mode
+  const routeStillValid = selectedMode === 'supplement'
+    ? supplementReady && choice?.key === supplementKeyNow
+    : selectedMode === 'new-task' ? newTaskReady && choice?.key === controller.scope : false
+  const activeMode: ForegroundAskMode = routeStillValid && selectedMode ? selectedMode : 'ask'
+  // Losing eligibility or changing client/thread/run/epoch retires the chosen route; it never silently resumes.
+  useEffect(() => { if (choice && !routeStillValid) setChoice(null) }, [choice, routeStillValid])
+  const selectRoute = (next: 'supplement' | 'new-task') => {
+    if (next === 'supplement') { if (supplementReady) setChoice({ mode: 'supplement', key: supplementKeyNow }) }
+    else if (newTaskReady) setChoice({ mode: 'new-task', key: controller.scope })
+  }
+  // Selecting a route never sends or mutates either draft; only its explicit confirmation does.
+  const confirmRoute = () => {
+    if (composing.current || !choice || !routeStillValid) return
+    if (selectedMode === 'supplement' && supplementReady) onSupplement?.()
+    else if (selectedMode === 'new-task' && newTaskReady) onStartNewTask?.()
+    setChoice(null)
+  }
 
   const setText = (value: string) => {
     textRef.current = value
     controller.setText(value)
   }
-  const appendDictation = (value: string) => {
+  const appendDictation = (scope: string) => (value: string) => {
+    if (scopeRef.current !== scope) return
     setText(appendDictationText(textRef.current, value))
   }
   const canImport = plainText && draft.trim().length > 0
+  const preview = draft.trim()
   const onInputKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
     if (event.key !== 'Enter' || event.repeat) return
     if (composing.current || event.nativeEvent.isComposing || event.keyCode === 229) return
@@ -172,7 +231,25 @@ export function ForegroundAsk({ controller, draft, plainText }: ForegroundAskPro
       <strong>{t('前台快问')}</strong>
       <small className="ln-composer-hint">{t('使用前台配置，不存历史。')}</small>
     </div>
-    <form onSubmit={event => event.preventDefault()}>
+    <div role="group" aria-label={t('当前输入的去向')}>
+      <button type="button" className="ln-action" data-testid="foreground-mode-ask"
+        aria-pressed={activeMode === 'ask'} onClick={() => setChoice(null)}>{t('前台快问')}</button>
+      <button type="button" className="ln-action" data-testid="foreground-mode-supplement"
+        aria-pressed={activeMode === 'supplement'} disabled={!supplementReady}
+        title={supplementReady ? undefined : t('仅可用于已匹配的当前执行')}
+        onClick={() => selectRoute('supplement')}>{t('补充当前')}</button>
+      <button type="button" className="ln-action" data-testid="foreground-mode-new-task"
+        aria-pressed={activeMode === 'new-task'} disabled={!newTaskReady}
+        title={newTaskReady ? undefined : t('仅可用于无附件的纯文本')}
+        onClick={() => selectRoute('new-task')}>{t('另起任务')}</button>
+    </div>
+    {activeMode !== 'ask' && <div data-testid="foreground-route-confirm">
+      <small className="ln-composer-hint">{preview}</small>
+      <button type="button" className="ln-action is-primary" data-testid="foreground-route-confirm-button"
+        disabled={activeMode === 'supplement' ? !supplementReady : !newTaskReady}
+        onClick={confirmRoute}>{activeMode === 'supplement' ? t('发送补充到当前执行') : t('另起新任务')}</button>
+    </div>}
+    {activeMode === 'ask' && <form onSubmit={event => event.preventDefault()}>
       <input type="text" data-testid="foreground-ask-input" aria-label={t('前台快问问题')}
         placeholder={t('问一个短问题…')} value={controller.text} autoComplete="off"
         onCompositionStart={() => { composing.current = true }}
@@ -185,12 +262,12 @@ export function ForegroundAsk({ controller, draft, plainText }: ForegroundAskPro
         <button type="button" className="ln-action is-primary" data-testid="foreground-ask-submit"
           disabled={!controller.text.trim()} onClick={() => { void controller.ask() }}>{t('快问')}</button>
       </div>
-    </form>
-    <VoiceDraft onText={appendDictation} reply={reply} disabled={controller.pending}/>
-    {controller.status === 'asking' && <p className="ln-run-meta" role="status">{t('正在快问…')}</p>}
-    {controller.status === 'answered' && controller.answer !== null && <p className="ln-run-meta"
+    </form>}
+    {activeMode === 'ask' && <VoiceDraft key={controller.scope} onText={appendDictation(controller.scope)} reply={reply} disabled={controller.pending}/>}
+    {activeMode === 'ask' && controller.status === 'asking' && <p className="ln-run-meta" role="status">{t('正在快问…')}</p>}
+    {activeMode === 'ask' && controller.status === 'answered' && controller.answer !== null && <p className="ln-run-meta"
       data-testid="foreground-ask-answer" role="status" aria-live="polite">{controller.answer}</p>}
-    {controller.status === 'failed' && <p className="ln-run-meta" role="status">{t('前台快问暂时没有回答，请稍后再试。')}</p>}
-    {controller.status === 'expired' && <p className="ln-run-meta" role="status">{t('这次问答已过期，请重新提问。')}</p>}
+    {activeMode === 'ask' && controller.status === 'failed' && <p className="ln-run-meta" role="status">{t('前台快问暂时没有回答，请稍后再试。')}</p>}
+    {activeMode === 'ask' && controller.status === 'expired' && <p className="ln-run-meta" role="status">{t('这次问答已过期，请重新提问。')}</p>}
   </section>
 }

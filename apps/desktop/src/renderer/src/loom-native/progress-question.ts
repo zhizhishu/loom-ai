@@ -17,6 +17,22 @@ export function isProgressQuestion(text: string): boolean {
   return progressZh.test(s) || progressEn.test(s)
 }
 
+export type RootRunLike = {
+  status: string
+  invocationKind?: string | null
+  a2aDepth?: number | null
+  a2aParentAgentRunId?: string | null
+  a2aRootAgentRunId?: string | null
+}
+
+/** Only the active top-level user tasks count; A2A children keep their own ownership. */
+export function isActiveRootRun(run: RootRunLike): boolean {
+  if (run.status !== 'queued' && run.status !== 'running' && run.status !== 'waiting') return false
+  if (run.invocationKind === 'a2a' || run.invocationKind === 'gather_completion') return false
+  if ((run.a2aDepth ?? 0) > 0 || run.a2aParentAgentRunId || run.a2aRootAgentRunId) return false
+  return true
+}
+
 export type MidturnKind = 'progress' | 'supplement' | 'redirect' | 'separate' | 'chat'
 
 /** Pure data result: callers bind the explicit action for each kind; no callbacks live in classification. */

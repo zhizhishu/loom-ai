@@ -5,13 +5,34 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ThreadClient } from '../camp-client'
 import { ForegroundAsk, appendDictationText, foregroundAskParams, readForegroundAskAnswer, useForegroundAsk } from './ForegroundAsk'
 
-const voice = vi.hoisted(() => ({ props: null as null | { onText(value: string): void; reply?: string; disabled?: boolean } }))
-vi.mock('./VoiceDraft', () => ({
-  VoiceDraft: (props: { onText(value: string): void; reply?: string; disabled?: boolean }) => {
-    voice.props = props
-    return null
-  }
+type VoiceProps = { onText(value: string): void; reply?: string; disabled?: boolean }
+const voice = vi.hoisted(() => ({
+  props: null as null | VoiceProps,
+  instances: [] as Array<{ props: VoiceProps; disposed: boolean }>,
+  onDisposeText: null as string | null
 }))
+vi.mock('./VoiceDraft', async () => {
+  const { useEffect, useRef } = await import('react')
+  return {
+    VoiceDraft: (props: VoiceProps) => {
+      const record = useRef<{ props: VoiceProps; disposed: boolean } | null>(null)
+      if (!record.current) {
+        record.current = { props, disposed: false }
+        voice.instances.push(record.current)
+      }
+      record.current.props = props
+      voice.props = props
+      useEffect(() => () => {
+        const late = voice.onDisposeText
+        voice.onDisposeText = null
+        // Simulate a final transcript callback arriving before dispose completes.
+        if (late) record.current?.props.onText(late)
+        if (record.current) record.current.disposed = true
+      }, [])
+      return null
+    }
+  }
+})
 
 ;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -30,16 +51,25 @@ function fakeClient() {
   return { client: { request } as unknown as ThreadClient, request, pending }
 }
 
-function Harness({ client, threadId, scopeKey = null, timeoutMs = 30_000, draft = '', plainText = false }: {
+function Harness({ client, threadId, scopeKey = null, timeoutMs = 30_000, draft = '', plainText = false,
+  canSupplement = false, onSupplement, supplementKey = null, canStartNewTask = false, onStartNewTask }: {
   client: ThreadClient | null
   threadId: string | null
   scopeKey?: string | null
   timeoutMs?: number
   draft?: string
   plainText?: boolean
+  canSupplement?: boolean
+  onSupplement?(): void
+  supplementKey?: string | null
+  canStartNewTask?: boolean
+  onStartNewTask?(): void
 }) {
   const controller = useForegroundAsk({ client, threadId, scopeKey, timeoutMs })
-  return <ForegroundAsk controller={controller} draft={draft} plainText={plainText}/>
+  // Mirror production ConversationView: the foreground surface is keyed by the full scope identity.
+  return <ForegroundAsk key={scopeKey} controller={controller} draft={draft} plainText={plainText}
+    canSupplement={canSupplement} onSupplement={onSupplement} supplementKey={supplementKey}
+    canStartNewTask={canStartNewTask} onStartNewTask={onStartNewTask}/>
 }
 
 interface Mounted {
@@ -92,7 +122,7 @@ const submitButton = (host: HTMLElement): HTMLButtonElement =>
 const answerOf = (host: HTMLElement): HTMLElement | null =>
   host.querySelector<HTMLElement>('[data-testid="foreground-ask-answer"]')
 
-beforeEach(() => { voice.props = null })
+beforeEach(() => { voice.props = null; voice.instances = []; voice.onDisposeText = null })
 
 describe('foreground fastloop protocol', () => {
   it('sends question (never text), effort off and isolate true', () => {
@@ -282,6 +312,177 @@ describe('ForegroundAsk', () => {
     } finally {
       await screen.unmount()
     }
+  })
+
+  it('changes route only by explicit selection and requires a second explicit confirm to call callbacks', async () => {
+    const { client, request, pending } = fakeClient()
+    const onSupplement = vi.fn(), onStartNewTask = vi.fn()
+    const screen = await render(<Harness client={client} threadId="th-1" draft="补充：只看桌面" plainText
+      canSupplement={true} onSupplement={onSupplement} supplementKey="run-1:7"
+      canStartNewTask={true} onStartNewTask={onStartNewTask}/>)
+    try {
+      const mode = (id: string) => screen.host.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`) as HTMLButtonElement
+      const confirm = () => screen.host.querySelector<HTMLButtonElement>('[data-testid="foreground-route-confirm-button"]')
+      expect(mode('foreground-mode-ask').getAttribute('aria-pressed')).toBe('true')
+      expect(mode('foreground-mode-supplement').disabled).toBe(false)
+      expect(mode('foreground-mode-new-task').disabled).toBe(false)
+      expect(confirm()).toBeNull()
+      await typeInto(askInput(screen.host), '自己的快问输入')
+
+      await click(mode('foreground-mode-new-task'))
+      expect(mode('foreground-mode-new-task').getAttribute('aria-pressed')).toBe('true')
+      expect(onStartNewTask).not.toHaveBeenCalled()
+      expect(onSupplement).not.toHaveBeenCalled()
+      expect(request).not.toHaveBeenCalled()
+      expect(screen.host.textContent).toContain('补充：只看桌面')
+      expect(screen.host.querySelector('[data-testid="foreground-ask-input"]')).toBeNull()
+      await click(confirm() as HTMLButtonElement)
+      expect(onStartNewTask).toHaveBeenCalledTimes(1)
+      expect(onSupplement).not.toHaveBeenCalled()
+      expect(request).not.toHaveBeenCalled()
+
+      await click(mode('foreground-mode-supplement'))
+      expect(mode('foreground-mode-supplement').getAttribute('aria-pressed')).toBe('true')
+      expect(onSupplement).not.toHaveBeenCalled()
+      await click(confirm() as HTMLButtonElement)
+      expect(onSupplement).toHaveBeenCalledTimes(1)
+      expect(onStartNewTask).toHaveBeenCalledTimes(1)
+      expect(request).not.toHaveBeenCalled()
+      expect(pending).toHaveLength(0)
+
+      await click(mode('foreground-mode-ask'))
+      expect(mode('foreground-mode-ask').getAttribute('aria-pressed')).toBe('true')
+      expect(screen.host.querySelector('[data-testid="foreground-ask-input"]')).not.toBeNull()
+      expect(askInput(screen.host).value).toBe('自己的快问输入')
+      expect(onSupplement).toHaveBeenCalledTimes(1)
+    } finally {
+      await screen.unmount()
+    }
+  })
+
+  it('disables supplement and new-task without an exact target, plain draft or callback and keeps quick ask usable', async () => {
+    const { client, request } = fakeClient()
+    const screen = await render(<Harness client={client} threadId="th-1" draft="@Nova 补充：看桌面" plainText={false}
+      canSupplement={true} onSupplement={() => {}} supplementKey="run-1:7"
+      canStartNewTask={true} onStartNewTask={() => {}}/>)
+    try {
+      const supplement = screen.host.querySelector<HTMLButtonElement>('[data-testid="foreground-mode-supplement"]') as HTMLButtonElement
+      const newTask = screen.host.querySelector<HTMLButtonElement>('[data-testid="foreground-mode-new-task"]') as HTMLButtonElement
+      expect(supplement.disabled).toBe(true)
+      expect(newTask.disabled).toBe(true)
+      await click(supplement)
+      expect(screen.host.querySelector('[data-testid="foreground-route-confirm"]')).toBeNull()
+      await typeInto(askInput(screen.host), '后台还好吗？')
+      await press(askInput(screen.host), 'Enter')
+      expect(request).toHaveBeenCalledTimes(1)
+      expect(request.mock.calls[0]?.[0]).toBe('chat.muse.fastloop')
+    } finally {
+      await screen.unmount()
+    }
+  })
+
+  it('disables only supplement when supplementKey is absent on a plain draft and keeps new-task and quick ask usable', async () => {
+    const { client, request } = fakeClient()
+    const onSupplement = vi.fn(), onStartNewTask = vi.fn()
+    const screen = await render(<Harness client={client} threadId="th-1" draft="补充：只看桌面" plainText={true}
+      canSupplement={true} onSupplement={onSupplement} canStartNewTask={true} onStartNewTask={onStartNewTask}/>)
+    try {
+      const mode = (id: string) => screen.host.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`) as HTMLButtonElement
+      expect(mode('foreground-mode-supplement').disabled).toBe(true)
+      expect(mode('foreground-mode-new-task').disabled).toBe(false)
+      await click(mode('foreground-mode-supplement'))
+      expect(onSupplement).not.toHaveBeenCalled()
+      await click(mode('foreground-mode-new-task'))
+      await click(screen.host.querySelector<HTMLButtonElement>('[data-testid="foreground-route-confirm-button"]') as HTMLButtonElement)
+      expect(onStartNewTask).toHaveBeenCalledTimes(1)
+      expect(onSupplement).not.toHaveBeenCalled()
+      await click(mode('foreground-mode-ask'))
+      await typeInto(askInput(screen.host), '仍可快问')
+      await press(askInput(screen.host), 'Enter')
+      expect(request).toHaveBeenCalledTimes(1)
+      expect(request.mock.calls[0]?.[0]).toBe('chat.muse.fastloop')
+    } finally { await screen.unmount() }
+  })
+
+  it('retires active route on client or epoch change without losing foreground input and requires reselection', async () => {
+    const first = fakeClient(), second = fakeClient()
+    const onSupplement = vi.fn(), onStartNewTask = vi.fn()
+    const props = (client: ThreadClient, scopeKey: string, supplementKey: string) => ({ client, threadId: 'th-1',
+      scopeKey, draft: '补充：只看桌面', plainText: true, canSupplement: true, onSupplement, supplementKey,
+      canStartNewTask: true, onStartNewTask })
+    const screen = await render(<Harness {...props(first.client, 'run-1:7', 'th-1:run-1:7')}/>)
+    try {
+      await typeInto(askInput(screen.host), '自己的快问输入')
+      const mode = (id: string) => screen.host.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`) as HTMLButtonElement
+      await click(mode('foreground-mode-supplement'))
+      expect(mode('foreground-mode-supplement').getAttribute('aria-pressed')).toBe('true')
+      await screen.rerender(<Harness {...props(first.client, 'run-1:8', 'th-1:run-1:8')}/>)
+      expect(onSupplement).not.toHaveBeenCalled()
+      expect(screen.host.querySelector('[data-testid="foreground-route-confirm"]')).toBeNull()
+      expect(mode('foreground-mode-ask').getAttribute('aria-pressed')).toBe('true')
+      await click(mode('foreground-mode-supplement'))
+      expect(onSupplement).not.toHaveBeenCalled()
+      await click(mode('foreground-mode-new-task'))
+      expect(onStartNewTask).not.toHaveBeenCalled()
+      await screen.rerender(<Harness {...props(second.client, 'run-1:8', 'th-1:run-1:8')}/>)
+      expect(screen.host.querySelector('[data-testid="foreground-route-confirm"]')).toBeNull()
+      expect(onStartNewTask).not.toHaveBeenCalled()
+    } finally { await screen.unmount() }
+  })
+
+  it('unmounts VoiceDraft on connection or same-run epoch change and ignores late dictation from the old scope', async () => {
+    const first = fakeClient(), second = fakeClient()
+    const screen = await render(<Harness client={first.client} threadId="th-1" scopeKey="run-1:7"/>)
+    try {
+      expect(voice.instances).toHaveLength(1)
+      const oldVoice = voice.instances[0]!
+      expect(oldVoice.disposed).toBe(false)
+      await typeInto(askInput(screen.host), '新作用域已有输入')
+      voice.onDisposeText = '卸载前迟到语音'
+      await screen.rerender(<Harness client={first.client} threadId="th-1" scopeKey="run-1:8"/>)
+      expect(oldVoice.disposed).toBe(true)
+      expect(voice.instances).toHaveLength(2)
+      expect(askInput(screen.host).value).toBe('')
+      expect(screen.host.textContent).not.toContain('卸载前迟到语音')
+      await act(async () => { oldVoice.props.onText('旧纪元迟到语音') })
+      expect(askInput(screen.host).value).toBe('')
+      expect(screen.host.textContent).not.toContain('旧纪元迟到语音')
+      await typeInto(askInput(screen.host), '当前输入保留')
+      const currentVoice = voice.instances[1]!
+      await act(async () => { currentVoice.props.onText('当前语音') })
+      expect(askInput(screen.host).value).toBe('当前输入保留当前语音')
+      await screen.rerender(<Harness client={second.client} threadId="th-1" scopeKey="run-1:8"/>)
+      expect(currentVoice.disposed).toBe(true)
+      expect(voice.instances).toHaveLength(3)
+      await act(async () => { currentVoice.props.onText('旧连接迟到语音') })
+      expect(askInput(screen.host).value).toBe('')
+      expect(screen.host.textContent).not.toContain('旧连接迟到语音')
+    } finally { await screen.unmount() }
+  })
+
+  it('rejects an earlier A generation after switching A→B→A for both dictation and late answers', async () => {
+    const first = fakeClient()
+    const screen = await render(<Harness client={first.client} threadId="th-1" scopeKey="run-1:7"/>)
+    try {
+      const oldVoice = voice.instances[0]!
+      await typeInto(askInput(screen.host), '第一代 A 问题')
+      await click(submitButton(screen.host))
+      expect(first.pending).toHaveLength(1)
+      await screen.rerender(<Harness client={first.client} threadId="th-1" scopeKey="run-1:8"/>)
+      await screen.rerender(<Harness client={first.client} threadId="th-1" scopeKey="run-1:7"/>)
+      expect(voice.instances).toHaveLength(3)
+      expect(askInput(screen.host).value).toBe('')
+      await typeInto(askInput(screen.host), '第三代 A 输入')
+      await act(async () => { oldVoice.props.onText('第一代 A 语音') })
+      expect(askInput(screen.host).value).toBe('第三代 A 输入')
+      expect(screen.host.textContent).not.toContain('第一代 A 语音')
+      await resolve(first.pending[0]!, { isolated: true, threadId: 'th-1', text: '第一代 A 回答' })
+      expect(answerOf(screen.host)).toBeNull()
+      expect(screen.host.textContent).not.toContain('第一代 A 回答')
+      const currentVoice = voice.instances[2]!
+      await act(async () => { currentVoice.props.onText('当前代语音') })
+      expect(askInput(screen.host).value).toBe('第三代 A 输入当前代语音')
+    } finally { await screen.unmount() }
   })
 
   it('immediately hides old answers and ignores late replies after thread, client, run or epoch changes', async () => {
