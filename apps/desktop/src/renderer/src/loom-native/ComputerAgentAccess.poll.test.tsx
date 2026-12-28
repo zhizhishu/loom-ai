@@ -33,4 +33,46 @@ describe('computer approval polling', () => {
     expect(host.textContent).toContain('助手请求操作电脑')
     expect(host.textContent).toContain('点击屏幕中央')
   })
+
+  it('keeps the tenant cards but only marks this screen, and never reopens a decided target from an old poll', async () => {
+    const client = {} as ThreadClient
+    const bounds = { x: 0, y: 0, width: 800, height: 600 }
+    const device = { deviceId: 'screen', platform: 'linux', bounds }
+    const grant = { assistantId: 'solo', deviceId: 'screen', nodeId: 'node-a', grantId: 'g',
+      scope: 'control', state: 'active', expiresAt: Date.now() + 60_000 }
+    const here = { approvalId: 'one', assistantId: 'solo', grantId: 'g', nodeId: 'node-a', digest: 'd'.repeat(64),
+      tool: 'computer.input', summary: '本机操作', status: 'pending', x: 12, y: 17 }
+    const elsewhere = { ...here, approvalId: 'two', grantId: 'other', nodeId: 'node-b', summary: '其他设备', x: 90 }
+    const result = { items: [elsewhere, here, here, { ...here, approvalId: 'three', assistantId: 'another' }] }
+    let finish!: (value: typeof result) => void
+    const approvalsList = vi.fn().mockResolvedValueOnce(result).mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    const decideApproval = vi.fn().mockResolvedValue({ approvalId: 'one', status: 'denied' })
+    const port = { approvalsList, decideApproval, list: async () => ({ grants: [grant],
+      limits: { configured: true, runtimes: ['pi'], piEnabled: true } }) } as unknown as ComputerAgentPort
+    const onTarget = vi.fn()
+    const show = async (deviceId: string, nodeId?: string) => act(async () => {
+      root.render(<ThreadClientProvider client={client}><ComputerAgentAccess port={port} client={client} agent={agent}
+        device={{ ...device, deviceId }} nodeId={nodeId} onTarget={onTarget} theme="day"/></ThreadClientProvider>)
+    })
+    await show('screen', 'node-a')
+    expect(host.querySelectorAll('.ln-approval-request')).toHaveLength(2)
+    expect(onTarget).toHaveBeenLastCalledWith(here)
+    await show('screen', 'node-b')
+    expect(onTarget).toHaveBeenLastCalledWith(null)
+    await show('different', 'node-a')
+    expect(onTarget).toHaveBeenLastCalledWith(null)
+    await show('screen', 'node-a')
+    expect(onTarget).toHaveBeenLastCalledWith(here)
+    await act(async () => { vi.advanceTimersByTime(4000) })
+    expect(approvalsList).toHaveBeenCalledTimes(2)
+    const card = [...host.querySelectorAll('.ln-approval-request')].find(el => el.textContent?.includes(here.summary))!
+    const deny = [...card.querySelectorAll('button')].find(button => button.textContent === '拒绝')!
+    await act(async () => { deny.click() })
+    expect(decideApproval).toHaveBeenCalledWith('one', 'deny', 'once', here.digest)
+    expect(onTarget).toHaveBeenLastCalledWith(null)
+    await act(async () => { finish(result) })
+    expect(host.textContent).not.toContain(here.summary)
+    expect(host.textContent).toContain(elsewhere.summary)
+    expect(onTarget).toHaveBeenLastCalledWith(null)
+  })
 })

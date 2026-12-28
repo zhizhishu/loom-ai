@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { uiAttribute, useInterfaceLanguage } from '../interface-language'
 import { presentErrorMessage } from '../error-message'
 import type { ThreadClient } from '../camp-client'
@@ -34,11 +34,12 @@ export function ComputerAgentApprovalCards({ approvals, busy, onDecide }: { appr
 
 /** Assistant control is a separate, explicit, revocable permission. Neither
  * looking at this panel nor starting a user screen view grants tools to a model. */
-export function ComputerAgentAccess({ port, client, agent, device, theme, allowModeChange = false }: {
+export function ComputerAgentAccess({ port, client, agent, device, nodeId, onTarget, theme, allowModeChange = false }: {
   // Only a paired node may need its own tenant-scoped route. The local policy
   // belongs to a single assistant's engine menu, not the screen grant controls.
   allowModeChange?: boolean; port?: ComputerAgentPort; client: ThreadClient; agent: AgentProfile | null
-  device: ComputerDevice | null; theme: 'day' | 'night'
+  device: ComputerDevice | null; theme: 'day' | 'night'; nodeId?: string | null
+  onTarget?(approval: ComputerAgentApproval | null): void
 }) {
   const [catalog, setCatalog] = useState<ComputerAgentGrants | null>(null)
   const [error, setError] = useState('')
@@ -107,6 +108,15 @@ export function ComputerAgentAccess({ port, client, agent, device, theme, allowM
   // reviewing, so a remote node's consent never inherits a local screen's grant.
   const owned = catalog?.grants.filter(grant => grant.assistantId === agent?.agentId
     && device !== null && grant.deviceId === device.deviceId) ?? []
+  // The queue spans the assistant's devices. Keep every card, but draw only a target
+  // tied to this screen's grant. Local and built-in screens both have a null node ID.
+  const target = approvals.find(item => item.assistantId === agent?.agentId && (item.nodeId ?? null) === (nodeId ?? null)
+    && owned.some(grant => grant.grantId === item.grantId && (grant.nodeId ?? null) === (nodeId ?? null)
+      && grant.state === 'active' && grant.expiresAt > now)) ?? null
+  useLayoutEffect(() => {
+    onTarget?.(target)
+    return () => onTarget?.(null)
+  }, [onTarget, target])
   const active = owned.some(grant => grant.state === 'active' && grant.expiresAt > now)
   const needsCleanup = owned.some(grant => grant.state !== 'revoked' && grant.expiresAt <= now)
   const runtime = agent?.runtimeConfiguration?.adapterKind

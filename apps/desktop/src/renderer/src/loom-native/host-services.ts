@@ -34,6 +34,7 @@ export type ComputerDevice = { deviceId: string; platform: string; bounds: Scree
 export type ComputerView = ComputerDevice & { viewId: string; expiresAt: number; serverTime: number }
 export type ComputerControl = { controlId: string; viewId: string; generation: number; expiresAt: number; totalDeadline: number; seq?: number; serverTime?: number }
 export type ComputerStatus = {
+  nodeId?: string | null
   configured: boolean; ready: boolean; reason: string | null; device: ComputerDevice | null
   view: Pick<ComputerView, 'viewId' | 'bounds' | 'expiresAt'> | null
   control: ComputerControl | null; serverTime: number
@@ -62,6 +63,7 @@ export type ComputerAgentGrants = {
 }
 export type ComputerAgentMode = 'ask' | 'full'
 export type ComputerAgentApproval = {
+  nodeId?: string | null
   approvalId: string; assistantId: string; grantId: string; runId?: string | null
   digest: string; tool: string; summary: string; step?: string | null
   x?: number | null; y?: number | null; rect?: { x: number; y: number; w: number; h: number } | null
