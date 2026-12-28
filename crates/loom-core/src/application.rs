@@ -43921,6 +43921,11 @@ for line in sys.stdin:
         .unwrap();
     }
 
+    struct FastloopServerGate {
+        entered: tokio::sync::Notify,
+        release: tokio::sync::Notify,
+    }
+
     async fn fastloop_fixture() -> (
         Arc<Core>,
         PathBuf,
@@ -43928,6 +43933,7 @@ for line in sys.stdin:
         Arc<tokio::sync::Mutex<Vec<Value>>>,
         tokio::task::JoinHandle<()>,
         tokio::sync::mpsc::UnboundedReceiver<String>,
+        Arc<FastloopServerGate>,
     ) {
         use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
         let (database, root) = loom_core::test_support::seeded_runtime_database();
@@ -43954,20 +43960,33 @@ for line in sys.stdin:
         let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
         let seen = Arc::new(tokio::sync::Mutex::new(Vec::new()));
         let seen_for_server = seen.clone();
+        let gate = Arc::new(FastloopServerGate {
+            entered: tokio::sync::Notify::new(),
+            release: tokio::sync::Notify::new(),
+        });
+        let gate_for_server = gate.clone();
         let server = tokio::spawn(async move {
             loop {
                 let Ok((socket, _)) = listener.accept().await else {
                     break;
                 };
                 let seen = seen_for_server.clone();
+                let gate = gate_for_server.clone();
                 tokio::spawn(async move {
                     let mut io = tokio::io::BufReader::new(socket);
                     let mut content_length = 0usize;
+                    let (mut method, mut path) = (String::new(), String::new());
                     loop {
                         let mut line = String::new();
                         match io.read_line(&mut line).await {
                             Ok(0) | Err(_) => return,
                             Ok(_) => {}
+                        }
+                        if method.is_empty() {
+                            let mut parts = line.split_whitespace();
+                            method = parts.next().unwrap_or_default().to_owned();
+                            path = parts.next().unwrap_or_default().to_owned();
+                            continue;
                         }
                         if line == "\r\n" {
                             break;
@@ -43982,14 +44001,21 @@ for line in sys.stdin:
                     if io.read_exact(&mut body).await.is_err() {
                         return;
                     }
-                    let request: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+                    let mut request: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
                     let prompt = request["messages"]
                         .as_array()
                         .and_then(|messages| messages.iter().rev().find(|m| m["role"] == "user"))
                         .and_then(|m| m["content"].as_str())
                         .unwrap_or_default()
                         .to_owned();
+                    if let Some(object) = request.as_object_mut() {
+                        object.insert("_http".into(), json!({"method": method, "path": path}));
+                    }
                     seen.lock().await.push(request);
+                    if prompt == "blocked-background" {
+                        gate.entered.notify_one();
+                        gate.release.notified().await;
+                    }
                     let answer = format!("<think>private-reasoning</think>answer:{prompt}");
                     let body = format!(
                         "data: {}\n\ndata: {}\n\ndata: [DONE]\n\n",
@@ -44016,13 +44042,21 @@ for line in sys.stdin:
             "fixture-model",
             &["fixture-model"],
         );
-        (Arc::new(core), root, endpoint, seen, server, output_rx)
+        (
+            Arc::new(core),
+            root,
+            endpoint,
+            seen,
+            server,
+            output_rx,
+            gate,
+        )
     }
 
     #[tokio::test]
     async fn muse_fastloop_isolated_question_is_exact_and_isolated() {
         use loom_core::draft_client::DraftClient;
-        let (core, root, _endpoint, seen, server, mut output_rx) = fastloop_fixture().await;
+        let (core, root, _endpoint, seen, server, mut output_rx, _gate) = fastloop_fixture().await;
         let store = loom_core::muse_memory::MemoryStore::open(&core.data_dir).unwrap();
         store
             .remember("orchard synthetic global memory", "user", false)
@@ -44155,7 +44189,7 @@ for line in sys.stdin:
     #[tokio::test]
     async fn muse_fastloop_non_isolated_behavior_is_unchanged() {
         use loom_core::draft_client::DraftClient;
-        let (core, root, _endpoint, seen, server, mut output_rx) = fastloop_fixture().await;
+        let (core, root, _endpoint, seen, server, mut output_rx, _gate) = fastloop_fixture().await;
         let store = loom_core::muse_memory::MemoryStore::open(&core.data_dir).unwrap();
         store
             .remember("orchard synthetic global memory", "user", false)
@@ -44256,7 +44290,7 @@ for line in sys.stdin:
     #[tokio::test]
     async fn muse_fastloop_isolated_uses_only_managed_provider_and_chat_completions() {
         use loom_core::draft_client::DraftClient;
-        let (core, root, endpoint, seen, server, _output_rx) = fastloop_fixture().await;
+        let (core, root, endpoint, seen, server, _output_rx, _gate) = fastloop_fixture().await;
         let tid = ThreadId::new().to_string();
         let make_request = || Request {
             client: DraftClient::default(),
@@ -44334,7 +44368,7 @@ for line in sys.stdin:
     #[tokio::test]
     async fn muse_fastloop_isolated_concurrent_questions_do_not_cross_talk() {
         use loom_core::draft_client::DraftClient;
-        let (core, root, _endpoint, seen, server, mut output_rx) = fastloop_fixture().await;
+        let (core, root, _endpoint, seen, server, mut output_rx, _gate) = fastloop_fixture().await;
         let tid = ThreadId::new().to_string();
         loom_core::muse_fastloop::thread_inbox(&tid).push(
             loom_core::muse_fastloop::IncomingUserMessage {
@@ -44375,6 +44409,151 @@ for line in sys.stdin:
             assert!(question == "alpha" || question == "beta");
             assert!(!request.to_string().contains("queued inbox"));
         }
+        drop(requests);
+        server.abort();
+        drop(core);
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[tokio::test]
+    async fn muse_fastloop_default_model_and_http_path_stay_with_each_data_directory() {
+        use loom_core::draft_client::DraftClient;
+        let (core_a, root_a, endpoint_a, seen_a, server_a, _out_a, _gate_a) =
+            fastloop_fixture().await;
+        let (core_b, root_b, endpoint_b, seen_b, server_b, _out_b, _gate_b) =
+            fastloop_fixture().await;
+        write_fastloop_provider(
+            &root_a,
+            &format!("{endpoint_a}/"),
+            None,
+            Some("loom"),
+            "model-a",
+            &["model-a"],
+        );
+        write_fastloop_provider(
+            &root_b,
+            &format!("{endpoint_b}/tenant-b/v1"),
+            None,
+            Some("loom"),
+            "model-b",
+            &["model-b"],
+        );
+        let ask = |thread: &str| Request {
+            client: DraftClient::default(),
+            is_owner: false,
+            id: json!(1),
+            method: "chat.muse.fastloop".into(),
+            params: json!({"threadId": thread, "question": "who", "effort": "off", "isolate": true}),
+        };
+        let (tid_a, tid_b) = (ThreadId::new().to_string(), ThreadId::new().to_string());
+        let reply = response_for_request(&core_a, &ask(&tid_a), Instant::now()).await;
+        assert_eq!(
+            reply.result.unwrap(),
+            json!({"threadId": tid_a, "text": "answer:who", "isolated": true})
+        );
+        {
+            let requests = seen_a.lock().await;
+            assert_eq!(requests.len(), 1);
+            assert_eq!(requests[0]["model"], "model-a");
+            assert_eq!(
+                requests[0]["_http"],
+                json!({"method": "POST", "path": "/v1/chat/completions"})
+            );
+        }
+        assert!(
+            seen_b.lock().await.is_empty(),
+            "A must only reach A's receiver"
+        );
+        let reply = response_for_request(&core_b, &ask(&tid_b), Instant::now()).await;
+        assert_eq!(reply.result.unwrap()["text"], "answer:who");
+        {
+            let requests = seen_b.lock().await;
+            assert_eq!(requests.len(), 1);
+            assert_eq!(requests[0]["model"], "model-b");
+            assert_eq!(
+                requests[0]["_http"],
+                json!({"method": "POST", "path": "/v1/tenant-b/v1/chat/completions"})
+            );
+        }
+        std::fs::remove_file(root_a.join("core-data/runtime-home/pi/settings.json")).unwrap();
+        let reply = response_for_request(&core_a, &ask(&tid_a), Instant::now()).await;
+        assert!(
+            reply.error.is_some(),
+            "deleted A configuration must fail closed"
+        );
+        assert_eq!(seen_a.lock().await.len(), 1);
+        assert_eq!(seen_b.lock().await.len(), 1, "A's failure must not reach B");
+        let reply = response_for_request(&core_b, &ask(&tid_b), Instant::now()).await;
+        assert_eq!(reply.result.unwrap()["text"], "answer:who");
+        assert_eq!(seen_b.lock().await.len(), 2);
+        server_a.abort();
+        server_b.abort();
+        drop((core_a, core_b));
+        std::fs::remove_dir_all(root_a).ok();
+        std::fs::remove_dir_all(root_b).ok();
+    }
+
+    #[tokio::test]
+    async fn muse_fastloop_blocked_background_stream_does_not_gate_isolated_foreground() {
+        use loom_core::draft_client::DraftClient;
+        let (core, root, _endpoint, seen, server, mut output_rx, gate) = fastloop_fixture().await;
+        let tid = ThreadId::new().to_string();
+        let background_core = core.clone();
+        let background_tid = tid.clone();
+        let background = tokio::spawn(async move {
+            let request = Request {
+                client: DraftClient::default(),
+                is_owner: false,
+                id: json!(1),
+                method: "chat.muse.fastloop".into(),
+                params: json!({"threadId": background_tid, "text": "blocked-background", "effort": "off"}),
+            };
+            response_for_request(&background_core, &request, Instant::now()).await
+        });
+        tokio::time::timeout(Duration::from_secs(5), gate.entered.notified())
+            .await
+            .expect("background fast ask must reach the blocked provider stream");
+        assert!(
+            !background.is_finished(),
+            "the provider latch holds the background ask open"
+        );
+        let foreground = Request {
+            client: DraftClient::default(),
+            is_owner: false,
+            id: json!(2),
+            method: "chat.muse.fastloop".into(),
+            params: json!({"threadId": tid, "question": "alpha", "effort": "off", "isolate": true}),
+        };
+        let reply = tokio::time::timeout(
+            Duration::from_secs(5),
+            response_for_request(&core, &foreground, Instant::now()),
+        )
+        .await
+        .expect("foreground ask must not wait for the blocked background stream");
+        assert_eq!(
+            reply.result.unwrap(),
+            json!({"threadId": tid, "text": "answer:alpha", "isolated": true})
+        );
+        assert!(
+            !background.is_finished(),
+            "background must stay unfinished until the latch opens"
+        );
+        assert!(output_rx.try_recv().is_err());
+        gate.release.notify_one();
+        let background = tokio::time::timeout(Duration::from_secs(5), background)
+            .await
+            .expect("released background ask must finish")
+            .unwrap();
+        let result = background.result.unwrap();
+        assert_eq!(result["text"], "answer:blocked-background");
+        assert_eq!(result.as_object().unwrap().len(), 4);
+        let requests = seen.lock().await;
+        assert_eq!(requests.len(), 2);
+        let foreground_wire = requests
+            .iter()
+            .find(|r| r["messages"][1]["content"] == "alpha")
+            .unwrap();
+        assert_eq!(foreground_wire["messages"].as_array().unwrap().len(), 2);
         drop(requests);
         server.abort();
         drop(core);
