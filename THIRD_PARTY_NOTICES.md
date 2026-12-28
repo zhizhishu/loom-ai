@@ -926,7 +926,17 @@ human-confirmed capability proposal flow from two local MIT reference snapshots:
   `packages/host/src/kernel/engine/turn-steer.ts` (short progress questions) and
   `packages/web-ui/src/components/chat/TaskCapsule.tsx` (collapsible activity summary)
   adapted in `apps/desktop/src/renderer/src/loom-native/progress-question.ts` and
-  `RunningActivity.tsx`. Attribution and MIT terms below also apply to these adaptations.
+  `RunningActivity.tsx`. The same snapshot informed these further adaptations:
+  `packages/web-ui/src/components/workspace/SpotlightShell.tsx` (Quick Ask),
+  `packages/web-ui/src/components/canvas/CanvasViewerModal.tsx` (versioned image comments),
+  `packages/protocol/src/cron-humanize.ts` and `ios/Sources/RokBotCore/RoutineScheduleFormatter.swift` (schedule presets),
+  `ios/Sources/RokBotCore/VoiceCallEngine.swift` and `packages/web-ui/src/components/chat/VoiceCallOverlay.tsx`
+  (local dictation and speech lifecycle), `packages/web-ui/src/components/chat/TeachRecorderPanel.tsx` and
+  `packages/host/src/kernel/teach.ts` (canvas skill drafts), and `desktop/src/main/cua-driver.ts` (stop vs. handoff).
+- Mikka (`533d43cb7c60857c5602812d553fdfd72975ebe1`, local snapshot `mikka-current`):
+  `lib/computer/local-authority.ts` and `lib/computer/store.ts` (device-scoped access),
+  `lib/coding-workspace/task-review/anchor.ts` (version binding for feedback).
+  The copyright notices and MIT terms below apply to these adaptations.
 
 LOOM implements its own zero-dependency TypeScript RFB 3.8 canvas viewport
 (`apps/desktop/src/renderer/src/loom-native/RfbViewport.tsx`), Rust Axum
