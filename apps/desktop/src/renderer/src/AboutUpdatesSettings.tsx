@@ -56,7 +56,8 @@ export function AboutUpdatesSettingsView({
   onRetryRead,
   versionReadFailed = false,
   product = 'desktop',
-  readOnly = false
+  readOnly = false,
+  webBuildCommit
 }: {
   snapshot: AppUpdateSnapshot | null
   canUpdate: boolean
@@ -74,8 +75,13 @@ export function AboutUpdatesSettingsView({
   versionReadFailed?: boolean
   product?: 'desktop' | 'server'
   readOnly?: boolean
+  /** Web UI build commit (8 hex) injected at build time; only shown beside the Server version. */
+  webBuildCommit?: string | null
 }): React.JSX.Element {
-  useInterfaceLanguage()
+  const language = useInterfaceLanguage()
+  const webCommit = product === 'server'
+    ? resolveWebBuildCommit(webBuildCommit === undefined ? injectedWebBuildCommit() : webBuildCommit)
+    : null
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState(false)
   const changeAutoCheck = async (enabled: boolean) => {
@@ -93,12 +99,18 @@ export function AboutUpdatesSettingsView({
     : updatePresentation(snapshot, loading, loadError, actionError, canUpdate)
   const primaryAction = updatePrimaryAction(snapshot, loading, canUpdate)
   const availableRelease = snapshot?.availableRelease ?? null
-  const currentRelease = snapshot
-    ? snapshot.currentRelease?.version === snapshot.currentVersion.replace(/^v/iu, '')
-      ? snapshot.currentRelease
-      : currentReleaseFromBundledSources(snapshot.currentVersion, null)
+  const currentVersion = snapshot?.currentVersion ?? ''
+  const matchedCurrentRelease = snapshot?.currentRelease
+    && sameVersion(snapshot.currentRelease.version, currentVersion)
+    && (product === 'desktop' || displayReleaseNotes(snapshot.currentRelease, language) !== null)
+    ? snapshot.currentRelease
     : null
-  const showCurrent = !availableRelease || showCurrentForVersion === availableRelease.version
+  const currentRelease = matchedCurrentRelease
+    ?? (snapshot && product === 'desktop'
+      ? currentReleaseFromBundledSources(snapshot.currentVersion, null)
+      : null)
+  const showCurrent = currentRelease !== null && (!availableRelease || showCurrentForVersion === availableRelease.version)
+  const versionOnlyRetry = product === 'server' && snapshot === null && !canUpdate && !loadError && !loading
   const release = showCurrent ? currentRelease : availableRelease
   const busy = isOperationBusy(snapshot?.status)
   const detail = presentation.tone !== 'error' && product === 'server' && snapshot?.status === 'installing'
@@ -106,7 +118,7 @@ export function AboutUpdatesSettingsView({
     : presentation.detail
   const downloading = snapshot?.status === 'downloading'
   const progress = downloading ? snapshot.downloadPercent ?? 0 : 0
-  const showManualCheck = snapshot?.status === 'available' || snapshot?.status === 'download_failed'
+  const showManualCheck = primaryAction.kind !== 'check'
   const showFallback = snapshot?.status === 'download_failed'
     || (snapshot?.status === 'check_failed' && snapshot.failureReason === 'updater_unavailable')
   const officialReleasesUrl = product === 'server'
@@ -174,10 +186,10 @@ export function AboutUpdatesSettingsView({
               <LoomMark />
               <div>
                 <strong>LOOM{product === 'server' ? ' Server' : ''}</strong>
-                <p><UiText zh={"当前版本 "} /><span data-installed-version>{snapshot?.currentVersion.trim() ? displayVersion(snapshot.currentVersion) : loading ? uiAttribute("读取中…") : uiAttribute("版本未知")}</span></p>
+                <p><UiText zh={"当前版本 "} /><span data-installed-version>{snapshot?.currentVersion.trim() ? displayVersion(snapshot.currentVersion) : loading ? uiAttribute("读取中…") : uiAttribute("版本未知")}</span>{webCommit && <span data-web-build-commit={webCommit}> · <UiText zh={"网页构建"} /> {webCommit}</span>}</p>
               </div>
             </div>
-            {!readOnly && <div className="about-update-actions">
+            {!readOnly && !versionOnlyRetry && <div className="about-update-actions">
               {showManualCheck && (
                 <button className="ln-action" type="button" disabled={!canUpdate || busy} onClick={onCheck}>
                   <UiText zh={"重新检查"} />
@@ -202,7 +214,7 @@ export function AboutUpdatesSettingsView({
           {/* 版本读取失败与只读无关：三种宿主形态都如实显示 + 真实重试；只读仍不出现更新动作。 */}
           {versionReadFailed && !loading && <AboutReadError onRetry={onRetryRead}/>}
 
-          {!readOnly && <>
+          {!readOnly && !versionOnlyRetry && <>
             <div
               id="about-update-status"
               className={`about-update-status is-${presentation.tone}`}
@@ -233,12 +245,12 @@ export function AboutUpdatesSettingsView({
           </>}
         </section>
 
-        {!readOnly && <SettingsSection id="about-automatic-check" title={uiAttribute("自动检查")}>
+        {!readOnly && !versionOnlyRetry && <SettingsSection id="about-automatic-check" title={uiAttribute("自动检查")}>
           <SettingRow title={uiAttribute("自动检查更新")} description={uiAttribute("自动检查新版本，下载与安装由你决定。")}>
             <UpdateCheckControls autoCheck={snapshot?.autoCheck}
               disabled={typeof snapshot?.autoCheck !== 'boolean' || !onSetAutoCheck}
               busy={saving}
-              checkDisabled={!canUpdate || busy} onSetAutoCheck={changeAutoCheck} onCheck={onCheck}/>
+              onSetAutoCheck={changeAutoCheck}/>
           </SettingRow>
           {(saveError || actionError === 'save') && <FormMessage error><UiText zh="自动检查设置保存失败，请重试" /></FormMessage>}
         </SettingsSection>}
@@ -251,7 +263,7 @@ export function AboutUpdatesSettingsView({
           >
             <div className="ln-panel-title about-release-heading">
               <h2 className="ln-settings-section-title" id="about-release-notes-heading" tabIndex={-1}><UiText zh={"更新日志"} /></h2>
-              {availableRelease ? <div className="about-release-tabs" role="tablist" aria-label={uiAttribute("日志版本")}>
+              {availableRelease && currentRelease ? <div className="about-release-tabs" role="tablist" aria-label={uiAttribute("日志版本")}>
                 <button ref={availableTabRef} type="button" role="tab" id="about-release-tab-available"
                   aria-controls="about-release-panel-available" aria-selected={!showCurrent} tabIndex={showCurrent ? -1 : 0}
                   data-app-update-release-tab="available"
@@ -334,20 +346,29 @@ function ReleaseNotesBody({ release, installed }: {
   </div>
 }
 
-export function UpdateCheckControls({ autoCheck, disabled, checkDisabled, busy = false, onSetAutoCheck, onCheck }: {
+export function UpdateCheckControls({ autoCheck, disabled, busy = false, onSetAutoCheck }: {
   autoCheck: boolean | undefined
   disabled: boolean
-  checkDisabled: boolean
   /** 这次开关正在保存：控件仍可聚焦，但不再接受第二次点击（SettingSwitch 的 busy）。 */
   busy?: boolean
   onSetAutoCheck(enabled: boolean): Promise<void>
-  onCheck(): void
 }): React.JSX.Element {
-  return <>
-    <SettingSwitch checked={autoCheck === true} disabled={disabled} busy={busy}
-      label={uiAttribute("自动检查更新")} onChange={(enabled) => { void onSetAutoCheck(enabled) }}/>
-    <button type="button" className="ln-action" disabled={checkDisabled} onClick={onCheck}><UiText zh="立即检查" /></button>
-  </>
+  return <SettingSwitch checked={autoCheck === true} disabled={disabled} busy={busy}
+    label={uiAttribute("自动检查更新")} onChange={(enabled) => { void onSetAutoCheck(enabled) }}/>
+}
+
+function injectedWebBuildCommit(): string | null {
+  return typeof __LOOM_WEB_BUILD_COMMIT__ === 'string' ? __LOOM_WEB_BUILD_COMMIT__ : null
+}
+
+export function resolveWebBuildCommit(value: string | null | undefined): string | null {
+  return typeof value === 'string' && /^[0-9a-f]{8}$/u.test(value) ? value : null
+}
+
+function sameVersion(left: string, right: string): boolean {
+  const normalizedLeft = left.trim().replace(/^v/iu, '')
+  const normalizedRight = right.trim().replace(/^v/iu, '')
+  return normalizedLeft.length > 0 && normalizedLeft === normalizedRight
 }
 
 function updatePrimaryAction(
@@ -401,13 +422,18 @@ function updatePresentation(
   if (loading) return {
     tone: 'neutral', pageLabel:uiAttribute("读取中"), title:uiAttribute("正在读取当前版本"), detail:uiAttribute("还没开始检查更新")
   }
-  if (loadError || !snapshot) return {
-    tone: 'error',
-    pageLabel:uiAttribute("读取失败"),
-    title:uiAttribute("无法读取更新状态"),
-    detail: canUpdate ?uiAttribute("请重试检查更新") :uiAttribute("请重新打开这个页面再试")
+  if (loadError || !snapshot) {
+    if (!snapshot && !loadError && !canUpdate) return {
+      tone: 'neutral', pageLabel:uiAttribute("尚未检查"), title:uiAttribute("尚未检查更新"), detail: ''
+    }
+    return {
+      tone: 'error',
+      pageLabel:uiAttribute("读取失败"),
+      title:uiAttribute("无法读取更新状态"),
+      detail: canUpdate ?uiAttribute("请重试检查更新") :uiAttribute("请重新打开这个页面再试")
+    }
   }
-  if (actionError) return {
+  if (actionError === 'check' || actionError === 'download' || actionError === 'install') return {
     tone: 'error',
     pageLabel:uiAttribute("操作未完成"),
     title: actionError === 'download'
