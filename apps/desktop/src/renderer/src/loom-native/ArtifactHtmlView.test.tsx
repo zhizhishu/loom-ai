@@ -3,8 +3,9 @@ import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { LoomArtifact, MissionRecord } from '@contracts'
+import type { LoomArtifact, LoomCandidate, MissionRecord } from '@contracts'
 import { ArtifactView, ArtifactHtmlFrame, ArtifactHtmlViewSwitch } from './ArtifactView'
+import type { ArtifactQuote } from './artifact-quote'
 import {
   ARTIFACT_HTML_FRAME_SANDBOX,
   artifactHtmlFrameDocument,
@@ -62,11 +63,18 @@ const artifact = (relativePath: string, artifactId = 'file1'): LoomArtifact => (
   creatorId: 'a', createdAt: '2026-11-13T00:00:00Z'
 })
 const mission = { missionId: 'm', threadId: 'th', title: 'Real mission', runningAgentIds: [] } as unknown as MissionRecord
-const bundleOf = (entry: LoomArtifact): WorkBundle => ({
-  mission, plan: null, tasks: [], candidates: [], artifacts: [entry], reviews: [], verifications: []
+const bundleOf = (entry: LoomArtifact, candidates: LoomCandidate[] = []): WorkBundle => ({
+  mission, plan: null, tasks: [], candidates, artifacts: [entry], reviews: [], verifications: []
+})
+const candidateOf = (candidateId: string, evidenceIds: string[], previousCandidateId: string | null = null, createdAt = '2026-11-13T00:00:00Z'): LoomCandidate => ({
+  candidateId, taskId: 't', agentRunId: 'r', contentHash: 'a'.repeat(64), evidenceIds,
+  acceptanceCriteria: { version: 'v1', criteria: [] }, previousCandidateId,
+  verificationStatus: 'unverified', acceptanceStatus: 'pending', createdAt
 })
 
 const roots: Root[] = []
+const originalCreateObjectURL = URL.createObjectURL
+const originalRevokeObjectURL = URL.revokeObjectURL
 // happy-dom 15 hangs inside HTMLIFrameElement.#loadPage upon DOM insertion whenever `srcdoc` is
 // present. Static markup tests above verify the real `<iframe>` element; mounted switching tests
 // use an inert DOM stand-in carrying the exact same attributes (real browser execution is verified
@@ -74,6 +82,8 @@ const roots: Root[] = []
 const originalCreateElement = document.createElement.bind(document)
 beforeEach(() => {
   hoisted.filePreview = null
+  URL.createObjectURL = vi.fn(() => 'blob:artifact-preview')
+  URL.revokeObjectURL = vi.fn()
   vi.spyOn(document, 'createElement').mockImplementation(((tagName: string, options?: ElementCreationOptions) => {
     if (tagName.toLowerCase() === 'iframe') {
       const stub = originalCreateElement('div', options)
@@ -89,6 +99,8 @@ beforeEach(() => {
 })
 afterEach(() => {
   vi.restoreAllMocks()
+  URL.createObjectURL = originalCreateObjectURL
+  URL.revokeObjectURL = originalRevokeObjectURL
 })
 afterEach(() => {
   for (const root of roots.splice(0)) act(() => root.unmount())
@@ -97,21 +109,29 @@ afterEach(() => {
 })
 
 /** 挂一份成果；预览回执由 mock 给出，等效应里的读取落定后才返回。 */
-async function mount(path: string, state: ArtifactPreviewState, artifactId = 'file1'): Promise<{
+async function mount(path: string, state: ArtifactPreviewState, artifactId = 'file1', options: {
+  onQuote?: (quote: ArtifactQuote) => void
+  candidate?: LoomCandidate | null
+  candidates?: LoomCandidate[]
+} = {}): Promise<{
   selection: ArtifactSelection
   root: Root
   onClose: ReturnType<typeof vi.fn>
 }> {
   hoisted.readArtifactPreview.mockResolvedValue(state)
   const entry = artifact(path, artifactId)
-  const selection: ArtifactSelection = { artifact: entry, candidate: null, bundle: bundleOf(entry) }
+  const candidates = options.candidates ?? (options.candidate ? [options.candidate] : [])
+  const selection: ArtifactSelection = { artifact: entry, candidate: options.candidate ?? null, bundle: bundleOf(entry, candidates) }
   const container = document.createElement('div')
   document.body.append(container)
   const root = createRoot(container)
   roots.push(root)
   const onClose = vi.fn()
   await act(async () => {
-    root.render(createElement(ArtifactView, { selection, onClose, onRefresh: async () => {} }))
+    root.render(createElement(ArtifactView, {
+      selection, onClose, onRefresh: async () => {},
+      ...(options.onQuote ? { onQuote: options.onQuote } : {})
+    }))
   })
   await act(async () => {})
   return { selection, root, onClose }
@@ -123,6 +143,34 @@ const frame = (): HTMLIFrameElement | null => query<HTMLIFrameElement>('[data-te
 const sourceButton = (): HTMLButtonElement | null => query<HTMLButtonElement>('[data-testid="artifact-html-source"]')
 const visualButton = (): HTMLButtonElement | null => query<HTMLButtonElement>('[data-testid="artifact-html-visual"]')
 const workspaceEntry = (): HTMLButtonElement | null => query<HTMLButtonElement>('[data-testid="artifact-workspace-preview"]')
+const annotateButton = (): HTMLButtonElement | null => query<HTMLButtonElement>('[data-testid="artifact-annotate"]')
+const annotationOverlay = (): HTMLDivElement | null => query<HTMLDivElement>('[data-testid="artifact-annotation-overlay"]')
+const annotationEditor = (): HTMLDivElement | null => query<HTMLDivElement>('[data-testid="artifact-annotation-editor"]')
+const annotationConfirm = (): HTMLButtonElement | null => query<HTMLButtonElement>('[data-testid="artifact-annotation-confirm"]')
+const annotationHint = (): HTMLElement | null => query<HTMLElement>('[data-testid="artifact-annotation-hint"]')
+const pointerEvent = (type: string, init: PointerEventInit = {}): PointerEvent => new PointerEvent(type, {
+  bubbles: true, cancelable: true, button: 0, pointerId: 1, clientX: 0, clientY: 0, ...init
+})
+const placePin = async (overlay: HTMLElement, clientX = 100, clientY = 50): Promise<void> => {
+  const rect = { left: 0, top: 0, width: 200, height: 100, right: 200, bottom: 100, x: 0, y: 0, toJSON: () => ({}) } as DOMRect
+  overlay.getBoundingClientRect = () => rect
+  const image = overlay.parentElement?.querySelector<HTMLImageElement>('img.ln-artifact-image')
+  if (image) {
+    Object.defineProperty(image, 'complete', { configurable: true, get: () => true })
+    Object.defineProperty(image, 'naturalWidth', { configurable: true, get: () => 200 })
+    Object.defineProperty(image, 'naturalHeight', { configurable: true, get: () => 100 })
+    image.getBoundingClientRect = () => rect
+  }
+  await act(async () => { overlay.dispatchEvent(pointerEvent('pointerdown', { clientX, clientY })) })
+  await act(async () => { overlay.dispatchEvent(pointerEvent('pointerup', { clientX, clientY })) })
+}
+const typeComment = async (value: string): Promise<void> => {
+  const area = annotationEditor()!.querySelector<HTMLTextAreaElement>('textarea')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(area, value)
+    area.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+}
 
 /** 从静态标记里取回 srcdoc：属性值被 React 转义过，按同一套实体还原后才是原文。 */
 function srcdocOf(markup: string): string {
@@ -310,5 +358,182 @@ describe('other kinds keep their own reading view', () => {
     expect(frame()).toBeNull()
     expect(workspaceEntry()).toBeNull()
     expect(query('[data-reason="binary"]')).not.toBeNull()
+  })
+})
+
+describe('artifact annotation is limited to real static images and quotes only on explicit confirmation', () => {
+  it('keeps the HTML preview sandboxed and never offers region annotation on it', async () => {
+    const onQuote = vi.fn()
+    const c1 = candidateOf('c1', ['file1'])
+    const { onClose } = await mount('out/report.html', { status: 'ready', text: PAGE }, 'file1', {
+      onQuote, candidate: c1, candidates: [c1]
+    })
+    expect(annotateButton()).toBeNull()
+    const element = frame()!
+    expect(element.getAttribute('sandbox')).toBe('allow-scripts')
+    expect(element.getAttribute('sandbox')).not.toContain('allow-same-origin')
+    expect(element.getAttribute('srcdoc')).toBe(artifactHtmlFrameDocument(PAGE))
+    expect(annotationOverlay()).toBeNull()
+    await act(async () => { sourceButton()!.click() })
+    expect(frame()).toBeNull()
+    expect(query<HTMLPreElement>('pre[data-html-view="source"]')?.textContent).toBe(PAGE)
+    await act(async () => { visualButton()!.click() })
+    expect(frame()?.getAttribute('srcdoc')).toBe(artifactHtmlFrameDocument(PAGE))
+    expect(annotationOverlay()).toBeNull()
+    expect(onQuote).not.toHaveBeenCalled()
+    expect(onClose).not.toHaveBeenCalled()
+  })
+
+  it('annotates a static image preview from an outer overlay and keeps the lightbox closed', async () => {
+    const onQuote = vi.fn()
+    const c1 = candidateOf('c1', ['file1'])
+    const { onClose } = await mount('out/chart.png', {
+      status: 'media', media: { mediaType: 'image/png', kind: 'image', bytes: new Uint8Array([1, 2, 3]) }
+    }, 'file1', { onQuote, candidate: c1, candidates: [c1] })
+    await act(async () => {})
+    expect(annotateButton()).not.toBeNull()
+    await act(async () => { annotateButton()!.click() })
+    const overlay = annotationOverlay()!
+    expect(overlay).not.toBeNull()
+    expect(frame()).toBeNull()
+    expect(query('.ln-artifact-lightbox')).toBeNull()
+    const image = overlay.parentElement?.querySelector<HTMLImageElement>('img.ln-artifact-image')
+    if (image) {
+      Object.defineProperty(image, 'complete', { configurable: true, get: () => false })
+      Object.defineProperty(image, 'naturalWidth', { configurable: true, get: () => 0 })
+      Object.defineProperty(image, 'naturalHeight', { configurable: true, get: () => 0 })
+    }
+    await act(async () => { overlay.dispatchEvent(pointerEvent('pointerdown', { clientX: 50, clientY: 25 })) })
+    expect(annotationHint()?.textContent).toContain('预览尚未就绪。')
+    expect(annotationEditor()).toBeNull()
+    await placePin(overlay, 50, 25)
+    expect(query('.ln-artifact-lightbox')).toBeNull()
+    expect(annotationEditor()).not.toBeNull()
+    await typeComment('图钉位置要改')
+    await act(async () => { annotationConfirm()!.click() })
+    expect(onQuote).toHaveBeenCalledTimes(1)
+    expect(onQuote).toHaveBeenCalledWith({
+      artifactId: 'file1', version: 1, kind: 'element', text: '图钉位置要改',
+      selector: 'point:25,25', file: 'out/chart.png', anchor: { x: 25, y: 25 }
+    })
+    expect(onClose).not.toHaveBeenCalled()
+    expect(hoisted.client.request).not.toHaveBeenCalled()
+  })
+
+  it('offers no annotation entry for markdown or video even with a version and onQuote', async () => {
+    const c1 = candidateOf('c1', ['file1'])
+    await mount('out/report.md', { status: 'ready', text: '# 报表' }, 'file1', { onQuote: vi.fn(), candidate: c1, candidates: [c1] })
+    expect(annotateButton()).toBeNull()
+  })
+
+  it('offers no annotation entry for video even with a version and onQuote', async () => {
+    const c1 = candidateOf('c1', ['file1'])
+    await mount('out/clip.mp4', {
+      status: 'media', media: { mediaType: 'video/mp4', kind: 'video', bytes: new Uint8Array([1, 2, 3]) }
+    }, 'file1', { onQuote: vi.fn(), candidate: c1, candidates: [c1] })
+    expect(annotateButton()).toBeNull()
+  })
+
+  it('draws no annotation button without a real version or without onQuote', async () => {
+    await mount('out/chart.png', {
+      status: 'media', media: { mediaType: 'image/png', kind: 'image', bytes: new Uint8Array([1, 2, 3]) }
+    }, 'file1', { onQuote: vi.fn() })
+    await act(async () => {})
+    expect(annotateButton()).toBeNull()
+  })
+
+  it('draws no annotation button when the caller cannot receive a quote', async () => {
+    const c1 = candidateOf('c1', ['file1'])
+    await mount('out/chart.png', {
+      status: 'media', media: { mediaType: 'image/png', kind: 'image', bytes: new Uint8Array([1, 2, 3]) }
+    }, 'file1', { candidate: c1, candidates: [c1] })
+    await act(async () => {})
+    expect(annotateButton()).toBeNull()
+  })
+
+  it('clears annotation mode when the candidate version changes and quotes the new version', async () => {
+    const onQuote = vi.fn()
+    const c1 = candidateOf('c1', ['file1'], null, '2026-11-13T00:00:00Z')
+    const c2 = candidateOf('c2', ['file1'], 'c1', '2026-11-14T00:00:00Z')
+    const state: ArtifactPreviewState = {
+      status: 'media', media: { mediaType: 'image/png', kind: 'image', bytes: new Uint8Array([1, 2, 3]) }
+    }
+    const { root, selection } = await mount('out/chart.png', state, 'file1', {
+      onQuote, candidate: c1, candidates: [c1]
+    })
+    await act(async () => {})
+    await act(async () => { annotateButton()!.click() })
+    await placePin(annotationOverlay()!)
+    expect(annotationEditor()).not.toBeNull()
+    await act(async () => {
+      root.render(createElement(ArtifactView, {
+        selection: { artifact: selection.artifact, candidate: c2, bundle: bundleOf(selection.artifact, [c1, c2]) },
+        onClose: () => {}, onRefresh: async () => {}, onQuote
+      }))
+    })
+    await act(async () => {})
+    await act(async () => {})
+    await act(async () => {})
+    expect(annotationOverlay()).toBeNull()
+    expect(annotationEditor()).toBeNull()
+    expect(onQuote).not.toHaveBeenCalled()
+
+    await act(async () => { annotateButton()!.click() })
+    await placePin(annotationOverlay()!)
+    await typeComment('第二版要改这里')
+    await act(async () => { annotationConfirm()!.click() })
+    expect(onQuote).toHaveBeenCalledWith({
+      artifactId: 'file1', version: 2, kind: 'element', text: '第二版要改这里',
+      selector: 'point:50,50', file: 'out/chart.png', anchor: { x: 50, y: 50 }
+    })
+  })
+
+  it('invalidates a late V1 response and old draft when the same artifact id moves to a new SHA and version', async () => {
+    const onQuote = vi.fn()
+    const pending: Array<(state: ArtifactPreviewState) => void> = []
+    hoisted.readArtifactPreview.mockImplementation(() => new Promise(resolve => { pending.push(resolve) }))
+    const c1 = candidateOf('c1', ['file1'], null, '2026-11-13T00:00:00Z')
+    const c2 = candidateOf('c2', ['file1'], 'c1', '2026-11-14T00:00:00Z')
+    const v1 = artifact('out/chart.png', 'file1')
+    const v2 = { ...v1, sha256: 'b'.repeat(64) }
+    const media = (byte: number): ArtifactPreviewState => ({
+      status: 'media', media: { mediaType: 'image/png', kind: 'image', bytes: new Uint8Array([byte]) }
+    })
+    const container = document.createElement('div')
+    document.body.append(container)
+    const root = createRoot(container)
+    roots.push(root)
+    await act(async () => {
+      root.render(createElement(ArtifactView, {
+        selection: { artifact: v1, candidate: c1, bundle: bundleOf(v1, [c1]) },
+        onClose: () => {}, onRefresh: async () => {}, onQuote
+      }))
+    })
+    await act(async () => {})
+    expect(pending).toHaveLength(1)
+    await act(async () => {
+      root.render(createElement(ArtifactView, {
+        selection: { artifact: v2, candidate: c2, bundle: bundleOf(v2, [c1, c2]) },
+        onClose: () => {}, onRefresh: async () => {}, onQuote
+      }))
+    })
+    await act(async () => {})
+    expect(pending).toHaveLength(2)
+    await act(async () => { pending[1](media(2)) })
+    await act(async () => {})
+    expect(query<HTMLImageElement>('img.ln-artifact-image')?.getAttribute('src')).toBe('blob:artifact-preview')
+    await act(async () => { pending[0](media(1)) })
+    await act(async () => {})
+    expect(query<HTMLImageElement>('img.ln-artifact-image')?.getAttribute('src')).toBe('blob:artifact-preview')
+    expect(URL.createObjectURL).toHaveBeenCalledTimes(1)
+    expect(annotateButton()).not.toBeNull()
+    await act(async () => { annotateButton()!.click() })
+    await placePin(annotationOverlay()!)
+    await typeComment('V2 批注')
+    await act(async () => { annotationConfirm()!.click() })
+    expect(onQuote).toHaveBeenCalledTimes(1)
+    expect(onQuote).toHaveBeenCalledWith(expect.objectContaining({
+      artifactId: 'file1', version: 2, selector: 'point:50,50', file: 'out/chart.png'
+    }))
   })
 })

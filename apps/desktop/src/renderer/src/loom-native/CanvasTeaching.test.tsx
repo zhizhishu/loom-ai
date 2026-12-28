@@ -1,0 +1,319 @@
+// @vitest-environment happy-dom
+import { act, createElement } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { BusinessEnvironment } from '../business-environment'
+import { CanvasTeaching } from './CanvasTeaching'
+import { InfiniteCanvasWorkspace } from './InfiniteCanvasWorkspace'
+import {
+  createBoard,
+  createImageCard,
+  createNoteCard,
+  type CanvasArrow,
+  type CanvasBoard
+} from './infinite-canvas-model'
+
+const voice = vi.hoisted(() => ({ props: null as null | { onText(value: string): void; reply?: string; disabled?: boolean } }))
+vi.mock('./VoiceDraft', async () => {
+  const React = await import('react')
+  return {
+    VoiceDraft: (props: { onText(value: string): void; reply?: string; disabled?: boolean }) => {
+      voice.props = props
+      React.useEffect(() => () => {
+        if (voice.props === props) voice.props = null
+      }, [props])
+      return React.createElement('div', { 'data-voice-draft': true, 'data-testid': 'voice-draft-mock' })
+    }
+  }
+})
+
+;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+const PNG_1X1 = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
+
+let host: HTMLDivElement
+let root: Root
+let restoreUrlStub: (() => void) | null = null
+
+function makeBoard(): { board: CanvasBoard; a: ReturnType<typeof createNoteCard>; b: ReturnType<typeof createNoteCard>; priv: ReturnType<typeof createNoteCard>; image: ReturnType<typeof createImageCard>; arrow: CanvasArrow } {
+  const a = createNoteCard({ x: 0, y: 0, title: '打开设置', text: '先打开设置 https://example.com/a?token=secret#x 密钥 sk-test1234567890' })
+  const b = createNoteCard({ x: 300, y: 0, title: '打开设置', text: '同名第二步' })
+  const priv = createNoteCard({ x: 600, y: 0, title: '私有便签', text: '私有内容不应出现' })
+  const image = createImageCard({ x: 0, y: 300, image: PNG_1X1, prompt: '秘密图片提示' })
+  const arrow: CanvasArrow = { id: 'arrow_c', from: { cardId: a.id, side: 'right' }, to: { cardId: b.id, side: 'left' }, label: '然后' }
+  const board: CanvasBoard = { ...createBoard('教学板'), cards: [a, b, priv, image], arrows: [arrow] }
+  return { board, a, b, priv, image, arrow }
+}
+
+function stubDownloadCapture(): { blobs: Blob[]; downloads: Array<{ download: string; href: string }> } {
+  const blobs: Blob[] = []
+  const downloads: Array<{ download: string; href: string }> = []
+  const originalCreate = Object.getOwnPropertyDescriptor(URL, 'createObjectURL')
+  const originalRevoke = Object.getOwnPropertyDescriptor(URL, 'revokeObjectURL')
+  Object.defineProperty(URL, 'createObjectURL', {
+    configurable: true,
+    writable: true,
+    value: vi.fn((blob: Blob) => {
+      blobs.push(blob)
+      return 'blob:teach-test'
+    })
+  })
+  Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, writable: true, value: vi.fn() })
+  const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+    downloads.push({ download: this.download, href: this.href })
+  })
+  restoreUrlStub = () => {
+    clickSpy.mockRestore()
+    if (originalCreate) Object.defineProperty(URL, 'createObjectURL', originalCreate)
+    else delete (URL as unknown as { createObjectURL?: unknown }).createObjectURL
+    if (originalRevoke) Object.defineProperty(URL, 'revokeObjectURL', originalRevoke)
+    else delete (URL as unknown as { revokeObjectURL?: unknown }).revokeObjectURL
+    restoreUrlStub = null
+  }
+  return { blobs, downloads }
+}
+
+beforeEach(() => {
+  localStorage.clear()
+  voice.props = null
+  host = document.createElement('div')
+  document.body.append(host)
+  root = createRoot(host)
+})
+
+afterEach(async () => {
+  await act(async () => { root.unmount() })
+  restoreUrlStub?.()
+  host.remove()
+  localStorage.clear()
+  vi.clearAllMocks()
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
+
+const flush = async (): Promise<void> => {
+  await act(async () => {
+    await Promise.resolve()
+    await Promise.resolve()
+    await Promise.resolve()
+  })
+}
+
+async function click(element: Element | null): Promise<void> {
+  if (!element) throw new Error('missing element to click')
+  await act(async () => { (element as HTMLElement).click() })
+  await flush()
+}
+
+function buttonByText(text: string, container: ParentNode = document): HTMLButtonElement {
+  const found = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(element => element.textContent?.trim().includes(text))
+  if (!found) throw new Error(`missing button ${text}; saw: ${container.textContent ?? ''}`)
+  return found
+}
+
+function buttonByLabel(label: string, container: ParentNode = document): HTMLButtonElement {
+  const found = container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)
+  if (!found) throw new Error(`missing button labelled ${label}`)
+  return found
+}
+
+function teachingDialog(): HTMLElement {
+  const found = document.querySelector<HTMLElement>('[data-testid="canvas-teaching"]')
+  if (!found) throw new Error('missing canvas teaching dialog')
+  return found
+}
+
+async function typeInto(field: HTMLInputElement | HTMLTextAreaElement, value: string): Promise<void> {
+  const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), 'value')?.set
+  await act(async () => {
+    setter?.call(field, value)
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await flush()
+}
+
+async function mountTeaching(board: CanvasBoard, initialSelectedIds?: string[], onClose = vi.fn()): Promise<void> {
+  await act(async () => {
+    root.render(createElement(CanvasTeaching, { open: true, theme: 'day', board, initialSelectedIds, onClose }))
+  })
+  await flush()
+}
+
+async function rerenderTeaching(board: CanvasBoard, initialSelectedIds: string[] = []): Promise<void> {
+  await act(async () => {
+    root.render(createElement(CanvasTeaching, { open: true, theme: 'day', board, initialSelectedIds, onClose: vi.fn() }))
+  })
+  await flush()
+}
+
+async function readBlob(blob: Blob): Promise<string> {
+  if (typeof blob.text === 'function') return blob.text()
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result))
+    reader.onerror = () => reject(reader.error)
+    reader.readAsText(blob)
+  })
+}
+
+async function settleLazy(): Promise<void> {
+  for (let index = 0; index < 5; index++) {
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+    await flush()
+  }
+}
+
+describe('CanvasTeaching', () => {
+  it('prefills only the explicitly selected canvas item and ignores a selected image card', async () => {
+    const { board, a, image } = makeBoard()
+    await mountTeaching(board, [`card:${a.id}`, `card:${image.id}`])
+    const inputs = Array.from(teachingDialog().querySelectorAll<HTMLInputElement>('[data-teach-step] input'))
+    expect(inputs.map(input => input.value)).toEqual(['打开设置'])
+    expect(teachingDialog().querySelector(`[data-teach-candidate="card:${image.id}"]`)).toBeNull()
+  })
+
+  it('selects explicit current-board steps, keeps duplicate names and order, and previews step by step', async () => {
+    const { board, a, b, priv, image, arrow } = makeBoard()
+    await mountTeaching(board)
+    const dialog = teachingDialog()
+    expect(dialog.textContent).toContain('未保存')
+    expect(dialog.textContent).toContain('未授予')
+    expect(dialog.textContent).toContain('不自动执行')
+    expect(dialog.textContent).toContain('不修改助手指令')
+    expect(dialog.textContent).toContain('不会录屏、读取剪贴板或上传')
+    expect(dialog.querySelector(`[data-teach-candidate="card:${image.id}"]`)).toBeNull()
+    expect(dialog.textContent).not.toContain('秘密图片提示')
+    expect(dialog.querySelector(`[data-teach-candidate="card:${priv.id}"]`)).not.toBeNull()
+
+    await click(dialog.querySelector(`[data-teach-candidate="card:${a.id}"]`))
+    await click(dialog.querySelector(`[data-teach-candidate="card:${b.id}"]`))
+    await click(dialog.querySelector(`[data-teach-candidate="arrow:${arrow.id}"]`))
+
+    const stepInputs = Array.from(teachingDialog().querySelectorAll<HTMLInputElement>('[data-teach-step] input'))
+    expect(stepInputs.map(input => input.value)).toEqual(['打开设置', '打开设置', '然后'])
+    expect(teachingDialog().textContent).toContain('第 1 / 3 步')
+    const details = Array.from(teachingDialog().querySelectorAll<HTMLTextAreaElement>('[data-teach-step] textarea'))
+    expect(details[0].value).toContain('https://example.com/a')
+    expect(details[0].value).not.toContain('token=secret')
+    expect(details[0].value).not.toContain('sk-test')
+    expect(teachingDialog().querySelector(`[data-teach-candidate="card:${a.id}"]`)?.getAttribute('aria-pressed')).toBe('true')
+
+    await click(buttonByLabel('下一步预演', teachingDialog()))
+    expect(teachingDialog().textContent).toContain('第 2 / 3 步')
+    await click(buttonByLabel('下一步预演', teachingDialog()))
+    expect(teachingDialog().textContent).toContain('第 3 / 3 步')
+    expect(teachingDialog().textContent).toContain('然后')
+  })
+
+  it('edits and undoes typed, step and voice input, and resets the draft when the board changes', async () => {
+    const { board, a } = makeBoard()
+    await mountTeaching(board)
+    await click(teachingDialog().querySelector(`[data-teach-candidate="card:${a.id}"]`))
+
+    const titleInput = teachingDialog().querySelector<HTMLInputElement>('input[aria-label="技能名称"]')!
+    expect(titleInput.value).toBe('画布技能草稿')
+    await typeInto(titleInput, '新技能')
+    expect(teachingDialog().querySelector<HTMLInputElement>('input[aria-label="技能名称"]')!.value).toBe('新技能')
+    await click(buttonByLabel('撤销编辑', teachingDialog()))
+    expect(teachingDialog().querySelector<HTMLInputElement>('input[aria-label="技能名称"]')!.value).toBe('画布技能草稿')
+    await click(buttonByLabel('重做编辑', teachingDialog()))
+    expect(teachingDialog().querySelector<HTMLInputElement>('input[aria-label="技能名称"]')!.value).toBe('新技能')
+
+    await typeInto(teachingDialog().querySelector<HTMLInputElement>('[data-teach-step] input')!, '改过的步骤')
+    expect(teachingDialog().querySelector<HTMLInputElement>('[data-teach-step] input')!.value).toBe('改过的步骤')
+    await click(buttonByLabel('撤销编辑', teachingDialog()))
+    expect(teachingDialog().querySelector<HTMLInputElement>('[data-teach-step] input')!.value).toBe('打开设置')
+
+    expect(voice.props).not.toBeNull()
+    expect(teachingDialog().querySelector<HTMLTextAreaElement>('textarea[aria-label="口述转写"]')!.value).toBe('')
+    await act(async () => { voice.props!.onText('口述 sk-voice1234567890 https://v.example/p?token=q') })
+    await flush()
+    const narration = teachingDialog().querySelector<HTMLTextAreaElement>('textarea[aria-label="口述转写"]')!
+    expect(narration.value).toContain('口述')
+    expect(narration.value).toContain('https://v.example/p')
+    expect(narration.value).not.toContain('sk-voice')
+    expect(narration.value).not.toContain('token=q')
+    await click(buttonByLabel('撤销编辑', teachingDialog()))
+    expect(teachingDialog().querySelector<HTMLTextAreaElement>('textarea[aria-label="口述转写"]')!.value).toBe('')
+
+    const other = createBoard('新画板')
+    const otherNote = createNoteCard({ x: 0, y: 0, title: '新画板步骤', text: '新的内容' })
+    other.cards.push(otherNote)
+    await rerenderTeaching(other)
+    expect(teachingDialog().querySelectorAll('[data-teach-step]')).toHaveLength(0)
+    expect(teachingDialog().querySelector<HTMLTextAreaElement>('textarea[aria-label="口述转写"]')!.value).toBe('')
+    expect(teachingDialog().querySelector(`[data-teach-candidate="card:${otherNote.id}"]`)).not.toBeNull()
+    expect(teachingDialog().textContent).not.toContain('打开设置')
+  })
+
+  it('requires confirmation before downloading SKILL.md and exports no secrets, images or unselected content', async () => {
+    const { board, a, b, image } = makeBoard()
+    const fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+    const { blobs, downloads } = stubDownloadCapture()
+    await mountTeaching(board)
+    await click(teachingDialog().querySelector(`[data-teach-candidate="card:${a.id}"]`))
+    await click(teachingDialog().querySelector(`[data-teach-candidate="card:${b.id}"]`))
+
+    await click(buttonByLabel('导出 SKILL.md 草稿', teachingDialog()))
+    const confirm = document.querySelector<HTMLElement>('.ln-confirm-dialog')
+    expect(confirm).not.toBeNull()
+    expect(downloads).toHaveLength(0)
+    expect(blobs).toHaveLength(0)
+    await click(buttonByText('取消', confirm!))
+    expect(downloads).toHaveLength(0)
+    expect(blobs).toHaveLength(0)
+
+    await click(buttonByLabel('导出 SKILL.md 草稿', teachingDialog()))
+    await click(buttonByText('确认导出', document.querySelector('.ln-confirm-dialog')!))
+    expect(downloads).toEqual([{ download: 'SKILL.md', href: 'blob:teach-test' }])
+    expect(blobs).toHaveLength(1)
+    const markdown = await readBlob(blobs[0])
+    expect(markdown).toContain('1. **打开设置**')
+    expect(markdown).toContain('2. **打开设置**')
+    expect(markdown).toContain('未保存')
+    expect(markdown).toContain('未授予')
+    expect(markdown).toContain('不自动执行')
+    expect(markdown).toContain('不修改助手指令')
+    expect(markdown).not.toContain('sk-test')
+    expect(markdown).not.toContain('token=secret')
+    expect(markdown).not.toContain('data:image')
+    expect(markdown).not.toContain('base64')
+    expect(markdown).not.toContain('私有内容不应出现')
+    expect(markdown).not.toContain('秘密图片提示')
+    expect(markdown).not.toContain(image.image)
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(teachingDialog().textContent).toContain('已导出 SKILL.md 草稿')
+  })
+
+  it('opens from the canvas dock and isolates the draft when switching boards', async () => {
+    const client = { calls: [] as unknown[], request: async () => { throw new Error('unused') } }
+    const environment = { client } as unknown as Pick<BusinessEnvironment, 'client'>
+    await act(async () => {
+      root.render(createElement(InfiniteCanvasWorkspace, { environment, theme: 'day' }))
+    })
+    await flush()
+    expect(document.querySelector('[data-testid="canvas-teaching"]')).toBeNull()
+    expect(voice.props).toBeNull()
+
+    await click(buttonByLabel('技能教学', host))
+    await settleLazy()
+    expect(document.querySelector('[data-testid="canvas-teaching"]')).not.toBeNull()
+    expect(voice.props).not.toBeNull()
+    const firstCandidate = document.querySelector<HTMLButtonElement>('[data-teach-candidate]')
+    expect(firstCandidate).not.toBeNull()
+    await click(firstCandidate)
+    expect(document.querySelectorAll('[data-teach-step]')).toHaveLength(1)
+
+    // Creating another board through the existing canvas control closes the draft.
+    await click(buttonByLabel('新建画板', host))
+    expect(document.querySelector('[data-testid="canvas-teaching"]')).toBeNull()
+    expect(voice.props).toBeNull()
+
+    await click(buttonByLabel('技能教学', host))
+    await settleLazy()
+    expect(document.querySelector('[data-testid="canvas-teaching"]')).not.toBeNull()
+    expect(document.querySelectorAll('[data-teach-step]')).toHaveLength(0)
+    expect(teachingDialog().textContent).toContain('当前画布没有可用的便签、分组或箭头')
+  })
+})

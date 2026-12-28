@@ -9,6 +9,7 @@ import { useThreadClient } from '../camp-client'
 import { readErrorMessage } from '../error-message'
 import { useOptionalFilePreview } from '../file-preview-access'
 import { AgentMarkdown } from './AgentMarkdown'
+import { ArtifactAnnotation } from './ArtifactAnnotation'
 import { ArtifactPdfPreview } from './ArtifactPdfPreview'
 import { ArtifactPptxPreview } from './ArtifactPptxPreview'
 import type { ArtifactQuote } from './artifact-quote'
@@ -55,20 +56,17 @@ import { uiAttribute } from '../interface-language'
  * 只负责地址生命周期，字节仍然只来自 Core 的一次预览回执。
  */
 function useArtifactMediaUrl(media: ArtifactMedia | null, expectedKind: 'image' | 'video'): string | null {
-  const [url, setUrl] = useState<string | null>(null)
+  const [pair, setPair] = useState<{ media: ArtifactMedia; url: string } | null>(null)
   useEffect(() => {
     if (media === null || media.kind !== expectedKind) {
-      setUrl(null)
+      setPair(null)
       return
     }
     const objectUrl = URL.createObjectURL(new Blob([media.bytes as BlobPart], { type: media.mediaType }))
-    setUrl(objectUrl)
-    return () => {
-      setUrl(null)
-      URL.revokeObjectURL(objectUrl)
-    }
+    setPair({ media, url: objectUrl })
+    return () => { URL.revokeObjectURL(objectUrl) }
   }, [expectedKind, media])
-  return url
+  return media !== null && pair?.media === media && media.kind === expectedKind ? pair.url : null
 }
 
 /**
@@ -256,6 +254,7 @@ export function ArtifactView({ selection, onClose, onRefresh, fallbackFocus = nu
   const workspaceReference = html ? artifactWorkspaceReference(artifact.relativePath) : null
   // 网页成果默认进隔离的视觉预览；源码只在用户显式切换后显示，切回就重新挂 iframe。
   const [htmlView, setHtmlView] = useState<ArtifactHtmlView>('visual')
+  const [annotating, setAnnotating] = useState(false)
 
   // 触发浮层的那个元素：关闭后焦点必须回到它，找不到就交给浏览器默认处理。
   const opener = useRef<HTMLElement | null>(typeof document !== 'undefined' && document.activeElement instanceof HTMLElement ? document.activeElement : null)
@@ -302,7 +301,11 @@ export function ArtifactView({ selection, onClose, onRefresh, fallbackFocus = nu
     setHtmlView('visual')
     setExpanded(false)
     setActionNotice(null)
+    setAnnotating(false)
   }, [artifact.artifactId])
+  useEffect(() => {
+    setAnnotating(false)
+  }, [artifact.artifactId, artifact.relativePath, artifact.sha256, facts.version, facts.candidate?.candidateId])
   useEffect(() => {
     if (!comparing || previousArtifact === null) return
     let live = true
@@ -313,21 +316,18 @@ export function ArtifactView({ selection, onClose, onRefresh, fallbackFocus = nu
     return () => { live = false }
   }, [client, missionId, previousArtifact, comparing])
 
-  const [preview, setPreview] = useState<ArtifactPreviewState>({ status: 'reading' })
-  // 重试只递增票号：旧请求迟到时票号已变，结果直接丢弃。
+  // 预览回执按完整读取范围归属：同 ID 不同 SHA/版本或重试一换，旧回执立即失效。
   const [retry, setRetry] = useState(0)
-  const tickets = useRef(new Map<string, number>())
+  const readScope = useMemo(() => ({}), [client, missionId, artifact.artifactId, artifact.sha256, facts.version, retry])
+  const [loaded, setLoaded] = useState<{ scope: object; state: ArtifactPreviewState } | null>(null)
+  const preview: ArtifactPreviewState = loaded?.scope === readScope ? loaded.state : { status: 'reading' }
   useEffect(() => {
-    const ticket = (tickets.current.get(artifact.artifactId) ?? 0) + 1
-    tickets.current.set(artifact.artifactId, ticket)
     let live = true
-    setPreview({ status: 'reading' })
     void readArtifactPreview(client, missionId, artifact.artifactId).then(state => {
-      if (!live || tickets.current.get(artifact.artifactId) !== ticket) return
-      setPreview(state)
+      if (live) setLoaded({ scope: readScope, state })
     })
     return () => { live = false }
-  }, [client, missionId, artifact.artifactId, retry])
+  }, [client, missionId, artifact.artifactId, readScope])
 
   // Keep unknown writes under their original immutable intent. Reopening the same
   // artifact restores that intent instead of creating another acceptance command.
@@ -416,6 +416,18 @@ export function ArtifactView({ selection, onClose, onRefresh, fallbackFocus = nu
   const [lightboxOpen, setLightboxOpen] = useState(false)
   const imageButton = useRef<HTMLButtonElement>(null)
   useEffect(() => { if (imageUrl === null) setLightboxOpen(false) }, [imageUrl])
+  // 只有真实静态图片进入首批精确区域批注；HTML 不把外框当元素坐标，保持原预览与选文引用。
+  const imageReady = preview.status === 'media' && preview.media.kind === 'image' && imageUrl !== null
+  const quoteVersion = typeof facts.version === 'number' && Number.isSafeInteger(facts.version) && facts.version >= 1 ? facts.version : null
+  const canAnnotate = typeof onQuote === 'function' && contextAvailable && imageReady && quoteVersion !== null
+  useEffect(() => {
+    if (!canAnnotate) setAnnotating(false)
+  }, [canAnnotate])
+  const emitAnnotationQuote = (quote: ArtifactQuote): void => {
+    if (typeof onQuote !== 'function') return
+    onQuote(quote)
+    setAnnotating(false)
+  }
 
   const toggleCriterion = (criterionId: string): void => {
     if (draft !== null) saveDraft({ ...draft, satisfied: draft.satisfied.includes(criterionId)
@@ -523,13 +535,20 @@ export function ArtifactView({ selection, onClose, onRefresh, fallbackFocus = nu
                 // 字节已经解码，但 object URL 还没就绪：这是短暂的过渡态，不是「没有图」。
                 ? <div className="ln-artifact-state" data-state="reading" role="status">{uiAttribute("正在准备图片…")}</div>
                 : <div className="ln-artifact-media" data-media={preview.media.mediaType}>
-                    <button
-                      ref={imageButton} type="button" className="ln-artifact-image-button"
-                      title={uiAttribute("放大查看")} aria-label={uiAttribute("放大查看 {0} · 按 Esc 关闭", fileName)}
-                      onClick={() => setLightboxOpen(true)}
-                    >
-                      <img className="ln-artifact-image" src={imageUrl} alt={fileName}/>
-                    </button>
+                    <div className="ln-artifact-ann-surface">
+                      <button
+                        ref={imageButton} type="button" className="ln-artifact-image-button"
+                        title={uiAttribute("放大查看")} aria-label={uiAttribute("放大查看 {0} · 按 Esc 关闭", fileName)}
+                        onClick={() => { if (!annotating) setLightboxOpen(true) }}
+                      >
+                        <img className="ln-artifact-image" src={imageUrl} alt={fileName}/>
+                      </button>
+                      {canAnnotate && annotating && quoteVersion !== null && <ArtifactAnnotation
+                        key={JSON.stringify([missionId, artifact.artifactId, artifact.sha256, quoteVersion, 'img'])}
+                        artifactId={artifact.artifactId} version={quoteVersion} sha256={artifact.sha256} file={artifact.relativePath}
+                        onCancel={() => setAnnotating(false)} onQuote={emitAnnotationQuote}
+                      />}
+                    </div>
                     <p className="ln-artifact-image-hint">{preview.media.mediaType} {uiAttribute("· 点击图片放大")}</p>
                   </div>
           : markdown
@@ -573,6 +592,7 @@ export function ArtifactView({ selection, onClose, onRefresh, fallbackFocus = nu
           className="ln-artifact-dialog" data-expanded={expanded || undefined}
           aria-busy={pending}
           aria-describedby={undefined}
+          onEscapeKeyDown={event => { if (annotating) { event.preventDefault(); setAnnotating(false) } }}
           onCloseAutoFocus={event => {
             event.preventDefault()
             const target = opener.current?.isConnected ? opener.current : fallbackFocus
@@ -590,6 +610,13 @@ export function ArtifactView({ selection, onClose, onRefresh, fallbackFocus = nu
               {html && preview.status === 'ready' && <ArtifactHtmlViewSwitch mode={htmlView} onChange={next => {
                 setHtmlView(next); setTextSelection(null); setActionNotice(null)
               }}/>}
+              {canAnnotate && <button
+                type="button" className="ln-artifact-download" data-testid="artifact-annotate"
+                data-active={annotating ? 'true' : 'false'} aria-pressed={annotating}
+                title={annotating ? uiAttribute("退出批注") : uiAttribute("批注")}
+                aria-label={annotating ? uiAttribute("退出批注") : uiAttribute("批注")}
+                onClick={() => setAnnotating(value => !value)}
+              ><Icon name="pin" size={16}/><span>{annotating ? uiAttribute("退出批注") : uiAttribute("批注")}</span></button>}
               {preview.status === 'ready' &&
                 <button type="button" className="ln-artifact-download" aria-pressed={expanded}
                   title={expanded ? uiAttribute("还原面板") : uiAttribute("全屏查看")}
@@ -600,10 +627,18 @@ export function ArtifactView({ selection, onClose, onRefresh, fallbackFocus = nu
                   aria-label={textSelection ? uiAttribute("复制所选文字") : uiAttribute("复制全文")}
                   title={textSelection ? uiAttribute("复制所选文字") : uiAttribute("复制全文")}
                   onMouseDown={event => event.preventDefault()} onClick={() => { void copyText() }}><Icon name="copy" size={16}/></button>
-                {onQuote && textSelection && <button type="button" className="ln-artifact-download"
+                {onQuote && contextAvailable && preview.status === 'ready' && !comparing && (!html || htmlView === 'source')
+                  && quoteVersion !== null && textSelection && <button type="button" className="ln-artifact-download"
                   title={uiAttribute("引用所选文字")} aria-label={uiAttribute("引用所选文字")}
                   onMouseDown={event => event.preventDefault()} onClick={() => {
-                    onQuote({ artifactId: artifact.artifactId, version: facts.version ?? 1, kind: 'text', text: textSelection })
+                    const selection = window.getSelection()
+                    const version = quoteVersion
+                    if (!selection || selection.rangeCount !== 1 || selection.isCollapsed
+                      || !documentText.current?.contains(selection.getRangeAt(0).commonAncestorContainer)
+                      || version === null) return
+                    const text = selection.getRangeAt(0).toString()
+                    if (!text.trim()) return
+                    onQuote({ artifactId: artifact.artifactId, version, kind: 'text', text })
                     setTextSelection(null)
                   }}><Icon name="quote" size={16}/><span>{uiAttribute("引用")}</span></button>}
               </>}

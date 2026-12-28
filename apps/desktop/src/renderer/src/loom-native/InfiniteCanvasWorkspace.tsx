@@ -1,5 +1,7 @@
 import {
+  lazy,
   memo,
+  Suspense,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -94,6 +96,8 @@ import {
   type CanvasSide,
   type CanvasViewport
 } from './infinite-canvas-model'
+
+const CanvasTeaching = lazy(() => import('./CanvasTeaching').then(module => ({ default: module.CanvasTeaching })))
 
 export type InfiniteCanvasTheme = 'day' | 'night'
 
@@ -280,9 +284,11 @@ export function InfiniteCanvasWorkspace({ environment, theme }: InfiniteCanvasWo
   const [renameDraft, setRenameDraft] = useState('')
   const [deleteBoardOpen, setDeleteBoardOpen] = useState(false)
   const [aiOpen, setAiOpen] = useState(false)
+  const [teachingOpen, setTeachingOpen] = useState(false)
+  const [teachingSelection, setTeachingSelection] = useState<string[]>([])
   const [referenceCard, setReferenceCard] = useState<CanvasImageCard | null>(null)
   const [previewCard, setPreviewCard] = useState<CanvasImageCard | null>(null)
-  const overlayOpen = renameOpen || deleteBoardOpen || aiOpen || previewCard !== null
+  const overlayOpen = renameOpen || deleteBoardOpen || aiOpen || teachingOpen || previewCard !== null
   const overlayOpenRef = useRef(overlayOpen)
   overlayOpenRef.current = overlayOpen
 
@@ -559,6 +565,7 @@ export function InfiniteCanvasWorkspace({ environment, theme }: InfiniteCanvasWo
     setSelectedCardId(null)
     setSelectedArrowId(null)
     setRenameOpen(false)
+    setTeachingOpen(false)
     scheduleSave()
   }, [paintViewport, scheduleSave])
 
@@ -575,6 +582,7 @@ export function InfiniteCanvasWorkspace({ environment, theme }: InfiniteCanvasWo
     paintViewport()
     setSelectedCardId(null)
     setSelectedArrowId(null)
+    setTeachingOpen(false)
     scheduleSave()
   }, [paintViewport, scheduleSave])
 
@@ -603,6 +611,7 @@ export function InfiniteCanvasWorkspace({ environment, theme }: InfiniteCanvasWo
     viewportRef.current = sanitizeViewport(nextBoard.viewport)
     paintViewport()
     setDeleteBoardOpen(false)
+    setTeachingOpen(false)
     setSelectedCardId(null)
     setSelectedArrowId(null)
     scheduleSave()
@@ -1198,6 +1207,7 @@ export function InfiniteCanvasWorkspace({ environment, theme }: InfiniteCanvasWo
         paintViewport()
         setSelectedCardId(null)
         setSelectedArrowId(null)
+        setTeachingOpen(false)
         setNotice({
           tone: merged.added < imported.boards.length ? 'error' : 'info',
           text: merged.added < imported.boards.length
@@ -1212,6 +1222,14 @@ export function InfiniteCanvasWorkspace({ environment, theme }: InfiniteCanvasWo
       }
     }).catch(() => setNotice({ tone: 'error', text: tRef.current('画板文件无法读取。') }))
   }
+
+  const openTeaching = useCallback(() => {
+    const ids: string[] = []
+    if (selectedCardId) ids.push(`card:${selectedCardId}`)
+    if (selectedArrowId) ids.push(`arrow:${selectedArrowId}`)
+    setTeachingSelection(ids)
+    setTeachingOpen(true)
+  }, [selectedArrowId, selectedCardId])
 
   const selectedArrow = board.arrows.find(arrow => arrow.id === selectedArrowId) ?? null
   const cardById = useMemo(() => new Map(board.cards.map(card => [card.id, card])), [board.cards])
@@ -1446,6 +1464,9 @@ export function InfiniteCanvasWorkspace({ environment, theme }: InfiniteCanvasWo
           <button type="button" className="ln-canvas-tool" onClick={fitAll} aria-label={t('适应全图')}>
             <Icon name="expand" size={15} /><span className="ln-canvas-tool-label">{t('适应全图')}</span>
           </button>
+          <button type="button" className="ln-canvas-tool" onClick={openTeaching} aria-label={t('技能教学')}>
+            <Icon name="bulb" size={16} /><span className="ln-canvas-tool-label">{t('教学')}</span>
+          </button>
           <span className="ln-canvas-dock-divider" aria-hidden="true" />
           <button type="button" className="ln-canvas-tool" onClick={exportPng} disabled={exporting} aria-label={t('下载高清 PNG')}>
             <Icon name="download" size={15} /><span className="ln-canvas-tool-label">PNG</span>
@@ -1491,6 +1512,19 @@ export function InfiniteCanvasWorkspace({ environment, theme }: InfiniteCanvasWo
           </footer>
         </form>
       </SurfaceDialog>
+
+      {teachingOpen && (
+        <Suspense fallback={null}>
+          <CanvasTeaching
+            key={board.id}
+            open
+            theme={theme}
+            board={board}
+            initialSelectedIds={teachingSelection}
+            onClose={() => setTeachingOpen(false)}
+          />
+        </Suspense>
+      )}
 
       {previewCard && (
         <SurfaceDialog
