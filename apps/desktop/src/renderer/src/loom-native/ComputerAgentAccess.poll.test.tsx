@@ -43,11 +43,12 @@ describe('computer approval polling', () => {
     const here = { approvalId: 'one', assistantId: 'solo', grantId: 'g', nodeId: 'node-a', digest: 'd'.repeat(64),
       tool: 'computer.input', summary: '本机操作', status: 'pending', x: 12, y: 17 }
     const elsewhere = { ...here, approvalId: 'two', grantId: 'other', nodeId: 'node-b', summary: '其他设备', x: 90 }
-    const result = { items: [elsewhere, here, here, { ...here, approvalId: 'three', assistantId: 'another' }] }
+    const local = { ...here, approvalId: 'local', grantId: 'desk', nodeId: null, summary: '本地屏幕' }
+    const result = { items: [elsewhere, here, here, local, { ...here, approvalId: 'three', assistantId: 'another' }] }
     let finish!: (value: typeof result) => void
     const approvalsList = vi.fn().mockResolvedValueOnce(result).mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
     const decideApproval = vi.fn().mockResolvedValue({ approvalId: 'one', status: 'denied' })
-    const port = { approvalsList, decideApproval, list: async () => ({ grants: [grant],
+    const port = { approvalsList, decideApproval, list: async () => ({ grants: [grant, { ...grant, grantId: 'desk', nodeId: null }],
       limits: { configured: true, runtimes: ['pi'], piEnabled: true } }) } as unknown as ComputerAgentPort
     const onTarget = vi.fn()
     const show = async (deviceId: string, nodeId?: string) => act(async () => {
@@ -55,11 +56,15 @@ describe('computer approval polling', () => {
         device={{ ...device, deviceId }} nodeId={nodeId} onTarget={onTarget} theme="day"/></ThreadClientProvider>)
     })
     await show('screen', 'node-a')
-    expect(host.querySelectorAll('.ln-approval-request')).toHaveLength(2)
+    expect(host.querySelectorAll('.ln-approval-request')).toHaveLength(3)
     expect(onTarget).toHaveBeenLastCalledWith(here)
     await show('screen', 'node-b')
     expect(onTarget).toHaveBeenLastCalledWith(null)
     await show('different', 'node-a')
+    expect(onTarget).toHaveBeenLastCalledWith(null)
+    await show('screen')
+    expect(onTarget).toHaveBeenLastCalledWith(local)
+    await show('builtin:desktop')
     expect(onTarget).toHaveBeenLastCalledWith(null)
     await show('screen', 'node-a')
     expect(onTarget).toHaveBeenLastCalledWith(here)
