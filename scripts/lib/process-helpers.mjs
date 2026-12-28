@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process'
 // Resolves only when the command exits 0; stderr is carried in the rejection.
 export async function run(command, args, cwd) {
   await new Promise((resolveRun, rejectRun) => {
-    const child = spawn(command, args, { cwd, stdio: ['ignore', 'pipe', 'pipe'] })
+    const child = spawn(command, args, { cwd, stdio: ['ignore', 'ignore', 'pipe'] })
     const stderr = []
     child.stderr.on('data', (chunk) => stderr.push(String(chunk)))
     child.once('error', rejectRun)
