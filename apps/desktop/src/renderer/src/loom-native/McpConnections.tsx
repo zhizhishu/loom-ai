@@ -208,11 +208,34 @@ export function McpConnections({ client, theme, onChanged, onDirty }: {
     finally { setBusy(false) }
   }
   const term = query.trim().toLocaleLowerCase()
-  const visibleRows = read?.status === 'ready' ? read.connections.filter(row => !term || row.name.toLocaleLowerCase().includes(term)) : []
+  const readyRead = read?.status === 'ready' ? read : null
+  const connections = readyRead?.connections ?? []
+  const enabledCount = connections.filter(row => row.enabled).length
+  const hostCount = connections.filter(row => row.executionLocation === 'host').length
+  const nodeCount = connections.filter(row => row.executionLocation === 'node').length
+  const issueCount = connections.reduce((total, row) => total + row.configurationIssues.length, 0)
+    + (readyRead?.fileIssue ? 1 : 0) + (readyRead?.permissionIssue ? 1 : 0)
+  const visibleRows = readyRead ? connections.filter(row => !term || row.name.toLocaleLowerCase().includes(term)) : []
   return <section className="ln-mcp-connections" aria-label={t('MCP 连接管理')}>
     <ExternalMcpSettingsCard client={client}/>
     <div className="ln-panel-title">
-      <div><h3>{t('MCP 连接')}</h3><small>{t('LOOM 保管连接和密钥，保存后浏览器不再显示密钥原文')}</small></div>
+      <div>
+        <h3>{t('MCP 连接')}</h3>
+        <div className="ln-mcp-badges" data-testid="mcp-connection-summary"
+          data-enabled-count={enabledCount} data-disabled-count={connections.length - enabledCount}
+          data-host-count={hostCount} data-node-count={nodeCount} data-issue-count={issueCount}>
+          <span>{t('外部工具')}</span>
+          <span>{t('范围')} · {t('所有者')}</span>
+          {readyRead
+            ? <>
+              <span>{t('当前主机')} · {t('云端主机')} {hostCount} · {t('本机与设备')} {nodeCount}</span>
+              <span>{t('已启用')} {enabledCount} · {t('已停用')} {connections.length - enabledCount}</span>
+              {issueCount > 0 && <span>{t('问题数')} {issueCount}</span>}
+            </>
+            : <span>{reading ? t('正在读取连接…') : read?.status === 'error' ? t('读取失败') : t('尚未配置')}</span>}
+        </div>
+        <small>{t('LOOM 保管连接和密钥，保存后浏览器不再显示密钥原文')}</small>
+      </div>
       <button type="button" className="ln-action" disabled={reading || busy} onClick={() => { setError(''); setNotice(''); void load() }}>{reading ? t('正在读取连接…') : t('重新读取')}</button>
       {read?.status === 'ready' && read.connections.length > 0 && !creating &&
         <button type="button" className="ln-action" disabled={busy || read.permissionIssue || Boolean(read.fileIssue)}
@@ -221,7 +244,10 @@ export function McpConnections({ client, theme, onChanged, onDirty }: {
     {error && <FormMessage error>{error}</FormMessage>}{notice && <FormMessage>{notice}</FormMessage>}
     {!read ? <p className="ln-inspector-empty">{t('正在读取连接…')}</p> : read.status === 'error' ? <FormMessage error>{read.message}</FormMessage> : <>
       {read.fileIssue && <FormMessage error>{read.fileIssue.message}</FormMessage>}
-      {read.permissionIssue && <FormMessage error>{t('请在运行 LOOM 的电脑上检查 mcp.json 的访问权限')}</FormMessage>}
+      {read.permissionIssue && <>
+        <FormMessage error>{t('请在运行 LOOM 的电脑上检查 mcp.json 的访问权限')}</FormMessage>
+        <p className="ln-native-help">{t('MCP 配置的访问权限过宽。')} {t('新执行可能无法使用外部 MCP；修复只收紧文件权限，不改配置内容。')} {t('请到设置 › 数据与诊断修复权限')}</p>
+      </>}
       {creating && <form className="ln-native-create" onSubmit={event => { event.preventDefault(); void create() }}>
         <label className="ln-field"><span>{t('连接名称')}</span><input value={name} onChange={event => setName(event.target.value)} disabled={busy} maxLength={64} autoComplete="off" aria-label={t('MCP 连接名称')} placeholder={t('例如：design-tools')}/></label>
         <label className="ln-field"><span>{t('连接方式')}</span><ChoiceMenu theme={theme} label={t('MCP 连接方式')} value={transport} disabled={busy} choices={[{ value:'http',label:t('HTTP 服务'),description:t('用服务地址连接') },{ value:'stdio',label:t('命令行程序'),description:t('用命令启动服务') }]} onChange={value => { if (value !== transport) { setTransport(value as 'http' | 'stdio'); setEndpoint(''); setArgs(''); setPairs([]) } }}/></label>

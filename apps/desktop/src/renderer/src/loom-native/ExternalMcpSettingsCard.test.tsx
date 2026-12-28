@@ -170,3 +170,69 @@ describe('personal portable memory settings', () => {
     expect(request.mock.calls.filter(([m]) => m === CLEAR)).toHaveLength(1)
   })
 })
+
+class HttpErrorFixture extends Error {
+  constructor(readonly status: number, readonly code: string, message?: string) { super(message) }
+}
+
+async function renderCard(request: Handle) {
+  const client = { request } as unknown as ThreadClient
+  await act(async () => { root.render(createElement(ExternalMcpSettingsCard, { client })) })
+}
+
+beforeEach(() => {
+  const view = window as unknown as { happyDOM?: { setURL?: (url: string) => void } }
+  view.happyDOM?.setURL?.('http://localhost:3000/')
+})
+
+describe('owner-only outward tools', () => {
+  it('does not offer token creation or copy commands when the Web token route returns 403 mcp_token_denied', async () => {
+    const request = vi.fn<Handle>(async method => {
+      if (method === 'mcp.external.tokens.create') throw new HttpErrorFixture(403, 'mcp_token_denied', '未获准管理外部令牌')
+      throw new Error('unexpected fixture method')
+    })
+    await renderCard(request)
+    expect(findButton('生成访问令牌')).toBeDefined()
+    await click('生成访问令牌')
+    expect(request.mock.calls).toEqual([['mcp.external.tokens.create', { name: 'CLI' }]])
+    expect(host.textContent).toContain('请用已登录的所有者网页管理外部令牌。')
+    expect(findButton('生成访问令牌')).toBeUndefined()
+    expect(host.querySelector('input[readonly]')).toBeNull()
+    expect(host.textContent).not.toContain('lom_')
+  })
+
+  it('hides the token panel when listing issued tokens returns 403 mcp_token_denied', async () => {
+    const request = vi.fn<Handle>(async method => {
+      if (method === 'mcp.external.tokens.list') throw new HttpErrorFixture(403, 'mcp_token_denied', '未获准管理外部令牌')
+      throw new Error('unexpected fixture method')
+    })
+    await renderCard(request)
+    const panel = Array.from(host.querySelectorAll('details')).find(d => d.querySelector('summary')?.textContent === '已签发的访问令牌')!
+    await act(async () => { panel.open = true; panel.dispatchEvent(new Event('toggle')) })
+    expect(request.mock.calls).toEqual([['mcp.external.tokens.list', {}]])
+    expect(host.textContent).toContain('请用已登录的所有者网页管理外部令牌。')
+    expect(findButton('生成访问令牌')).toBeUndefined()
+    expect(findButton('吊销')).toBeUndefined()
+  })
+
+  it('lets an owner create, hide and revoke a one-time token without listing personal history', async () => {
+    const token = 'lom_' + 'a'.repeat(64)
+    const request = vi.fn<Handle>(async method => {
+      if (method === 'mcp.external.tokens.create') return { token, entry: { id: 'token-1', name: 'CLI', createdAt: 1, lastUsed: null } }
+      if (method === 'mcp.external.tokens.revoke') return { revoked: true }
+      throw new Error('unexpected fixture method')
+    })
+    await renderCard(request)
+    await click('生成访问令牌')
+    expect(request.mock.calls).toEqual([['mcp.external.tokens.create', { name: 'CLI' }]])
+    expect(host.textContent).toContain(token)
+    expect(findButton('收起令牌')).toBeDefined()
+    await click('收起令牌')
+    expect(host.textContent).not.toContain(token)
+    expect(findButton('吊销')).toBeDefined()
+    await click('吊销')
+    expect(request.mock.calls.at(-1)).toEqual(['mcp.external.tokens.revoke', { id: 'token-1' }])
+    expect(findButton('吊销')).toBeUndefined()
+    expect(host.textContent).not.toContain(token)
+  })
+})

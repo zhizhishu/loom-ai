@@ -18,6 +18,14 @@ function isFailure(error: unknown, ...codes: string[]) {
   return ('code' in error && codes.includes(String(error.code))) ||
     ('message' in error && typeof error.message === 'string' && codes.includes(error.message))
 }
+/** Web's token route throws HttpRequestError(403, 'mcp_token_denied'); the Owner-only
+ *  Core routes throw 403 owner_only. Any 403 here is an Owner-scope denial, never a
+ *  reason to keep showing credential controls. */
+function isOwnerDenied(error: unknown) {
+  if (!error || typeof error !== 'object') return false
+  return ('status' in error && error.status === 403) ||
+    isFailure(error, 'owner_required', 'owner_only', 'mcp_token_denied')
+}
 const empty: Config = { enabled: false, endpointUrl: '', model: '', hasApiKey: false }
 
 export function ExternalMcpSettingsCard({ client }: { client: ThreadClient }) {
@@ -45,19 +53,25 @@ function Connection({ client }: { client: ThreadClient }) {
   const [key, setKey] = useState('')
   const [changes, setChanges] = useState<Change[] | null>(null)
   const [loaded, setLoaded] = useState(false)
+  const [ownerDenied, setOwnerDenied] = useState(false)
 
   const perform = async (action: () => Promise<void>) => {
     if (inFlight.current) return
     inFlight.current = true
     setBusy(true); setMessage('')
-    try { await action() } catch { setMessage(t('操作未完成，请重新打开此页核对结果。')) }
+    try { await action() } catch (error) {
+      if (isOwnerDenied(error)) {
+        setOwnerDenied(true); setSecret(null)
+        setMessage(t('请用已登录的所有者网页管理外部令牌。'))
+      } else setMessage(t('操作未完成，请重新打开此页核对结果。'))
+    }
     finally { inFlight.current = false; setBusy(false) }
   }
   const loadTokens = async () => {
     const r = await client.request<{ tokens: Entry[]; origin: string }>('mcp.external.tokens.list', {})
     const url = new URL(r.origin)
     if (!Array.isArray(r.tokens) || !['http:', 'https:'].includes(url.protocol) || url.origin !== window.location.origin || url.username || url.password) throw new Error()
-    setEntries(r.tokens)
+    setEntries(r.tokens); setOwnerDenied(false)
   }
   const toggleTokens = (next: boolean) => {
     setTokensOpen(next)
@@ -66,11 +80,13 @@ function Connection({ client }: { client: ThreadClient }) {
   const create = () => perform(async () => {
     const r = await client.request<{ token: string; entry: Entry }>('mcp.external.tokens.create', { name: name.trim() || 'CLI' })
     if (!r.token?.startsWith('lom_') || !r.entry?.id) throw new Error()
+    setOwnerDenied(false)
     setSecret({ id: r.entry.id, value: r.token }); setEntries(v => [...(v ?? []), r.entry]); setTokensOpen(true); setName('')
   })
   const revoke = (id: string) => perform(async () => {
     const r = await client.request<{ revoked: boolean }>('mcp.external.tokens.revoke', { id })
     if (!r.revoked) throw new Error()
+    setOwnerDenied(false)
     setEntries(v => (v ?? []).filter(row => row.id !== id)); setSecret(v => v?.id === id ? null : v)
   })
   const copy = (value: string) => perform(async () => { await navigator.clipboard.writeText(value); setMessage(t('已复制')) })
@@ -85,7 +101,7 @@ function Connection({ client }: { client: ThreadClient }) {
     setChanges(log)
   }
   const acceptConfig = (value: Config) => {
-    configReply(value); setConfig(value); setSaved(value); setKey(''); setLoaded(true)
+    configReply(value); setConfig(value); setSaved(value); setKey(''); setLoaded(true); setOwnerDenied(false)
   }
   const refreshAdvanced = async () => {
     // Read the Owner-only configuration before requesting any personal history.
@@ -142,10 +158,16 @@ function Connection({ client }: { client: ThreadClient }) {
     try { await refreshLog(); setMessage(t('已清空撤销历史。')) }
     catch { setMessage(t('撤销历史已清空，但未能刷新列表。请重新读取记录。')) }
   })
-  return <section aria-label={t('外部终端接入')} className="ln-room-content">
+  return <section aria-label={t('外部终端接入')} className="ln-room-content" data-mcp-direction="outward">
     <h3>{t('从外部终端接入 LOOM')} <code>/api/mcp</code></h3>
+    <div className="ln-mcp-badges" data-testid="mcp-outward-summary">
+      <span>{t('当前主机')} · {web ? origin : t('本机')}</span>
+      <span>{t('范围')} · {t('所有者')}</span>
+    </div>
     <p>{t('在 Claude Code 或 Codex 里查记忆、交付文档。令牌拥有你的所有者权限，只交给信任的终端。')}</p>
-    {!web ? <p>{t('请用已登录的所有者网页管理外部令牌。')}</p> : <>
+    {!web ? <p>{t('请用已登录的所有者网页管理外部令牌。')}</p>
+      : ownerDenied ? <p role="alert">{t('请用已登录的所有者网页管理外部令牌。')}</p>
+      : <>
       <label className="ln-field"><span>{t('终端名称')}</span><input value={name} maxLength={80} placeholder="CLI" onChange={e => setName(e.target.value)}/></label>
       <button type="button" className="ln-action is-primary" disabled={busy} onClick={() => void create()}>{t('生成访问令牌')}</button>
       {secret && <div><p>{t('只显示这一次。复制后请收起。')}</p>
