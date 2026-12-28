@@ -92,9 +92,9 @@ describe('built-in desktop and inspector',()=>{
     const { button, socket } = await openDesktop()
     const canvas = element.querySelector('canvas')!
     vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 100, 80))
-    const send = (type: string, pointerId: number, x: number) => canvas.dispatchEvent(new PointerEvent(type, {
+    const send = (type: string, pointerId: number, x: number, buttons = type === 'pointerup' ? 0 : 1) => canvas.dispatchEvent(new PointerEvent(type, {
       pointerId, pointerType: pointerId === 7 ? 'pen' : 'touch', isPrimary: true,
-      clientX: x, clientY: 12, button: 0, buttons: type === 'pointerup' ? 0 : 1
+      clientX: x, clientY: 12, button: 0, buttons
     }))
     const packets = () => socket.send.mock.calls.map(([data]) => [...new Uint8Array(data)]).filter(b => b[0] === 5)
     send('pointerdown', 7, 5)
@@ -111,6 +111,11 @@ describe('built-in desktop and inspector',()=>{
     send('lostpointercapture', 8, 21)
     send('pointercancel', 8, 21)
     expect(packets().slice(3)).toEqual([[5,1,0,21,0,12],[5,0,0,21,0,12]])
+    send('pointerdown', 7, 24)
+    send('pointermove', 7, 27, 0)
+    send('pointerdown', 8, 29)
+    send('pointerup', 8, 31)
+    expect(packets().slice(5)).toEqual([[5,1,0,24,0,12],[5,0,0,27,0,12],[5,1,0,29,0,12],[5,0,0,31,0,12]])
   })
   it('keeps the reading position while zooming and does not pan or send input when taking over',async()=>{
     const { button, socket } = await openDesktop()

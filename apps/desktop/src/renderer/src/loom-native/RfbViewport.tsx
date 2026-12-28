@@ -321,15 +321,18 @@ export function RfbViewport({ port, canControl, onDisconnect }: {
       activePointer = e.pointerId; el.setPointerCapture?.(e.pointerId); el.focus({ preventScroll: true })
       mask = buttonMask(e.buttons); pointer(mask); e.preventDefault()
     }
+    const syncButtons = (buttons: number) => {
+      // Never infer a press from a button that went down before the viewport acquired input.
+      mask &= buttonMask(buttons); pointer(mask)
+      if (!mask) activePointer = null
+    }
     const move = (e: PointerEvent) => {
       if (!owner.current || !e.isPrimary || (activePointer !== null && activePointer !== e.pointerId) || !update(e)) return
-      // Never infer a press from a button that went down before the viewport acquired input.
-      mask &= buttonMask(e.buttons); pointer(mask)
+      syncButtons(e.buttons)
     }
     const up = (e: PointerEvent) => {
       if (!owner.current || activePointer !== e.pointerId) return
-      update(e); mask &= buttonMask(e.buttons); pointer(mask)
-      if (!mask) activePointer = null
+      update(e); syncButtons(e.buttons)
     }
     const cancel = (e: PointerEvent) => {
       if (activePointer !== e.pointerId) return
