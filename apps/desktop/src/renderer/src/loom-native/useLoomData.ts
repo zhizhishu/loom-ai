@@ -555,8 +555,7 @@ export function useLoomData(environment: BusinessEnvironment): LoomData {
   const listGeneration = useRef(0)
   const workCache = useRef(new WorkBundleCache())
   const snapshotGeneration = useRef(0)
-  const reloadSnapshotReads = useRef(new Map<string, { promise: Promise<ThreadSnapshot>; requestId: number }>())
-  const reloadRequestId = useRef(0)
+  const reloadSnapshotReads = useRef(new Map<string, Promise<ThreadSnapshot>>())
   const selectionGeneration = useRef(0)
   // An explicit open/select survives background navigation refreshes.
   const requestedThread = useRef<string | null>(null)
@@ -716,9 +715,8 @@ export function useLoomData(environment: BusinessEnvironment): LoomData {
     bootstrapDone.current = true
     const generation = ++listGeneration.current
     const ticket = ++snapshotGeneration.current
-    const requestId = ++reloadRequestId.current
     const snapshotRead = readLoomThreadSnapshot(client, threadId)
-    reloadSnapshotReads.current.set(threadId, { promise: snapshotRead, requestId })
+    reloadSnapshotReads.current.set(threadId, snapshotRead)
     try {
       const nextSnapshot = await snapshotRead
       const [nextAgents, navigation, nextMissions] = await Promise.all([
@@ -763,7 +761,7 @@ export function useLoomData(environment: BusinessEnvironment): LoomData {
     } finally {
       // Keep the snapshot promise available for queued supplements until this
       // reload finishes; an older request never removes a newer thread read.
-      if (reloadSnapshotReads.current.get(threadId)?.requestId === requestId) reloadSnapshotReads.current.delete(threadId)
+      if (reloadSnapshotReads.current.get(threadId) === snapshotRead) reloadSnapshotReads.current.delete(threadId)
     }
   }, [client, commit])
 
@@ -873,9 +871,24 @@ export function useLoomData(environment: BusinessEnvironment): LoomData {
       if (frozenTargets) {
         steerSnapshot = sameThread(live.current.snapshot)
       } else if (target?.freshSteer) {
-        const reloadRead = reloadSnapshotReads.current.get(threadId)
-        steerSnapshot = reloadRead ? sameThread(await reloadRead.promise.catch(() => null)) : null
-        steerSnapshot = steerSnapshot ?? sameThread(live.current.snapshot)
+        // Reuse the active reload, following a replacement once. Never infer a target from
+        // a superseded read or let a stream-only render hide a newer authoritative reply.
+        const start = toolEvidenceRevision(sameThread(live.current.snapshot))
+        let pending = reloadSnapshotReads.current.get(threadId)
+        for (let attempt = 0; pending && attempt < 2; attempt++) {
+          const read = sameThread(await pending.catch(() => null))
+          const latest = reloadSnapshotReads.current.get(threadId)
+          if (!latest || latest === pending) {
+            steerSnapshot = read
+            break
+          }
+          pending = latest
+        }
+        const committed = sameThread(live.current.snapshot)
+        if (committed && (!steerSnapshot || committed.throughGlobalSequence > steerSnapshot.throughGlobalSequence
+          || (committed.throughGlobalSequence === steerSnapshot.throughGlobalSequence && toolEvidenceRevision(committed) !== start))) {
+          steerSnapshot = committed
+        }
         if (!steerSnapshot) steerSnapshot = sameThread(await readLoomThreadSnapshot(client, threadId).catch(() => null))
       } else {
         steerSnapshot = sameThread(live.current.snapshot)

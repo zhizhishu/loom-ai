@@ -579,4 +579,182 @@ describe('useLoomData lifecycle', () => {
     expect(mounted.renders()).toBe(renders)
     await mounted.unmount()
   })
+
+  it('keeps the newer same-thread reload reusable when an older overlapping read settles first', async () => {
+    const { h, mounted } = await boot()
+    service.sendThreadMessage.mockResolvedValue({ threadMessageId: 'msg-3' })
+    const queuedRun = {
+      id: 'run-queued', agentId: 'a1', status: 'queued', canSteer: true, executionEpoch: 0, cancelRequestedAt: null
+    }
+
+    let older!: Promise<void>
+    await act(async () => { older = mounted.data().openConversation('thread-a') })
+    await settle()
+    const olderRead = h.opens.at(-1)
+    expect(olderRead?.threadId).toBe('thread-a')
+
+    let newer!: Promise<void>
+    await act(async () => { newer = mounted.data().openConversation('thread-a') })
+    await settle()
+    const newerRead = h.opens.at(-1)
+    expect(newerRead?.threadId).toBe('thread-a')
+    expect(newerRead).not.toBe(olderRead)
+
+    // The older reload finishes first: its finally cleanup must not erase the newer in-flight read.
+    await resolveOpen(olderRead, projectionPayload('thread-a', { throughGlobalSequence: 2 }))
+    await act(async () => { await older })
+    expect(mounted.data().snapshot?.throughGlobalSequence).toBe(1)
+
+    const opensBeforeSupplement = h.opens.length
+    service.sendThreadMessage.mockClear()
+    let supplement!: Promise<unknown>
+    await act(async () => {
+      supplement = mounted.data().send('再补充', [], undefined, undefined, {
+        itemId: 'thread-a', threadId: 'thread-a', agentId: 'a1', freshSteer: true
+      })
+    })
+    await settle()
+    // The queued send is waiting on the still-registered newer reload, not issuing a fresh read.
+    expect(h.opens.length).toBe(opensBeforeSupplement)
+    expect(service.sendThreadMessage).not.toHaveBeenCalled()
+
+    await resolveOpen(newerRead, projectionPayload('thread-a', { agentRuns: [queuedRun], throughGlobalSequence: 4 }))
+    await act(async () => { await supplement })
+    await settle()
+    // A's older snapshot never replaced the newer read's snapshot or its steer evidence.
+    expect(mounted.data().snapshot?.throughGlobalSequence).toBe(4)
+    expect(service.sendThreadMessage).toHaveBeenCalledWith(h.client, expect.objectContaining({
+      threadId: 'thread-a', text: '再补充',
+      recipients: expect.objectContaining({ steerTargets: [{ agentRunId: 'run-queued', executionEpoch: 0 }] })
+    }))
+
+    const after = h.opens.at(-1)
+    if (after && !after.settled) await resolveOpen(after, projectionPayload('thread-a', { throughGlobalSequence: 5 }))
+    await settle()
+    await act(async () => { await newer })
+    await mounted.unmount()
+  })
+
+  it('never lets a late older reload feed an old run to a queued freshSteer supplement', async () => {
+    const oldRun = {
+      id: 'run-queued', agentId: 'a1', status: 'queued', canSteer: true, executionEpoch: 0, cancelRequestedAt: null
+    }
+    const { h, mounted } = await boot(projectionPayload('thread-a', { agentRuns: [oldRun], throughGlobalSequence: 1 }))
+    service.sendThreadMessage.mockResolvedValue({ threadMessageId: 'msg-4' })
+
+    // A reload hangs while a queued supplement starts waiting on its snapshot promise.
+    let staleReload!: Promise<void>
+    await act(async () => { staleReload = mounted.data().openConversation('thread-a') })
+    await settle()
+    const staleRead = h.opens.at(-1)
+    expect(staleRead?.threadId).toBe('thread-a')
+
+    const prepared: ThreadSnapshot[] = []
+    let supplement!: Promise<unknown>
+    await act(async () => {
+      supplement = mounted.data().send('补充', [], undefined, undefined, {
+        itemId: 'thread-a', threadId: 'thread-a', agentId: 'a1', freshSteer: true,
+        onPrepared: snapshot => { if (snapshot) prepared.push(snapshot) }
+      })
+    })
+    await settle()
+    expect(service.sendThreadMessage).not.toHaveBeenCalled()
+    const opensBeforeNewer = h.opens.length
+
+    // B reload starts later and commits a newer execution epoch while A is still in flight.
+    let newerReload!: Promise<void>
+    await act(async () => { newerReload = mounted.data().openConversation('thread-a') })
+    await settle()
+    const newerRead = h.opens.at(-1)
+    expect(newerRead?.threadId).toBe('thread-a')
+    expect(newerRead).not.toBe(staleRead)
+    expect(h.opens.length).toBe(opensBeforeNewer + 1)
+    const newRun = { ...oldRun, executionEpoch: 1 }
+    await resolveOpen(newerRead, projectionPayload('thread-a', { agentRuns: [newRun], throughGlobalSequence: 5 }))
+    await act(async () => { await newerReload })
+    await settle()
+    expect(mounted.data().snapshot?.throughGlobalSequence).toBe(5)
+    expect(mounted.data().snapshot?.agentRuns.find(run => run.id === 'run-queued')?.executionEpoch).toBe(1)
+
+    // A resolves last with the old epoch: it neither overwrites B nor feeds the supplement.
+    await resolveOpen(staleRead, projectionPayload('thread-a', { agentRuns: [oldRun], throughGlobalSequence: 2 }))
+    await act(async () => { await staleReload })
+    await act(async () => { await supplement })
+    await settle()
+
+    expect(mounted.data().snapshot?.throughGlobalSequence).toBe(5)
+    expect(prepared).toHaveLength(1)
+    expect(prepared[0]?.thread.id).toBe('thread-a')
+    expect(prepared[0]?.agentRuns.find(run => run.id === 'run-queued')?.executionEpoch).toBe(1)
+    expect(service.sendThreadMessage).toHaveBeenCalledTimes(1)
+    const sent = service.sendThreadMessage.mock.calls[0]?.[1] as {
+      threadId?: string; text?: string; recipients?: { steerTargets?: unknown[] }
+    }
+    expect(sent.threadId).toBe('thread-a')
+    expect(sent.text).toBe('补充')
+    expect(sent.recipients?.steerTargets).toBeUndefined()
+
+    const after = h.opens.at(-1)
+    if (after && !after.settled) await resolveOpen(after, projectionPayload('thread-a', { agentRuns: [newRun], throughGlobalSequence: 6 }))
+    await settle()
+    await mounted.unmount()
+  })
+
+  it('uses the second in-flight reload rather than steering into a superseded read', async () => {
+    const { h, mounted } = await boot()
+    const staleRun = { id: 'retired', agentId: 'a1', status: 'queued', canSteer: true, executionEpoch: 0 }
+    const currentRun = { ...staleRun, id: 'current' }
+    let first!: Promise<void>, second!: Promise<void>, supplement!: Promise<unknown>
+    await act(async () => { first = mounted.data().openConversation('thread-a') })
+    const older = h.opens.at(-1)
+    await act(async () => {
+      supplement = mounted.data().send('补充', [], undefined, undefined, {
+        itemId: 'thread-a', threadId: 'thread-a', agentId: 'a1', freshSteer: true
+      })
+    })
+    await act(async () => { second = mounted.data().openConversation('thread-a') })
+    const newer = h.opens.at(-1)
+    expect(newer).not.toBe(older)
+    await resolveOpen(older, projectionPayload('thread-a', { agentRuns: [staleRun], throughGlobalSequence: 2 }))
+    await act(async () => { await first })
+    expect(service.sendThreadMessage).not.toHaveBeenCalled()
+    await resolveOpen(newer, projectionPayload('thread-a', { agentRuns: [currentRun], throughGlobalSequence: 3 }))
+    await act(async () => { await Promise.all([second, supplement]) })
+    expect(service.sendThreadMessage).toHaveBeenCalledExactlyOnceWith(h.client, expect.objectContaining({
+      threadId: 'thread-a', recipients: expect.objectContaining({ steerTargets: [{ agentRunId: 'current', executionEpoch: 0 }] })
+    }))
+    const after = h.opens.at(-1)
+    if (after && !after.settled) await resolveOpen(after, projectionPayload('thread-a', { throughGlobalSequence: 4 }))
+    await mounted.unmount()
+  })
+
+  it('never lets a late reload from the previous room overwrite the newly selected room', async () => {
+    const { h, mounted } = await boot()
+
+    let staleOpen!: Promise<void>
+    await act(async () => { staleOpen = mounted.data().openConversation('thread-a') })
+    await settle()
+    const staleRead = h.opens.at(-1)
+    expect(staleRead?.threadId).toBe('thread-a')
+
+    let selecting!: Promise<void>
+    await act(async () => { selecting = mounted.data().select(threadB) })
+    await settle()
+    const selectRead = h.opens.at(-1)
+    expect(selectRead?.threadId).toBe('thread-b')
+    expect(mounted.data().snapshot).toBeNull()
+    await resolveOpen(selectRead, projectionPayload('thread-b', { throughGlobalSequence: 9 }))
+    await act(async () => { await selecting })
+    expect(mounted.data().snapshot?.thread.id).toBe('thread-b')
+    expect(mounted.data().snapshot?.throughGlobalSequence).toBe(9)
+
+    // The old room's reload settles after the switch and must be dropped completely.
+    await resolveOpen(staleRead, projectionPayload('thread-a', { throughGlobalSequence: 2 }))
+    await act(async () => { await staleOpen })
+    await settle()
+    expect(mounted.data().selectedId).toBe('thread-b')
+    expect(mounted.data().snapshot?.thread.id).toBe('thread-b')
+    expect(mounted.data().snapshot?.throughGlobalSequence).toBe(9)
+    await mounted.unmount()
+  })
 })
