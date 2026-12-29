@@ -34,8 +34,6 @@ type DragState = {
   startX: number
   startY: number
   origin: ArtifactQuotePoint
-  current: ArtifactQuotePoint
-  box: ArtifactQuoteRegion | null
 }
 
 type Plane = {
@@ -338,9 +336,7 @@ export function ArtifactAnnotation({ artifactId, version, sha256, file, onQuote,
       pointerId: event.pointerId,
       startX: event.clientX,
       startY: event.clientY,
-      origin,
-      current: origin,
-      box: null
+      origin
     }
     setDragBox(null)
   }
@@ -352,14 +348,11 @@ export function ArtifactAnnotation({ artifactId, version, sha256, file, onQuote,
     const current = fresh()
     if (!current) return
     const point = pointOf(current, event.clientX, event.clientY)
-    drag.current = point
     if (Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) < ARTIFACT_ANNOTATION_DRAG_THRESHOLD) {
-      drag.box = null
       setDragBox(null)
       return
     }
     const box = annotationRegionFromPoints(drag.origin, point)
-    drag.box = box
     setDragBox(box)
   }
 

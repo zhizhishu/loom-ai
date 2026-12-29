@@ -209,6 +209,10 @@ describe('the switch and the frame are drawn without a renderer of their own', (
 
   it('runs scripts in an opaque origin and keeps the fixed CSP ahead of the archived page', () => {
     const html = renderToStaticMarkup(createElement(ArtifactHtmlFrame, { text: PAGE, fileName: 'report.html' }))
+    const iframeTag = /<iframe\b[^>]*data-testid="artifact-html-frame"[^>]*>/u.exec(html)?.[0] ?? ''
+    expect(iframeTag).toContain('data-testid="artifact-html-frame"')
+    expect(iframeTag).toContain('sandbox="allow-scripts"')
+    expect(iframeTag).not.toContain('allow-same-origin')
     expect(html).toContain('data-testid="artifact-html-frame"')
     // 只放行脚本：Canvas 能挂载，但没有 same-origin / 表单 / 弹窗 / 顶层跳转。
     expect(html).toContain('sandbox="allow-scripts"')
@@ -640,14 +644,15 @@ describe('HTML source view quotes the exact visible selection from its real Rang
     await act(async () => { pending[0]({ status: 'ready', text: REPEATED }) })
     await act(async () => {})
     // 迟到回执落定后默认仍是视觉预览，不会直接暴露源码引用。
-    expect(frame()).not.toBeNull()
+    const visualFrame = frame()
+    expect(visualFrame).not.toBeNull()
+    expect(visualFrame!.getAttribute('sandbox')).toBe('allow-scripts')
     expect(quoteButton()).toBeNull()
     await act(async () => { sourceButton()!.click() })
     const second = REPEATED.lastIndexOf('同一段')
     await selectSource(second, second + 3)
     expect(quoteButton()).not.toBeNull()
     expect(frame()).toBeNull()
-    expect(frame()?.getAttribute('sandbox') ?? 'allow-scripts').toBe('allow-scripts')
     expect(document.body.innerHTML).not.toContain('allow-same-origin')
     expect(onQuote).not.toHaveBeenCalled()
   })

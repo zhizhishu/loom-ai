@@ -187,6 +187,21 @@ describe('placing a pin or dragging a region produces one explicit element quote
     expect(editor()).toBeNull()
   })
 
+  it('quotes image-relative coordinates when the image is offset inside the overlay', async () => {
+    const { overlay, image, onQuote } = await mount()
+    setRect(overlay, box(0, 0, 200, 100))
+    setImageReady(image, true, box(50, 20, 100, 50))
+    await fire(image, new Event('load'))
+    await fire(overlay, pointer('pointerdown', { clientX: 75, clientY: 45 }))
+    await fire(overlay, pointer('pointerup', { clientX: 75, clientY: 45 }))
+    expectPinAt(37.5, 45)
+    await typeComment('偏移图片上的图钉')
+    await click(confirm())
+    expect(onQuote).toHaveBeenCalledWith(expect.objectContaining({
+      kind: 'element', selector: 'point:25,50', file: 'out/chart.png', anchor: { x: 25, y: 50 }
+    }))
+  })
+
   it('drags a normalized region and saves its box, center anchor and version', async () => {
     const { overlay, onQuote } = await mount()
     await fire(overlay, pointer('pointerdown', { clientX: 20, clientY: 20 }))
