@@ -392,15 +392,16 @@ describe('computer approval polling', () => {
     expect(onTarget).toHaveBeenLastCalledWith(null)
   })
 
-  it('revalidates approval and grant deadlines at click time, even before the next clock tick', async () => {
+  it.each(['approval', 'grant'])('revalidates the %s deadline on click before the next clock tick', async deadline => {
     const client = {} as ThreadClient
     const bounds = { x: 0, y: 0, width: 800, height: 600 }
     const now = Date.now()
     const device = { deviceId: 'screen', platform: 'linux', bounds }
     const grant = { assistantId: 'solo', deviceId: 'screen', nodeId: 'node-a', grantId: 'g',
-      serverId: null, scope: 'control', state: 'active', expiresAt: now + 60_000, validForSeconds: 60 }
+      serverId: null, scope: 'control', state: 'active', expiresAt: now + (deadline === 'grant' ? 500 : 60_000), validForSeconds: 60 }
     const approval = { approvalId: 'pa', assistantId: 'solo', grantId: 'g', nodeId: 'node-a', digest: 'a'.repeat(64),
-      tool: 'computer.input', summary: '即将过期操作', status: 'pending', createdAt: now, expiresAt: now + 500 }
+      tool: 'computer.input', summary: '即将过期操作', status: 'pending', createdAt: now,
+      expiresAt: now + (deadline === 'approval' ? 500 : 60_000) }
     const decideApproval = vi.fn().mockResolvedValue({ approvalId: 'pa', status: 'approved' })
     const port = { approvalsList: vi.fn(async () => ({ items: [approval] })), decideApproval,
       list: vi.fn(async () => ({ grants: [grant], limits: { configured: true, runtimes: ['pi'], piEnabled: true } })) } as unknown as ComputerAgentPort
@@ -412,7 +413,7 @@ describe('computer approval polling', () => {
     await act(async () => { await flushPromises() })
     expect(host.querySelectorAll('.ln-approval-request')).toHaveLength(1)
     expect(onTarget).toHaveBeenLastCalledWith(approval)
-    // 600ms passes: the approval is expired, but the 1s render clock has not ticked yet,
+    // After 600ms one deadline has expired, but the 1s render clock has not ticked yet,
     // so the card is still on screen. Clicking it must revalidate and send nothing.
     await act(async () => { vi.advanceTimersByTime(600) })
     const allow = [...host.querySelectorAll<HTMLButtonElement>('.ln-approval-request button')].find(button => button.textContent === '允许这一步')!

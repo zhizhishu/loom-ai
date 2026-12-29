@@ -179,6 +179,14 @@ describe('approval card decisions', () => {
     click(button('24 小时内允许「写入文件」'))
     expect(grant.mock.calls).toEqual([[a, 'session'], [a, '24h']])
     expect(batch).not.toHaveBeenCalled()
+
+    click(more)
+    click(button('同意当前全部「写入文件」(2 项)'))
+    click(more)
+    click(button('拒绝当前全部「写入文件」(2 项)'))
+    expect(batch.mock.calls).toEqual([['approve', 'file_write'], ['reject', 'file_write']])
+    expect(grant).toHaveBeenCalledTimes(2)
+    expect(resolve).toHaveBeenCalledTimes(2)
   })
 
   it('keeps grant access when the queue clears and never adds a second modal', () => {

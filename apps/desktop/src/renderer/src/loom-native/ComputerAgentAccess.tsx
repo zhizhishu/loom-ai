@@ -272,8 +272,7 @@ export function ComputerAgentAccess({ port, client, agent, device, nodeId, onTar
     finally { if (run === lifecycle.current) setBusy(false) }
   }
   const decide = async (item: ComputerAgentApproval, decision: 'approve' | 'deny', scope: 'once' | 'run') => {
-    if (!port?.decideApproval || busy || !agent || item.assistantId !== agent.agentId || item.status !== 'pending'
-      || !matchesHere(item, Date.now())) return
+    if (!port?.decideApproval || busy || !agent || item.status !== 'pending' || !matchesHere(item, Date.now())) return
     const run = lifecycle.current
     setBusy(true); setError('')
     try {

@@ -235,7 +235,10 @@ describe('owner-only outward tools', () => {
     expect(Array.from(host.querySelectorAll('input')).some(input => input.value.includes(token))).toBe(false)
     expect(findButton('吊销')).toBeDefined()
     await click('吊销')
-    expect(request.mock.calls.at(-1)).toEqual(['mcp.external.tokens.revoke', { id: 'token-1' }])
+    expect(request.mock.calls).toEqual([
+      ['mcp.external.tokens.create', { name: 'CLI' }],
+      ['mcp.external.tokens.revoke', { id: 'token-1' }]
+    ])
     expect(findButton('吊销')).toBeUndefined()
     expect(host.textContent).not.toContain(token)
     expect(Array.from(host.querySelectorAll('input')).some(input => input.value.includes(token))).toBe(false)
