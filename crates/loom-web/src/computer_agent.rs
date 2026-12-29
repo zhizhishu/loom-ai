@@ -2083,10 +2083,12 @@ impl AgentGrants {
             // The tenant is part of the identity: one tenant's standing grant never blocks
             // another tenant's grant for the same assistant id on the same device id, because
             // those are two different Cores with two different servers.
+            // Device IDs are local to a node. None denotes the Host's own screen.
             let same = existing.owner_tenant_id == grant.owner_tenant_id
                 && existing.authority.bot_id == grant.authority.bot_id
                 && existing.authority.device_id == grant.authority.device_id
                 && existing.authority.permission == grant.authority.permission
+                && existing.node_id == grant.node_id
                 && !existing.closed.load(Ordering::Acquire)
                 && visible(wall_clock(), existing.visible_until());
             if same {
@@ -6289,6 +6291,79 @@ mod tests {
         let mut third = grant_for(&sessions, &owner, wall_clock() + 60_000, false);
         Arc::get_mut(&mut third).unwrap().digest = [11; 32];
         assert!(grants.reserve(third).is_ok());
+    }
+
+    #[test]
+    fn reserve_separates_same_named_devices_by_node_and_keeps_same_node_conflict() {
+        let grants = AgentGrants::for_test(FakeMcp::new());
+        let (sessions, owner, _token) = browser();
+        let expires_at = wall_clock() + 60_000;
+        let make = |node: Option<&str>, key: u8| {
+            let mut grant = grant_bound_to(&sessions, &owner, None, node, expires_at, false);
+            let fixture = Arc::get_mut(&mut grant).unwrap();
+            fixture.target = node_computer("builtin:desktop").0;
+            fixture.authority.device_id = "builtin:desktop".to_owned();
+            fixture.digest = [key; 32];
+            grant
+        };
+        let local = make(None, 1);
+        let node_a = make(Some("node-a"), 2);
+        let node_b = make(Some("node-b"), 4);
+        assert!(!Arc::ptr_eq(&node_a.target, &node_b.target));
+        grants.reserve(local.clone()).unwrap();
+        grants.reserve(node_a.clone()).unwrap();
+        assert_eq!(
+            grants.reserve(make(Some("node-a"), 3)).unwrap_err(),
+            "computer_agent_grant_conflict"
+        );
+        grants.reserve(node_b.clone()).unwrap();
+
+        // Each grant stays on its own node; none is selectable through another node.
+        assert!(scope_holds(&node_a, "node-a", "builtin:desktop").is_ok());
+        assert!(scope_holds(&node_a, "node-b", "builtin:desktop").is_err());
+        assert!(scope_holds(&local, "node-a", "builtin:desktop").is_err());
+        let now = wall_clock();
+        let selected_a = grants.owned_on_node(&owner.client_id, None, "node-a", now);
+        assert_eq!(selected_a.len(), 1);
+        assert_eq!(selected_a[0].digest, [2; 32]);
+        let selected_b = grants.owned_on_node(&owner.client_id, None, "node-b", now);
+        assert_eq!(selected_b.len(), 1);
+        assert_eq!(selected_b[0].digest, [4; 32]);
+        assert!(
+            grants
+                .owned_on_node(&owner.client_id, None, "node-c", now)
+                .is_empty()
+        );
+
+        // Retiring node-a's grant does not revoke or hide node-b's or the local grant.
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime
+            .block_on(async { retire(&node_a.target, &grants.mcp, &node_a).await })
+            .unwrap();
+        assert!(node_a.revoked.load(Ordering::Acquire));
+        assert!(node_a.closed.load(Ordering::Acquire));
+        assert!(!node_b.revoked.load(Ordering::Acquire));
+        assert!(!node_b.closed.load(Ordering::Acquire));
+        assert!(!local.revoked.load(Ordering::Acquire));
+        assert!(!local.closed.load(Ordering::Acquire));
+        grants.forget(&node_a.digest);
+        assert!(
+            grants
+                .owned_on_node(&owner.client_id, None, "node-a", now)
+                .is_empty()
+        );
+        let remaining_b = grants.owned_on_node(&owner.client_id, None, "node-b", now);
+        assert_eq!(remaining_b.len(), 1);
+        assert_eq!(remaining_b[0].digest, [4; 32]);
+        assert!(
+            grants
+                .owned(&owner.client_id, now)
+                .iter()
+                .any(|grant| grant.digest == [1; 32])
+        );
     }
 
     #[test]
