@@ -91,8 +91,9 @@ describe('approval card facts', () => {
     expect(host.textContent).not.toContain('/secret/path')
     expect(host.textContent).not.toContain('rm -rf')
     click(button('查看将执行的具体内容'))
-    expect(host.querySelector('pre')?.textContent).toContain('/secret/path')
-    expect(host.querySelector('pre')?.textContent).toContain('rm -rf')
+    const detailsText = [...host.querySelectorAll('.ln-review-args pre')].map(pre => pre.textContent ?? '').join('\n')
+    expect(detailsText).toContain('/secret/path')
+    expect(detailsText).toContain('rm -rf')
     expect(host.querySelector('pre img, pre script')).toBeNull()
   })
 

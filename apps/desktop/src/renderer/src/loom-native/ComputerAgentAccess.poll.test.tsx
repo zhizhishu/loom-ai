@@ -82,9 +82,15 @@ describe('computer approval polling', () => {
 
   it('drops a pending allow review when the reviewed computer changes', async () => {
     let finish!: (value: unknown) => void
-    const request = vi.fn(() => new Promise(resolve => { finish = resolve }))
+    const mcpRead = vi.fn(() => new Promise(resolve => { finish = resolve }))
+    const request = vi.fn(async (method: string) => {
+      if (method === 'preferences.tasks.get') return { enabled: false, headsUpAfterSequence: 0, observedThroughChangeSequence: 0 }
+      if (method === 'mcp.config.get') return mcpRead()
+      throw new Error('Unexpected test request')
+    })
     const client = { request } as unknown as ThreadClient
-    const port = { list: vi.fn().mockResolvedValue({ grants: [], limits: { configured: true, runtimes: ['pi'], piEnabled: true, maxGrantSeconds: 300 } }) } as unknown as ComputerAgentPort
+    const list = vi.fn().mockResolvedValue({ grants: [], limits: { configured: true, runtimes: ['pi'], piEnabled: true, maxGrantSeconds: 300 } })
+    const port = { list } as unknown as ComputerAgentPort
     const a = { deviceId: 'screen-a', platform: 'linux', bounds: { x: 0, y: 0, width: 800, height: 600 } }
     const b = { ...a, deviceId: 'screen-b' }
     const show = async (device: typeof a, nodeId: string) => act(async () => {
@@ -92,10 +98,15 @@ describe('computer approval polling', () => {
     })
     await show(a, 'node-a')
     await act(async () => { await flushPromises() })
+    expect(list).toHaveBeenCalledTimes(1)
     await act(async () => { [...host.querySelectorAll('button')].find(button => button.textContent === '授权查看')!.click() })
-    expect(request).toHaveBeenCalledTimes(1)
+    expect(mcpRead).toHaveBeenCalledTimes(1)
     await show(b, 'node-b')
+    expect(list).toHaveBeenCalledTimes(2)
     await act(async () => { finish({ configDigest: 'd'.repeat(64), servers: [] }); await flushPromises() })
+    expect(mcpRead).toHaveBeenCalledTimes(1)
+    expect(list).toHaveBeenCalledTimes(2)
+    expect(request.mock.calls.map(([method]) => method)).toEqual(['preferences.tasks.get', 'mcp.config.get'])
     expect(document.querySelector('[data-slot="dialog"]')).toBeNull()
     expect(host.querySelector('.ln-computer-agent-access')?.getAttribute('data-access-state')).toBe('idle')
     expect([...host.querySelectorAll('button')].find(button => button.textContent === '授权查看')!.disabled).toBe(false)
@@ -322,8 +333,9 @@ describe('computer approval polling', () => {
     await show('builtin:desktop')
     await act(async () => { await flushPromises() })
     expect(host.textContent).toContain('本次授权只操作云桌面，不移动本机鼠标和键盘')
-    expect(host.textContent).toContain('builtin:desktop 云桌面授权分开')
+    expect(host.textContent).toContain('本机电脑授权需另行单独授予，互不通用')
     expect(host.textContent).not.toContain('当前电脑不支持后台操作')
+    expect(host.textContent).not.toContain('本机授权与 builtin:desktop 云桌面授权分开')
     await show('local-screen')
     await act(async () => { await flushPromises() })
     expect(host.textContent).toContain('当前电脑不支持后台操作')
@@ -346,30 +358,37 @@ describe('computer approval polling', () => {
     const approval = { approvalId: 'pa', assistantId: 'solo', grantId: 'g', nodeId: 'node-a', digest: 'a'.repeat(64),
       tool: 'computer.input', summary: '有效操作', status: 'pending', createdAt: now, expiresAt: now + 60_000 }
     const decideApproval = vi.fn()
+    const onTarget = vi.fn()
     const show = async (grants: unknown[], items: unknown[]) => {
       const port = { approvalsList: vi.fn(async () => ({ items })), decideApproval,
         list: vi.fn(async () => ({ grants, limits: { configured: true, runtimes: ['pi'], piEnabled: true } })) } as unknown as ComputerAgentPort
       await act(async () => {
         root.render(<ThreadClientProvider client={client}><ComputerAgentAccess port={port} client={client} agent={agent}
-          device={device} nodeId="node-a" theme="day"/></ThreadClientProvider>)
+          device={device} nodeId="node-a" onTarget={onTarget} theme="day"/></ThreadClientProvider>)
       })
       await act(async () => { await flushPromises() })
     }
-    const onTarget = vi.fn()
     await show([grant], [approval])
     expect(host.querySelectorAll('.ln-approval-request')).toHaveLength(1)
     expect(host.querySelector('.ln-approval-request')?.textContent).toContain('有效操作')
-    // Grant still has 60s, but the approval's own deadline is zero or past: never shown.
+    expect(onTarget).toHaveBeenLastCalledWith(approval)
+    // Approval is live, but its grant has expired or been revoked: never shown, and the old target is cleared.
+    await show([{ ...grant, expiresAt: now - 1 }], [approval])
+    expect(host.querySelectorAll('.ln-approval-request')).toHaveLength(0)
+    expect(host.textContent).not.toContain('有效操作')
+    expect(onTarget).toHaveBeenLastCalledWith(null)
+    await show([{ ...grant, state: 'revoked' }], [approval])
+    expect(host.querySelectorAll('.ln-approval-request')).toHaveLength(0)
+    expect(onTarget).toHaveBeenLastCalledWith(null)
+    // Grant is live again, but the approval's own deadline is zero or past: never shown, and the target is cleared.
+    await show([grant], [approval])
+    expect(host.querySelectorAll('.ln-approval-request')).toHaveLength(1)
+    expect(onTarget).toHaveBeenLastCalledWith(approval)
     await show([grant], [{ ...approval, approvalId: 'zero', expiresAt: 0 }, { ...approval, approvalId: 'past', expiresAt: now - 1, summary: '过期操作' }])
     expect(host.querySelectorAll('.ln-approval-request')).toHaveLength(0)
     expect(host.textContent).not.toContain('有效操作')
     expect(host.textContent).not.toContain('过期操作')
     expect(decideApproval).not.toHaveBeenCalled()
-    // Approval is live, but its grant has expired or been revoked: never shown either.
-    await show([{ ...grant, expiresAt: now - 1 }], [approval])
-    expect(host.querySelectorAll('.ln-approval-request')).toHaveLength(0)
-    await show([{ ...grant, state: 'revoked' }], [approval])
-    expect(host.querySelectorAll('.ln-approval-request')).toHaveLength(0)
     expect(onTarget).toHaveBeenLastCalledWith(null)
   })
 
