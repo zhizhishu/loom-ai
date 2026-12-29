@@ -23,17 +23,36 @@ const mediaBlocks = (css: string, query: string): string => {
 
 describe('large-screen conversation column', () => {
   it('aligns the transcript column with the composer and the settings track', () => {
-    expect(native).toMatch(/\.ln-results,\.ln-transcript\{[^}]*width:min\(100%,1040px\);margin-inline:auto/)
+    expect(native).toMatch(/\.ln-results,\.ln-transcript\{[^}]*width:min\(100%,800px\);margin-inline:auto/)
     expect(native).toMatch(/\.ln-results,\.ln-transcript\{[^}]*gap:var\(--ln-message-gap\)/)
-    expect(native).toMatch(/\.ln-composer-area\{[^}]*width:min\(100%,1040px\);margin-inline:auto/)
+    expect(native).toMatch(/\.ln-composer-area\{[^}]*width:min\(100%,800px\);margin-inline:auto/)
     expect(settings).toMatch(/\.ln-settings-content\{[^}]*max-width:1040px/)
+    // 正文与输入同列（含内边距）：桌面 24、1200 下 20、980 下 16、手机 12。
+    expect(native).toMatch(/\.ln-results,\.ln-transcript\{[^}]*padding:12px 24px 24px/)
+    expect(native).toMatch(/\.ln-composer-area\{[^}]*padding:0 24px 16px/)
+    expect(mediaBlocks(native, '@media(max-width:1200px)')).toMatch(
+      /\.ln-transcript\{padding-left:20px;padding-right:20px\}\.ln-composer-area\{padding-left:20px;padding-right:20px\}/)
     expect(mediaBlocks(native, '@media(max-width:980px)')).toMatch(
       /\.ln-transcript,\.ln-composer-area\{padding-left:16px;padding-right:16px\}/)
   })
 
+  it('keeps the full-bleed workspace and the workspace menu out of a permanent rail', () => {
+    expect(native).toMatch(/\.ln-window-body\{display:flex;flex:1;min-width:0;min-height:0;padding:0\}/)
+    expect(native).not.toMatch(/\.ln-rail\{width:64px/)
+    // 顶栏不再为已移除的固定竖轨预留偏移。
+    expect(native).not.toContain('transform:translateX(32px)')
+    expect(mediaBlocks(native, '@media(max-width:800px)')).toMatch(
+      /\.ln-frame\[data-sidebar-open=true\]>\.ln-sidebar\{[^}]*inset:0[^}]*width:100%/)
+    expect(mediaBlocks(native, '@media(max-width:800px)')).toMatch(
+      /\.ln-frame\[data-sidebar-open=true\]>\.ln-conversation,\.ln-frame\[data-sidebar-open=true\]>\.ln-inspector,\.ln-frame\[data-sidebar-open=true\]>\.ln-panel-resize/)
+  })
+
   it('keeps comfortable prose and user bubble limits', () => {
     expect(native).toMatch(/\.ln-message\.is-assistant \.ln-message-body\{[^}]*max-width:min\(44rem,calc\(100% - 36px\)\)/)
-    expect(native).toMatch(/\.ln-message\.is-user \.ln-message-content\{[^}]*max-width:min\(26rem,80%\)/)
+    expect(native).toMatch(/\.ln-message\.is-user \.ln-message-content\{[^}]*max-width:min\(30rem,82%\)/)
+    // 用户深石墨白字、助手浅灰，均走主题 token（暗色等价高对比）。
+    expect(native).toMatch(/\.ln-message\.is-user \.ln-message-content\{[^}]*background:var\(--ln-user-bubble\);color:var\(--ln-user-bubble-text\)/)
+    expect(native).toMatch(/\.ln-message\.is-assistant \.ln-message-content[^{]*\.ln-markdown>p\{background:var\(--ln-bubble\)/)
     expect(native).not.toContain('.ln-message.is-user .ln-markdown{font-size:14px;line-height:1.625}')
   })
 
@@ -46,10 +65,16 @@ describe('large-screen conversation column', () => {
 
   it('keeps the 320/390 phone and landscape rules intact', () => {
     const phone = mediaBlocks(native, '@media(max-width:520px)')
-    expect(phone).toMatch(/\.ln-transcript\{padding:4px 12px 16px;--ln-message-gap:16px\}/)
+    expect(phone).toMatch(/\.ln-transcript\{padding:8px 12px 16px;--ln-message-gap:16px\}/)
     expect(phone).toMatch(/\.ln-message\.is-user\{max-width:90%;margin-inline-start:auto\}/)
-    expect(phone).toMatch(/\.ln-composer-area\{padding:0 8px;padding-bottom:max\(8px,env\(safe-area-inset-bottom\)\)\}/)
+    expect(phone).toMatch(/\.ln-composer-area\{padding:0 12px;padding-bottom:max\(8px,env\(safe-area-inset-bottom\)\)\}/)
     expect(phone).toMatch(/\.ln-approval-request\{max-height:min\(46dvh,340px\);overflow:auto\}/)
+    // 390px 单行顶栏：与聊天头同为 44px 白底合并为一条，所有顶栏控件保住 44px 触达。
+    expect(phone).toMatch(/\.ln-topbar\{height:44px;flex-basis:44px;grid-template-columns:auto minmax\(0,1fr\) auto;padding-inline:4px;gap:0;overflow-x:auto;scrollbar-width:none\}/)
+    expect(product).toMatch(/\.ln-topbar\{background:var\(--ln-bg\)\}/)
+    expect(phone).toMatch(/\.ln-topbar \.ln-icon-button,\.ln-top-work,\.ln-search-trigger,\.ln-user-button,\.ln-topbar \.ln-update-badge\{min-width:44px;min-height:44px\}/)
+    expect(phone).toMatch(/\.ln-portal \.ln-rail \.ln-profile-menu-item\{min-height:44px\}/)
+    expect(phone).toMatch(/\.ln-chat-header\{height:44px;flex-basis:44px\}/)
     for (const [, width] of phone.matchAll(/min-width\s*:\s*([0-9]*\.?[0-9]+)px/gi)) expect(Number(width)).toBeLessThanOrEqual(390)
   })
 })

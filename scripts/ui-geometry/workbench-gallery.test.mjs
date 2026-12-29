@@ -22,3 +22,35 @@ test('gallery browser entry names the .tsx fixture, not the Node driver', async 
   assert.match(driver, /import\s*\{\s*captureGallery\s*\}\s*from\s*['"]\.\/workbench-gallery\.mjs['"]/,
     'the Node driver keeps its explicit .mjs import')
 })
+
+test('gallery sessions have a stable recent clock and scoped, readable tool records', async () => {
+  const { client, setGalleryMode } = await import('./fixture.ts')
+  const page = 'agentRunExecution.page'
+  const params = { threadId: 'single', agentRunId: 'run-live', beforeSequence: null, projection: 'blocks' }
+  await assert.rejects(client.request(page, params), /scope mismatch/)
+  for (const mode of ['single', 'multi']) {
+    const now = Date.now()
+    setGalleryMode(mode)
+    const threadId = mode === 'single' ? 'single' : 'team'
+    const open = () => client.request('threads.open', { threadId })
+    const { agentRuns } = await open()
+    assert.equal(agentRuns.length, mode === 'single' ? 1 : 2)
+    assert.deepEqual((await open()).agentRuns, agentRuns)
+    for (const run of agentRuns) {
+      const started = Date.parse(run.startedAt)
+      assert.ok(started >= now - 60_000 && started <= Date.now() - 60_000)
+      const query = { ...params, threadId, agentRunId: run.id }
+      const result = await client.request(page, query)
+      assert.equal(result.threadId, threadId)
+      assert.equal(result.agentRunId, run.id)
+      assert.equal(result.blocks[0].evidence[0].agentRunId, run.id)
+      assert.equal(result.blocks[0].toolCount, run.executionToolCount)
+      assert.equal(result.throughSequence, run.executionEvidenceCount)
+      const changes = await client.request('agentRunExecution.changes', { ...query, afterChangeSequence: result.throughChangeSequence })
+      assert.deepEqual(changes.blocks, [])
+      assert.equal(changes.nextAfterChangeSequence, run.executionEvidenceChangeSequence)
+      await assert.rejects(client.request(page, { ...query, agentRunId: 'other' }), /scope mismatch/)
+      await assert.rejects(client.request(page, { ...query, threadId: 'other' }), /scope mismatch/)
+    }
+  }
+})

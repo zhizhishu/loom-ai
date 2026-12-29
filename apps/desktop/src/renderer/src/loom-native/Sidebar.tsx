@@ -34,12 +34,15 @@ function assistantStatus(agent: AgentProfile): string {
   return agent.presence === 'present' ? uiAttribute('在线') : ''
 }
 
-export function Sidebar({ agents, items, selectedId, onSelect, onCreate, onCollapse, onEditAssistant, loading, groupRosters, hidden = [], onRestoreHidden, firstRunThreadId = null, automationsOpen = false, onOpenAutomations,
+// Compact navigation adapted from rokbot packages/web-ui/src/components/workspace/Sidebar.tsx.
+// Copyright (c) 2026 rokbot contributors (MIT).
+export function Sidebar({ compactLayout = false, agents, items, selectedId, onSelect, onCreate, onCollapse, onEditAssistant, loading, groupRosters, hidden = [], onRestoreHidden, firstRunThreadId = null, automationsOpen = false, onOpenAutomations,
   theme, onManageMembers, onRenameConversation, onHideConversation, onDeleteConversation, onReorder
 }: {
   agents: AgentProfile[]; items: ConversationItem[]; selectedId: string | null; loading: boolean
   onSelect(item: ConversationItem): void
-  /** 列表头的 ＋ 只开新群聊；新助手是左侧 rail 那一个 ＋。 */
+  compactLayout?: boolean
+  /** 列表头的 ＋ 只开新群聊；新助手在工作空间菜单。 */
   onCreate(): void; onCollapse(): void; onEditAssistant?(agentId: string): void
   /** 已经读过的群成员名单（threadId → agentId）。只读缓存，挂一行不会发请求。 */
   groupRosters?: Readonly<Record<string, readonly string[]>>
@@ -134,7 +137,14 @@ export function Sidebar({ agents, items, selectedId, onSelect, onCreate, onColla
   }
 
   return <aside className="ln-sidebar" aria-label={uiAttribute('会话列表')}>
-    <header className="ln-sidebar-head"><LoomMark/><div className="ln-sidebar-tools"><IconButton icon="panel" label={uiAttribute('收起会话列表')} onClick={onCollapse}/><IconButton icon="plus" label={uiAttribute('新建群聊')} onClick={onCreate}/></div></header>
+    <header className="ln-sidebar-head">
+      {compactLayout && <IconButton icon="left" label={english ? 'Back to chat' : '返回对话'} onClick={onCollapse}/>}
+      <LoomMark/>
+      <div className="ln-sidebar-tools">
+        {!compactLayout && <IconButton icon="panel" label={uiAttribute('收起会话列表')} onClick={onCollapse}/>}
+        <IconButton icon="plus" label={uiAttribute('新建群聊')} onClick={onCreate}/>
+      </div>
+    </header>
     <div className="ln-conversations" onDragStart={event => event.preventDefault()}>
       {loading && items.length === 0 && <div className="ln-loading" role="status">{uiAttribute('正在加载对话…')}</div>}
       {primaryAgent && primaryItem && <div {...sortable.bindItem(primaryItem.id)} className={`ln-primary-hero ${selectedId === primaryItem.id ? 'is-selected' : ''}`}>

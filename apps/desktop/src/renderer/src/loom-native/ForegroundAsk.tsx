@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Foreground quick ask for the expanded single-chat run capsule.
+// Foreground quick ask temporarily replaces the single-chat editor.
 // It is a deliberately isolated fastloop call: no history, attachments, tools or inbox/stop side effects.
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import type { ThreadClient } from '../camp-client'
@@ -163,6 +163,7 @@ export type ForegroundAskMode = 'ask' | 'supplement' | 'new-task'
 
 export type ForegroundAskProps = {
   controller: ForegroundAskController
+  onClose?(): void
   /** Current composer text for the single explicit manual import; never mutated. */
   draft: string
   /** True only when the composer holds plain text (no files, quote, group or mention). */
@@ -177,7 +178,7 @@ export type ForegroundAskProps = {
   onStartNewTask?(): void
 }
 
-export function ForegroundAsk({ controller, draft, plainText, canSupplement = false, onSupplement, supplementKey = null, canStartNewTask = false, onStartNewTask }: ForegroundAskProps) {
+export function ForegroundAsk({ controller, onClose, draft, plainText, canSupplement = false, onSupplement, supplementKey = null, canStartNewTask = false, onStartNewTask }: ForegroundAskProps) {
   const t = useUiText()
   const composing = useRef(false)
   const [choice, setChoice] = useState<{ mode: 'supplement' | 'new-task'; key: string } | null>(null)
@@ -225,13 +226,15 @@ export function ForegroundAsk({ controller, draft, plainText, canSupplement = fa
     void controller.ask()
   }
   const reply = controller.status === 'answered' && controller.answer !== null ? controller.answer : undefined
-  return <section className="ln-run-task ln-question-request" data-testid="foreground-ask"
-    aria-label={t('前台快问')} aria-busy={controller.pending || undefined}>
-    <div>
-      <strong>{t('前台快问')}</strong>
-      <small className="ln-composer-hint">{t('使用前台配置，不存历史。')}</small>
-    </div>
-    <div role="group" aria-label={t('当前输入的去向')}>
+  return <section className="ln-composer" data-testid="foreground-ask"
+    aria-label={t('前台快问')} aria-busy={controller.pending || undefined}
+    onKeyDown={event => {
+      if (event.key !== 'Escape' || composing.current || event.nativeEvent.isComposing || event.keyCode === 229 || event.defaultPrevented) return
+      event.stopPropagation(); onClose?.()
+    }}>
+    <small className="ln-composer-hint">{t('使用前台配置，不存历史。')}</small>
+    <div className="ln-form-actions" role="group" aria-label={t('当前输入的去向')}>
+      {onClose && <button type="button" className="ln-action" data-testid="foreground-close" onClick={onClose}>{t('返回对话')}</button>}
       <button type="button" className="ln-action" data-testid="foreground-mode-ask"
         aria-pressed={activeMode === 'ask'} onClick={() => setChoice(null)}>{t('前台快问')}</button>
       <button type="button" className="ln-action" data-testid="foreground-mode-supplement"
@@ -248,8 +251,8 @@ export function ForegroundAsk({ controller, draft, plainText, canSupplement = fa
       <button type="button" className="ln-action is-primary" data-testid="foreground-route-confirm-button"
         onClick={confirmRoute}>{activeMode === 'supplement' ? t('发送补充到当前执行') : t('另起新任务')}</button>
     </div>}
-    {activeMode === 'ask' && <form onSubmit={event => event.preventDefault()}>
-      <input type="text" data-testid="foreground-ask-input" aria-label={t('前台快问问题')}
+    {activeMode === 'ask' && <form className="ln-composer-footer" onSubmit={event => event.preventDefault()}>
+      <input autoFocus={!!onClose} type="text" data-testid="foreground-ask-input" aria-label={t('前台快问问题')}
         placeholder={t('问一个短问题…')} value={controller.text} autoComplete="off"
         onCompositionStart={() => { composing.current = true }}
         onCompositionEnd={() => { composing.current = false }}
@@ -262,7 +265,10 @@ export function ForegroundAsk({ controller, draft, plainText, canSupplement = fa
           disabled={!controller.text.trim()} onClick={() => { void controller.ask() }}>{t('快问')}</button>
       </div>
     </form>}
-    {activeMode === 'ask' && <VoiceDraft key={controller.scope} onText={appendDictation(controller.scope)} reply={reply} disabled={controller.pending}/>}
+    {activeMode === 'ask' && <details className="ln-system-records">
+      <summary>{t('语音')}</summary>
+      <VoiceDraft key={controller.scope} onText={appendDictation(controller.scope)} reply={reply} disabled={controller.pending}/>
+    </details>}
     {activeMode === 'ask' && controller.status === 'asking' && <p className="ln-run-meta" role="status">{t('正在快问…')}</p>}
     {activeMode === 'ask' && controller.status === 'answered' && controller.answer !== null && <p className="ln-run-meta"
       data-testid="foreground-ask-answer" role="status" aria-live="polite">{controller.answer}</p>}

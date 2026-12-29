@@ -58,7 +58,7 @@ const PERSONA_INPUT = STUDIO + ' [data-testid="pi-purge-persona"]'
 const PURGE_TRIGGER = STUDIO + ' [data-testid="pi-purge-mode"]'
 const FILE_TRIGGER = STUDIO + ' [data-testid="permission-loom_file_access"]'
 const WAIT_NAMES = new Set([
-  'login_form', 'app_ready', 'studio_open', 'assistant_selected', 'runtime_controls_ready',
+  'login_form', 'app_ready', 'workspace_entry', 'studio_open', 'assistant_selected', 'runtime_controls_ready',
   'purge_trigger_ready', 'purge_selection_applied', 'file_trigger_ready', 'file_selection_applied',
   'lead_trigger_ready', 'lead_selection_applied',
   'permission_confirmation', 'runtime_saved', 'studio_closed', 'work_dialog_open', 'work_dialog_closed',
@@ -247,6 +247,11 @@ test('production UI saves Pi Append and starts one real file delivery with the f
     const result = ab.abClick(tabId, selector, { env: process.env })
     assert.notEqual(result.verdict, 'FAILED', 'UI input failed: ' + result.reason)
   }
+  async function openWorkspaceEntry(selector) {
+    click(UI.workspaceMenu)
+    await waitPage('workspace_entry', '!!document.querySelector(' + JSON.stringify(selector) + ')?.getBoundingClientRect().width')
+    click(selector)
+  }
   async function clickText(selector, text, tag) {
     assert.equal(await evalValue(tagByTextJs(selector, text, tag)), true, 'visible UI text missing: ' + text)
     click('[data-loom-qa="' + tag + '"]')
@@ -421,7 +426,7 @@ test('production UI saves Pi Append and starts one real file delivery with the f
     click(UI.loginSubmit)
     await waitPage('app_ready', '!document.querySelector(' + JSON.stringify(UI.loginOverlay) + ') && !!document.querySelector(' + JSON.stringify(UI.appRoot) + ')', 90)
     await stage('save_append_from_ui')
-    click('.ln-rail button[data-icon="people"]')
+    await openWorkspaceEntry('.ln-rail button[data-icon="people"]')
     await waitPage('studio_open', '!!document.querySelector(' + JSON.stringify(STUDIO) + ')')
     await clickText(STUDIO + ' .ln-studio-roster button', target.displayName, 'purge-assistant')
     await waitPage('assistant_selected', 'document.querySelector(' + JSON.stringify(STUDIO + ' .ln-studio-identity h3') + ')?.textContent.trim() === ' + JSON.stringify(target.displayName))
@@ -668,7 +673,7 @@ test('production UI saves Pi Append and starts one real file delivery with the f
     let shown = null
     try {
       await waitSignal('preview.allow')
-      click(UI.runEntry)
+      await openWorkspaceEntry(UI.runEntry)
       await waitPage('run_panel_open', '!!document.querySelector(' + JSON.stringify(UI.runDialog) + ')')
       const rowSelector = '.ln-run-panel[data-mission-id="' + missionId + '"] .ln-run-artifact[data-artifact-id="' + artifact.artifactId + '"] button.ln-run-file'
       await waitPage('artifact_row_ready', '(() => { const rows=document.querySelectorAll(' + JSON.stringify(rowSelector) + '); return rows.length===1&&!rows[0].disabled&&rows[0].getClientRects().length>0 })()', 60)

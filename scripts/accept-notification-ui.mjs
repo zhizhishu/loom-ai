@@ -124,13 +124,14 @@ try {
   await assertNoHorizontalOverflow(compactApp.cdp, 'Night compact notification settings at 520px before zoom restore')
   await emulateDesktopZoom(compactApp.cdp, 1040, 700, 1)
 
+  await evaluate(compactApp.cdp, `document.querySelector('[data-testid="workspace-menu-toggle"]').click()`)
+  await waitForSelector(compactApp.cdp, '.ln-rail button[aria-label="对话"]')
   const leftSettings = await evaluate(compactApp.cdp, `(() => {
-    // 原生设置页没有“返回”按钮：离开设置走左侧 rail 的「对话」（LoomApp 的 leaveSettings）。
     const button = document.querySelector('.ln-rail button[aria-label="对话"]')
     button?.click()
     return Boolean(button)
   })()`)
-  assert(leftSettings, 'Could not leave the native settings page through the rail')
+  assert(leftSettings, 'Could not leave the native settings page through the workspace menu')
   await waitForExpression(compactApp.cdp, `(() => {
     return !document.querySelector('h2.ln-settings-section-title[id="settings-notifications-master"]')
       && Boolean(document.querySelector('.ln-app'))
@@ -612,7 +613,7 @@ async function launchApp(port, width, height, reducedMotion) {
     await waitForExpression(cdp,
       `Boolean(window.loom && document.querySelector('.ln-app'))`, 45_000)
     await enforceChineseInterface(cdp)
-    await waitForSelector(cdp, '.ln-rail', 45_000)
+    await waitForSelector(cdp, '[data-testid="workspace-menu-toggle"]', 45_000)
     const health = await request(cdp, 'health.check')
     assert(await realpath(health.database.path) === await realpath(databasePath),
       `Isolated App opened the wrong database: ${JSON.stringify(health.database.path)}`)

@@ -142,7 +142,7 @@ export function ComposerModelPicker({ client, agent, permissions, catalog, theme
         if (access && (event.pointerType === 'touch' || event.pointerType === 'pen')) event.preventDefault()
       }}
       onClick={event => { if (event.button === 0 && !event.ctrlKey) setMenu(current => current ?? 'model') }}>
-      <span className="ln-composer-picker-label">{label}</span><Icon name="down" size={12}/>
+      <span className="ln-composer-picker-label">{label}</span><Icon name="sparkle" size={16}/>
     </button></Menu.Trigger><Menu.Portal><div className="ln-portal" data-theme={theme}>
     <Menu.Content className="ln-choice-menu" side="top" align="start" sideOffset={6} collisionPadding={8} aria-labelledby={undefined}
       aria-label={menu === 'access' ? t('助手操作模式') : t('模型')} style={{ maxWidth: 'calc(100vw - 16px)', maxHeight: 'var(--radix-dropdown-menu-content-available-height)', overflowY: 'auto' }}>
@@ -173,7 +173,7 @@ export function ComposerModelPicker({ client, agent, permissions, catalog, theme
     </Menu.Content></div></Menu.Portal></Menu.Root>
     <Menu.Root><Menu.Trigger asChild><button type="button" className="ln-action ln-composer-picker" data-testid="composer-thinking"
       disabled={unavailable} title={hint}>
-      <span className="ln-composer-picker-label">{shownLevel && !(explicit && !selected) ? t('思考：{0}', displayLevel(shownLevel)) : t('思考')}</span><Icon name="down" size={12}/>
+      <span className="ln-composer-picker-label">{shownLevel && !(explicit && !selected) ? t('思考：{0}', displayLevel(shownLevel)) : t('思考')}</span><Icon name="bulb" size={16}/>
     </button></Menu.Trigger><Menu.Portal><div className="ln-portal" data-theme={theme}>
       <Menu.Content className="ln-choice-menu" side="top" align="end" sideOffset={6} collisionPadding={8}
         aria-label={t('思考档位')} style={{ maxWidth: 'calc(100vw - 16px)', maxHeight: 'var(--radix-dropdown-menu-content-available-height)', overflowY: 'auto' }}>

@@ -81,6 +81,7 @@ try {
     await wait('.ln-app[data-theme="' + theme + '"] [data-message-id="answer"]')
     await browser.evaluate('document.fonts.ready.then(() => true)')
     await browser.evaluate('window.geometryPending(false)')
+    await click('.ln-chat-work-toggle')
     await browser.wait(q('.ln-inspector-header-actions .ln-text-action') + '?.textContent.includes("通行证 · 1")')
   }
   async function profile(prefix) {
@@ -241,6 +242,7 @@ try {
     }
     await end('03-overlay-1024')
     await settingsTour('04-day'); await end('04-day-memory')
+    await click('[data-testid="workspace-menu-toggle"]')
     await click('.ln-rail [aria-label="对话"]'); await wait('.ln-conversation')
     await click('.ln-sidebar [aria-label="收起会话列表"]')
     await viewport(390, 844); await browser.wait('innerWidth === 390 && !' + q('.ln-inspector'))

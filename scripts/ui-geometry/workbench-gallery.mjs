@@ -50,6 +50,7 @@ export async function captureGallery(browser, origin, out) {
   const shot = async (name, view, scenario, state) => {
     await settle()
     if (browser.errors.length) throw Error(browser.errors.join('\n'))
+    if (await browser.evaluate('!!' + q('[data-slot="run-tools-error"]'))) throw Error('Gallery could not load tool records: ' + name)
     const file = name + '.png', path = join(out, file)
     await browser.capture(path)
     const data = await readFile(path)
@@ -93,6 +94,11 @@ export async function captureGallery(browser, origin, out) {
   try {
     for (const view of views) {
       await open(view, 'single-running')
+      const menu = '[data-testid="workspace-menu-toggle"]'
+      await click(menu)
+      await waitPresent('.ln-rail button[data-icon="home"]')
+      await browser.key('Escape')
+      await browser.wait('!' + q('.ln-rail') + ' && document.activeElement === ' + q(menu))
       await waitPresent(toggle)
       await browser.wait(q(toggle) + '?.closest(".ln-running-status")?.textContent.includes("正在处理") && ' + q(toggle) + '.getAttribute("aria-expanded") === "false"')
       await browser.wait('!' + q('.ln-run-list'))
@@ -100,23 +106,28 @@ export async function captureGallery(browser, origin, out) {
         'single chat running; progress capsule collapsed; one active assistant'))
 
       await click(toggle)
+      await browser.wait(q(toggle) + '.getAttribute("aria-expanded") === "true" && document.activeElement === ' + q(toggle))
+      await browser.wait('document.querySelectorAll(".ln-run-list .ln-run-task").length === 1 && !' + q('[data-testid="foreground-ask"]'))
+      await waitPresent('.ln-composer textarea')
+      shots.push(await shot('gallery-' + view.key + '-single-expanded', view, 'single-running',
+        'expanded progress leaves the ordinary draft editable'))
+
+      await click('[data-testid="foreground-open"]')
       await waitPresent('[data-testid="foreground-ask"]')
       await waitPresent('[data-testid="foreground-ask-input"]')
-      await browser.wait(q(toggle) + '.getAttribute("aria-expanded") === "true" && document.activeElement === ' + q(toggle))
-      await browser.wait('document.querySelectorAll(".ln-run-list .ln-run-task").length === 1 && ' + q('[data-testid="foreground-mode-ask"]') + '.getAttribute("aria-pressed") === "true"')
-      await click('[data-testid="foreground-ask-input"]')
+      await browser.wait('!' + q('.ln-composer textarea') + ' && ' + q('[data-testid="foreground-mode-ask"]') + '.getAttribute("aria-pressed") === "true"')
       await browser.wait('document.activeElement === ' + q('[data-testid="foreground-ask-input"]'))
-      shots.push(await shot('gallery-' + view.key + '-single-expanded', view, 'single-running',
-        'single chat running; capsule expanded with foreground ask input focused'))
 
       await insert('[data-testid="foreground-ask-input"]', '现在进展到哪一步了？')
-      await browser.wait('!' + q('[data-testid="foreground-ask-submit"]').disabled)
+      await browser.wait(q('[data-testid="foreground-ask-submit"]') + '?.disabled === false')
       await click('[data-testid="foreground-ask-submit"]')
       await waitPresent('[data-testid="foreground-ask-answer"]')
       await browser.wait(q('[data-testid="foreground-ask-answer"]') + '.textContent.includes("尚未发现阻塞")')
       await browser.wait(q('[data-testid="foreground-ask-input"]') + '.value === "现在进展到哪一步了？"')
       shots.push(await shot('gallery-' + view.key + '-foreground-ask', view, 'single-running',
-        'foreground quick ask answered in expanded capsule; question visible with isolated reply'))
+        'same composer slot: isolated answer and question visible without the main editor'))
+      await click('[data-testid="foreground-close"]')
+      await browser.wait('!' + q('[data-testid="foreground-ask"]') + ' && document.activeElement === ' + q('.ln-composer textarea'))
 
       await open(view, 'multi-running')
       await waitPresent(toggle)

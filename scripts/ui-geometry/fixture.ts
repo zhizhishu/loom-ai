@@ -35,37 +35,79 @@ export function showPendingApproval(value: boolean) {
 
 // Opt-in gallery scenarios reuse this local fixture; the default matrix never sets it.
 let galleryMode: 'single' | 'multi' | null = null
-export function setGalleryMode(mode: 'single' | 'multi') { galleryMode = mode }
+let galleryStart = at
+export function setGalleryMode(mode: 'single' | 'multi') {
+  galleryMode = mode
+  // A live example starts one minute before opening, not at the fixed archive date.
+  galleryStart = new Date(Date.now() - 60_000).toISOString()
+}
 const galleryThread = () => galleryMode === 'single' ? { ...thread, id: 'single', title: '单聊 · 产品检查' } : thread
 const galleryRun = (id: string, agentId: string) => {
   const t = galleryThread()
-  return { ...run, id, agentId, conversationId: t.id, status: 'running', endedAt: null, updatedAt: at,
-    executionEvidenceCount: 1, executionToolCount: 2, executionEvidenceChangeSequence: 1 }
+  return { ...run, id, agentId, conversationId: t.id, status: 'running', endedAt: null,
+    createdAt: galleryStart, startedAt: galleryStart, updatedAt: galleryStart,
+    executionEvidenceCount: 2, executionToolCount: 1, executionEvidenceChangeSequence: 1 }
 }
 function gallerySnapshot() {
   const single = galleryMode === 'single'
   const t = galleryThread()
   const runs = single ? [galleryRun('run-live', agents[0].agentId)]
     : [galleryRun('run-a', agents[0].agentId), galleryRun('run-b', agents[1].agentId)]
-  const liveMessage = { ...messages[1], authorId: runs[0].agentId, sourceAgentRunId: runs[0].id,
+  const liveMessage = { ...messages[1], createdAt: galleryStart, authorId: runs[0].agentId, sourceAgentRunId: runs[0].id,
     body: single ? '正在核对检查记录与表格列宽，稍后给出结论。' : '我与审阅助手分头核对，稍后汇总结果。' }
   return { ...snapshot, throughGlobalSequence: 8, thread: t, members: single ? members.slice(0, 1) : members,
-    messages: [messages[0], liveMessage], agentRuns: runs, approvals: [],
-    executionEvidence: runs.map((live, i) => ({ agentRunId: live.id, executionEpoch: 1, sequence: 1, occurredAt: at,
+    messages: [{ ...messages[0], createdAt: galleryStart }, liveMessage], agentRuns: runs, approvals: [],
+    executionEvidence: runs.map((live, i) => ({ agentRunId: live.id, executionEpoch: 1, sequence: 1, occurredAt: galleryStart,
       eventType: 'agent.thought.block', payload: { itemId: 'visible-summary-' + i, text: i ? '核对表格的分工。' : '核对表格的列宽。' } })) }
+}
+// The live transcript reads a separate execution window. Never route fixture
+// requests to a Host, and don't let an invalid thread or run look successful.
+function galleryExecution(method: string, params: unknown) {
+  const query = params as { threadId?: string; agentRunId?: string; beforeSequence?: number | null;
+    afterSequence?: number; afterChangeSequence?: number; groupSequence?: number } | undefined
+  const live = galleryMode && gallerySnapshot().agentRuns.find(row => row.id === query?.agentRunId)
+  if (!live || query?.threadId !== live.conversationId) throw Error('Gallery execution scope mismatch')
+  const agentRunId = live.id
+  const meta = { schemaVersion: 3, threadId: live.conversationId, agentRunId,
+    throughSequence: 2, throughChangeSequence: 1, hasMore: false }
+  const id = agentRunId + '-read'
+  const evidence = [{ id, agentRunId, executionEpoch: live.executionEpoch, sequence: 2,
+    eventType: 'runtime.action', kind: 'tool_call', phase: 'completed', occurredAt: galleryStart,
+    payload: { runtimeFileOperation: { schemaVersion: 2, status: 'available', operationKind: 'read', path: '检查记录.txt' } },
+    contentBlobId: null, contentByteCount: 0, isTruncated: false,
+    canonical: { operationId: id, activityDomain: 'file', semanticKind: 'file.read', toolName: 'Read',
+      presentationHint: '阅读文件', diffProjection: null, phase: 'terminal', outcome: 'succeeded',
+      credibility: 'runtime_structured', coverageLevel: 'fine_grained', sourceAuthority: 'runtime',
+      sourceEvidenceIds: [id], classifierVersion: 'v1', firstEvidenceSequence: 2, lastEvidenceSequence: 2, revision: 1 } }]
+  const block = { key: id, kind: 'toolGroup', sequence: 2, lastSequence: 2, changeSequence: 1, toolCount: 1,
+    counts: { completed: 1, failed: 0, stopped: 0, recorded: 0, running: 0, waiting: 0 }, evidence }
+  const { groupSequence, beforeSequence = null, afterSequence, afterChangeSequence } = query
+  if (groupSequence != null && groupSequence !== block.sequence) throw Error('Unknown gallery tool group')
+  if (method === 'agentRunExecution.changes') {
+    if (afterChangeSequence !== 0 && afterChangeSequence !== 1) throw Error('Invalid gallery change cursor')
+    const changes = { ...meta, requestedAfterChangeSequence: afterChangeSequence, nextAfterChangeSequence: 1 }
+    return groupSequence != null ? { ...changes, groupSequence, evidence: afterChangeSequence ? [] : evidence }
+      : { ...changes, blocks: afterChangeSequence ? [] : [block], refreshedBlocks: [] }
+  }
+  const page = { ...meta, requestedBeforeSequence: beforeSequence, requestedAfterSequence: afterSequence ?? null,
+    nextBeforeSequence: null, nextAfterSequence: null }
+  const included = (beforeSequence == null || beforeSequence > block.sequence) && (afterSequence == null || afterSequence < block.sequence)
+  return groupSequence != null ? { ...page, groupSequence, evidence: included ? evidence : [] }
+    : { ...page, blocks: included ? [block] : [], activeBlocks: [] }
 }
 const request = async (method: string, params?: unknown) => {
   switch (method) {
     case 'members.list': return agents
     case 'memory.list': return { memories: [], capacities: [] }
     case 'memory.hearthReviewItems.list': return []
-    case 'navigation.snapshot': return { schemaVersion: 3, projects: [], quickChat: { recentThreads: [{ ...galleryThread(), defaultLead: agents[0], lastActivityAt: end }], totalThreadCount: 1 } }
+    case 'navigation.snapshot': return { schemaVersion: 3, projects: [], quickChat: { recentThreads: [{ ...galleryThread(), defaultLead: agents[0], lastActivityAt: galleryMode ? galleryStart : end }], totalThreadCount: 1 } }
     case 'threads.open': {
       if (!galleryMode) return { ...snapshot, approvals: pendingApproval ? [approval] : [] }
       const requested = (params as { threadId?: string } | undefined)?.threadId
       if (requested !== galleryThread().id) throw Error('Gallery thread mismatch: ' + requested)
       return gallerySnapshot()
     }
+    case 'agentRunExecution.page': case 'agentRunExecution.changes': return galleryExecution(method, params)
     case 'chat.muse.fastloop': {
       if (!galleryMode) throw Error('Not provided by geometry fixture: ' + method)
       const requested = (params as { threadId?: string; isolate?: boolean } | undefined)

@@ -92,21 +92,22 @@ test('iPhone 390x844 keeps the phone flows in one column with the home bar respe
     assert.equal(await browser.evaluate(`document.querySelector('link[rel=manifest]')?.getAttribute('href')`), './manifest.webmanifest')
     assert.equal(await browser.evaluate(`document.querySelector('meta[name="apple-mobile-web-app-capable"]')?.content`), 'yes')
 
-    stage = 'open group from the phone rail'
+    stage = 'open the full-width conversation list from the workspace menu'
     // 准备清单是真实 onboarding 覆盖层：先关掉它，截图才拍得到会话本身（不是 fixture 注入）。
     if (await browser.evaluate(`document.querySelector('.ln-setup-checklist button[data-icon="close"]') !== null`)) {
       await browser.click(`document.querySelector('.ln-setup-checklist button[data-icon="close"]')`)
       await browser.wait(`document.querySelector('.ln-setup-checklist') === null`)
     }
-    await browser.wait(`document.querySelector('.ln-rail button[data-icon="home"]') !== null`)
+    await browser.click(`document.querySelector('[data-testid="workspace-menu-toggle"]')`)
+    await browser.wait(`document.querySelector('.ln-rail button[data-icon="home"]')?.getBoundingClientRect().height >= 44`)
     await browser.click(`document.querySelector('.ln-rail button[data-icon="home"]')`)
     await browser.wait(`[...document.querySelectorAll('.ln-sidebar .ln-conversation-row')].some(row => row.textContent.includes(${JSON.stringify(groupName)}))`)
     const sidebar = await browser.evaluate(`(() => { const r = document.querySelector('.ln-sidebar').getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width } })()`)
     assert.ok(sidebar.left >= 0 && sidebar.right <= PHONE.width + 0.5, `sidebar overlay stays inside 390px: ${JSON.stringify(sidebar)}`)
     assert.ok(sidebar.top >= 0 && sidebar.bottom <= PHONE.height + 0.5, `sidebar overlay stays inside 844px: ${JSON.stringify(sidebar)}`)
-    // 抽屉是覆盖显示：不盖住 44px 图标栏，也不盖住 38px 顶栏（只有内容区被它覆盖）。
-    assert.ok(sidebar.left >= 44 - 0.5, `the drawer leaves the rail visible: ${JSON.stringify(sidebar)}`)
-    assert.ok(sidebar.top >= 38 - 0.5, `the drawer starts below the top bar: ${JSON.stringify(sidebar)}`)
+    assert.ok(sidebar.left <= 1 && sidebar.right >= PHONE.width - 1, `list fills the frame: ${JSON.stringify(sidebar)}`)
+    assert.ok(sidebar.top >= 44 - 0.5, `list leaves the top bar visible: ${JSON.stringify(sidebar)}`)
+    assert.equal(await browser.evaluate(`!!document.querySelector('.ln-conversation')?.getBoundingClientRect().width`), false)
     await browser.capture(join(output, 'phone-390x844-groups.png'))
     await browser.click(`[...document.querySelectorAll('.ln-sidebar .ln-conversation-row')].find(row => row.textContent.includes(${JSON.stringify(groupName)}))`)
     await browser.wait(`document.querySelector('.ln-identity-pill')?.textContent.includes(${JSON.stringify(groupName)})`)
@@ -137,14 +138,15 @@ test('iPhone 390x844 keeps the phone flows in one column with the home bar respe
     assert.equal(layout.viewport.width, PHONE.width)
     assert.equal(layout.viewport.height, PHONE.height)
     assert.ok(layout.overflow <= PHONE.width, `the phone page never scrolls sideways: ${layout.overflow} > ${PHONE.width}`)
-    assert.equal(Math.round(layout.rail.width), 44, 'phone rail stays 44px so the reading column keeps its width')
-    assert.equal(Math.round(layout.topbar.height), 38, 'phone top bar keeps the 38px row')
+    assert.equal(layout.rail?.width ?? 0, 0, 'closed navigation takes no horizontal space')
+    assert.ok(layout.frame.width >= PHONE.width - 1, 'chat has the full screen width')
+    assert.equal(Math.round(layout.topbar.height), 44, 'the compact toolbar occupies one tap row')
     assert.ok(layout.composer.width >= 300, `the composer keeps a usable width: ${layout.composer.width}`)
     assert.ok(layout.composer.right <= PHONE.width + 0.5 && layout.composer.left >= -0.5, `the composer stays inside the viewport: ${JSON.stringify(layout.composer)}`)
     assert.ok(layout.composer.bottom <= PHONE.height + 0.5, `the composer does not hang below the viewport: ${layout.composer.bottom}`)
     assert.ok(layout.send.right <= PHONE.width + 0.5 && layout.send.bottom <= layout.composer.bottom + 0.5, 'the send button stays inside the composer')
     assert.ok(layout.transcript.height > 120, `the transcript still reads at 390x844: ${layout.transcript.height}`)
-    assert.equal(layout.composerFont, '14px', 'the composer keeps the 14px phone type size (no iOS focus zoom)')
+    assert.equal(layout.composerFont, '16px', 'the phone editor uses 16px to avoid iOS focus zoom')
     // 真实手机以外 env() 全为 0：padding 必须解析成合法的 0px，而不是被整条声明丢掉。
     assert.deepEqual(layout.padding, ['0px', '0px', '0px', '0px'])
     await browser.capture(join(output, 'phone-390x844-conversation.png'))
@@ -157,10 +159,11 @@ test('iPhone 390x844 keeps the phone flows in one column with the home bar respe
       const safe = await browser.evaluate(`(() => {
         const rect = selector => { const r = document.querySelector(selector).getBoundingClientRect(); return { top: r.top, bottom: r.bottom } }
         const style = getComputedStyle(document.querySelector('.ln-app'))
-        return { paddingTop: style.paddingTop, paddingBottom: style.paddingBottom, topbar: rect('.ln-topbar'), composer: rect('.ln-composer'), send: rect('.ln-send-button'), height: innerHeight }
+        const paddingBottom = getComputedStyle(document.querySelector('.ln-composer-area')).paddingBottom
+        return { paddingTop: style.paddingTop, paddingBottom, topbar: rect('.ln-topbar'), composer: rect('.ln-composer'), send: rect('.ln-send-button'), height: innerHeight }
       })()`)
       assert.equal(safe.paddingTop, `${PHONE.safeTop}px`, 'the shell gives the notch its 47px')
-      assert.equal(safe.paddingBottom, `${PHONE.safeBottom}px`, 'the shell gives the home bar its 34px')
+      assert.equal(safe.paddingBottom, `${PHONE.safeBottom}px`, 'the composer area gives the home bar its 34px')
       assert.ok(safe.topbar.top >= PHONE.safeTop - 0.5, `the top bar starts below the notch: ${safe.topbar.top}`)
       assert.ok(safe.composer.bottom <= safe.height - PHONE.safeBottom + 0.5, `the composer sits above the home bar: ${safe.composer.bottom} > ${safe.height - PHONE.safeBottom}`)
       assert.ok(safe.send.bottom <= safe.height - PHONE.safeBottom + 0.5, 'the send button is reachable above the home bar')

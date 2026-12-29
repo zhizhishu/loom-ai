@@ -60,6 +60,15 @@ describe('native.css theme contrast and control affordances', () => {
         for (const bg of surfaces) expect(contrast(fg, bg), `${name} --ln-${key} on ${bg}`).toBeGreaterThanOrEqual(4.5)
       }
       expect(contrast('#ffffff', resolve(tokens['--ln-blue']!, tokens)), `${name} white on --ln-blue`).toBeGreaterThanOrEqual(4.5)
+      // 用户气泡深石墨白字、助手气泡浅灰，日夜都保持高对比且不与纸面同色。
+      expect(contrast(resolve(tokens['--ln-user-bubble-text']!, tokens), resolve(tokens['--ln-user-bubble']!, tokens)), `${name} user bubble text`).toBeGreaterThanOrEqual(4.5)
+      expect(resolve(tokens['--ln-bubble']!, tokens)).not.toBe(resolve(tokens['--ln-bg']!, tokens))
+      expect(resolve(tokens['--ln-user-bubble']!, tokens)).not.toBe(resolve(tokens['--ln-bubble']!, tokens))
+      // 头像鲜明（用户头像蓝底白字）：与纸面区分且白字对比 >= 4.5。
+      const userAvatar = [...css.matchAll(/\.ln-user-button\{([^}]*)\}/g)].map(m => m[1]!).find(b => /background:#[0-9a-f]{6}/i.test(b))!
+      const avatarBg = /background:(#[0-9a-f]{6})/i.exec(userAvatar)![1]!
+      expect(contrast('#ffffff', avatarBg)).toBeGreaterThanOrEqual(4.5)
+      expect(contrast(avatarBg, resolve(tokens['--ln-side']!, tokens)), `${name} avatar on sidebar`).toBeGreaterThanOrEqual(2)
       expect(baseCheckbox.body).toMatch(/\bborder\s*:\s*[^;]*\bsolid\b/)
       const baseColor = borderColor(baseCheckbox.body, '')
       const nightColor = nightCheckbox.reduce((color, rule) => borderColor(rule.body, color), baseColor)

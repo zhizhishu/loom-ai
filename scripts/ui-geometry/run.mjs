@@ -88,11 +88,13 @@ async function run() {
         await wait('[data-message-id="answer"] .ln-thinking-toggle')
         if (s.order === 'warm') {
           stage = 'warm-settings'; await settings()
+          await click('[data-testid="workspace-menu-toggle"]')
           await click('.ln-rail [aria-label="对话"]')
-          await wait('.ln-identity-pill')
-          if (s.width <= 520 && await browser.evaluate('!!'+sel('.ln-sidebar'))) {
+          await wait('.ln-sidebar')
+          if (s.width <= 800) {
             await shortcut('b','KeyB',66); await browser.wait('!'+sel('.ln-sidebar'))
           }
+          await wait('.ln-identity-pill')
         }
         async function record(p) {
           stage = p; await settle(row)
@@ -119,6 +121,7 @@ async function run() {
         }
         stage='chat'
         await browser.evaluate(sel('[data-message-id="answer"] .ln-thinking-toggle')+'.scrollIntoView({block:"center",behavior:"instant"})')
+        if (await browser.evaluate('!!' + sel('.ln-inspector'))) throw Error('Chat must not open the inspector by default')
         await record('chat')
         stage='profile'; await click('.ln-user-button'); await wait('.ln-profile-menu'); await record('profile')
         stage='history'; await click('.ln-profile-menu [role=menuitem]:not([aria-keyshortcuts])')

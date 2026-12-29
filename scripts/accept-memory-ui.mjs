@@ -974,7 +974,7 @@ async function launchApp(port, width, height) {
     await waitForExpression(cdp, `Boolean(window.loom && document.querySelector('.ln-app'))`, 45_000)
     await enforceChineseInterface(cdp)
     await waitForExpression(cdp, `Boolean(
-      document.querySelector('.ln-rail [aria-label="主要页面"]')
+      document.querySelector('[data-testid="workspace-menu-toggle"]:not(:disabled)')
       && document.querySelector('.ln-user-button:not(:disabled)')
     )`, 45_000)
     const health = await request(cdp, 'health.check')

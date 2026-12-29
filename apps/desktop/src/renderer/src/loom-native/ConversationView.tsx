@@ -341,7 +341,7 @@ export function RunChatActivity({ threadId, run, live, liveRevision }: {
 }) {
   const t = useUiText()
   const bodyId = useId()
-  const [expanded, chooseExpanded] = useFollowedDisclosure(live)
+  const [expanded, chooseExpanded] = useFollowedDisclosure(false)
   // 展开过一次就把正文常驻：收起时只改 `hidden`，折叠动画才有内容可动。
   const [openedOnce, setOpenedOnce] = useState(live)
   useEffect(() => { if (expanded) setOpenedOnce(true) }, [expanded])
@@ -773,6 +773,13 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
     ? JSON.stringify([deliveryThreadId, activeAgent?.agentId, activeRootRuns.map(run => [run.id, run.executionEpoch]).sort()])
     : JSON.stringify([deliveryThreadId, activeRun?.id, activeRun?.executionEpoch])
   const foregroundAsk = useForegroundAsk({ client: client ?? null, threadId: deliveryThreadId, scopeKey: foregroundScopeKey })
+  const [askMode, setAskMode] = useState(false)
+  const asking = activeSegment === 'chat' && foregroundAskEligible && askMode
+  const returnToComposer = useRef(false)
+  const closeAsk = () => { returnToComposer.current = true; setAskMode(false) }
+  useEffect(() => {
+    if (!foregroundAskEligible || activeSegment !== 'chat') setAskMode(false)
+  }, [foregroundAskEligible, activeSegment])
   const plainDraft = !isGroup && !files.length && !quote && !/[@＠]/u.test(draft)
   // Explicit switcher actions only: default composer Enter/send remains untouched.
   const canSupplementFromForeground = Boolean(midturnEligible && exactSteer && plainDraft && draft.trim())
@@ -780,11 +787,11 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
     ? JSON.stringify([deliveryThreadId, activeAgent?.agentId, activeRun.id, activeRun.executionEpoch, target.agentRunId, target.executionEpoch])
     : null
   const supplementFromForeground = () => {
-    if (!composing.current && input.current?.value === draft && canSupplementFromForeground) sendComposer()
+    if (!composing.current && asking && canSupplementFromForeground) { closeAsk(); sendComposer() }
   }
   const canStartNewTaskFromForeground = Boolean(!ordinarySendInFlight && foregroundAskEligible && plainDraft && draft.trim() && onStartNewTask)
   const startNewTaskFromForeground = () => {
-    if (!composing.current && input.current?.value === draft && canStartNewTaskFromForeground) onStartNewTask?.(draft)
+    if (!composing.current && asking && canStartNewTaskFromForeground) { closeAsk(); onStartNewTask?.(draft) }
   }
   const [fileList, setFileList] = useState<{ client: ThreadClient; threadId: string; files: ChatDeliveredFile[]; error?: string } | null>(null)
   const [fileRetry, setFileRetry] = useState(0)
@@ -858,7 +865,7 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
   const hasFailedRun = (snapshot?.agentRuns ?? []).some(run => run.status === 'failed')
   const showStarterEmpty = !loading && !flowEntries.length && !hasFailedRun
   // 换会话就是换候选范围：上一轮的候选和光标区间一律丢掉。
-  useEffect(() => { mentionToken.current = null; setMention(null); setMentionIndex(0); setSegment('chat'); setProgressExpanded(false) }, [item?.id, snapshot?.thread.id])
+  useEffect(() => { mentionToken.current = null; setMention(null); setMentionIndex(0); setSegment('chat'); setProgressExpanded(false); setAskMode(false) }, [item?.id, snapshot?.thread.id])
   const [chatMenu, setChatMenu] = useState<{ id: string; point: { x: number; y: number } } | null>(null)
   const headerMenuId = useId()
   const { bindItem } = useSortableList({
@@ -881,9 +888,10 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
   }, [lastId, item?.id, snapshot?.throughGlobalSequence, activeSegment])
   useEffect(() => {
     if (!input.current) return
+    if (returnToComposer.current) { returnToComposer.current = false; input.current.focus() }
     input.current.style.height = 'auto'
     input.current.style.height = `${Math.min(180, Math.max(36, input.current.scrollHeight))}px`
-  }, [draft])
+  }, [draft, asking, activeSegment])
   useEffect(() => {
     if (!progressExpanded) return
     progressHost.current?.scrollIntoView?.({ block: 'nearest' })
@@ -1162,18 +1170,8 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
           stoppingRunIds={stoppingRunIds}
           onStopRun={onStopRun}
           expanded={progressExpanded}
-          onExpandedChange={setProgressExpanded}
+          onExpandedChange={open => { setProgressExpanded(open); if (!open) setAskMode(false) }}
           questionHint={progressQuestionHint && !progressExpanded}/>
-        {progressExpanded && foregroundAskEligible && <ForegroundAsk
-          key={foregroundScopeKey}
-          controller={foregroundAsk}
-          draft={ordinarySendInFlight ? '' : draft}
-          plainText={!ordinarySendInFlight && plainDraft}
-          canSupplement={canSupplementFromForeground}
-          onSupplement={supplementFromForeground}
-          supplementKey={supplementScopeKey}
-          canStartNewTask={canStartNewTaskFromForeground}
-          onStartNewTask={startNewTaskFromForeground}/>}
       </div>}
       {wakeLines.map(line => <p key={`wake:${line.recipientAgentId}`} className="ln-wake-restore" role={line.working ? 'status' : 'alert'} data-state={line.state}>{line.label}</p>)}
       {endedRun?.status === 'failed' && <RunFailure run={endedRun} runs={snapshot?.agentRuns ?? []} agent={displayAgents.find(agent => agent.agentId === endedRun.agentId) ?? null} sending={sending} onRetry={retryHint ? undefined : onRetryRun} retryHint={retryHint} onConfigure={onConfigureRuntime} onOpenRuntimeSetup={onOpenRuntimeSetup} platform={hostPlatform}/>}
@@ -1209,7 +1207,18 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
             key={a.id} approval={a} agentName={displayAgents.find(agent=>agent.agentId===a.agentId)?.displayName ?? a.agentId}
             busy={approvalBusy} onResolve={onResolveApproval}/>)}
       {resolvedApproval && <p className="ln-approval-result" data-slot="approval-result" data-state={resolvedApproval.status} aria-label={`${approvalStatusLabel(resolvedApproval.status, resolvedApproval.resolutionCode)}的授权`}><Icon name={resolvedApproval.status === 'approved' ? 'check' : 'blocked'} size={14}/><span>{resolvedApproval.actionSummary}</span><em>{approvalStatusLabel(resolvedApproval.status, resolvedApproval.resolutionCode)}</em></p>}
-      {activeSegment === 'chat' && <form className="ln-composer"
+      {asking && <ForegroundAsk
+          key={foregroundAsk.scope}
+          onClose={closeAsk}
+          controller={foregroundAsk}
+          draft={ordinarySendInFlight ? '' : draft}
+          plainText={!ordinarySendInFlight && plainDraft}
+          canSupplement={canSupplementFromForeground}
+          onSupplement={supplementFromForeground}
+          supplementKey={supplementScopeKey}
+          canStartNewTask={canStartNewTaskFromForeground}
+          onStartNewTask={startNewTaskFromForeground}/>}
+      {activeSegment === 'chat' && !asking && <form className="ln-composer"
         onDragOver={event => {
           if (Array.from(event.dataTransfer.types).includes('Files')) { event.preventDefault(); event.dataTransfer.dropEffect = 'copy' }
         }}
@@ -1239,6 +1248,7 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
                   <button type="button" className="ln-action" data-testid="midturn-foreground" onClick={() => {
                     if (!composing.current && input.current?.value === draft) {
                       setProgressExpanded(true)
+                      setAskMode(true)
                       if (!foregroundAsk.pending && !foregroundAsk.text.length) foregroundAsk.setText(draft)
                     }
                   }}>{t('带入前台快问')}</button>
@@ -1248,6 +1258,11 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
                 }}>{hint.kind === 'redirect' ? t('发送改向说明（不停止运行）') : t('发送补充到当前执行')}</button>}
         </div>}
         {mentionOpen && <MentionPopup id="ln-mention-options" options={mentionChoices} activeIndex={mentionActiveIndex} onPick={pickMention} onHover={setMentionIndex}/>}
+        <footer className="ln-composer-footer"><div className="ln-composer-left">
+          {isGroup && activeMembers.length > 0 && <IconButton icon="at" label={t('提及助手')} onClick={() => insertMention()}/>}
+          <input ref={fileInput} type="file" multiple accept={USER_ATTACHMENT_ACCEPT} hidden onChange={event => { addPickedAttachments(event.target.files, files, onFiles); event.target.value = '' }}/>
+          <IconButton icon="plus" label={t('添加附件，也可以直接粘贴图片')} onClick={() => fileInput.current?.click()}/>
+        </div>
         <textarea ref={input} value={draft}
           onChange={event => { onDraft(event.target.value); syncMention(event.target) }}
           aria-label={t('给{0}发消息', speakerName)} placeholder={t('给 {0} 发消息', speakerName)} rows={1}
@@ -1281,14 +1296,12 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
               event.currentTarget.form?.requestSubmit()
             }
           }}/>
-        <footer className="ln-composer-footer"><div className="ln-composer-left">
-          {isGroup && activeMembers.length > 0 && <IconButton icon="at" label={t('提及助手')} onClick={() => insertMention()}/>}
-          <input ref={fileInput} type="file" multiple accept={USER_ATTACHMENT_ACCEPT} hidden onChange={event => { addPickedAttachments(event.target.files, files, onFiles); event.target.value = '' }}/>
-          <IconButton icon="plus" label={t('添加附件，也可以直接粘贴图片')} onClick={() => fileInput.current?.click()}/>
+          {foregroundAskEligible && <button type="button" data-testid="foreground-open" className="ln-action"
+            title={t('前台快问')} onClick={() => { if (!composing.current) setAskMode(true) }}>{t('快问')}</button>}
           {client && modelAgent && onRuntimeSaved && onModelCatalogRetry &&
             <ComposerModelPicker key={JSON.stringify([item?.threadId ?? item?.id, modelAgent.agentId])} client={client} agent={modelAgent}
               permissions={computerAgents} catalog={modelCatalog} theme={theme} onSaved={onRuntimeSaved} onRetry={onModelCatalogRetry}/>}
-        </div><button className="ln-send-button" type="submit" aria-label={sendLabel} title={!hasDraftContent ? (sending ? t('正在发送') : t('先输入消息或添加附件')) : sendLabel} disabled={!hasDraftContent || complexBlocked}>{(sending && !hasDraftContent) || complexBlocked ? <span className="ln-spinner"/> : <Icon name="up" size={17}/>}</button></footer>
+        <button className="ln-send-button" type="submit" aria-label={sendLabel} title={!hasDraftContent ? (sending ? t('正在发送') : t('先输入消息或添加附件')) : sendLabel} disabled={!hasDraftContent || complexBlocked}>{(sending && !hasDraftContent) || complexBlocked ? <span className="ln-spinner"/> : <Icon name="up" size={17}/>}</button></footer>
       </form>}
     </div>
     <ContextActionMenu open={!!chatMenu && menuItems.length > 0} anchor={chatMenu?.point ?? null}

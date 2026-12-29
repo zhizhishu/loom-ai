@@ -226,6 +226,8 @@ test('real page creates and starts the work, then approves the relay scope for t
     report.steps.noWorkersBeforeApproval = true
 
     // ---- approve the scope in the real panel ----
+    assert.equal(ab.abClick(tabId, UI.workspaceMenu, { env: process.env }).verdict, 'OK', 'workspace menu')
+    await waitFor(`!!document.querySelector(${JSON.stringify(UI.runEntry)})?.getBoundingClientRect().width`, 30)
     assert.notEqual(ab.abClick(tabId, UI.runEntry, { env: process.env }).verdict, 'FAILED', 'the run surface entry was not clickable')
     await waitFor(`return !!document.querySelector(${JSON.stringify(UI.relay)})`, 120)
     if (!(await evalValue(`return !!document.querySelector('.ln-control-budgets')`))) {

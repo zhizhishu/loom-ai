@@ -927,6 +927,10 @@ human-confirmed capability proposal flow from two local MIT reference snapshots:
   `packages/web-ui/src/components/chat/TaskCapsule.tsx` (collapsible activity summary)
   adapted in `apps/desktop/src/renderer/src/loom-native/progress-question.ts` and
   `RunningActivity.tsx`. The same snapshot informed these further adaptations:
+  `packages/web-ui/src/components/workspace/{WorkspacePage,Sidebar}.tsx`,
+  `packages/web-ui/src/components/chat/{Composer,TranscriptList,BotActivityRow}.tsx`
+  and `packages/web-ui/src/styles/app.css` (responsive workspace navigation,
+  conversation column, composer, activity and disclosure in LOOM's native renderer),
   `packages/web-ui/src/components/workspace/SpotlightShell.tsx` (Quick Ask),
   `packages/web-ui/src/components/canvas/CanvasViewerModal.tsx` (versioned image comments),
   `packages/protocol/src/cron-humanize.ts` and `ios/Sources/RokBotCore/RoutineScheduleFormatter.swift` (schedule presets),

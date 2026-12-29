@@ -210,10 +210,11 @@ export function ThinkingLoader({
 }
 
 /** Working rows use the same quiet transcript line as terminal events. */
-export function RunningActivity({ label, className, stopping = false, onStop, children }: {
+export function RunningActivity({ label, className, stopping = false, runId, onStop, children }: {
   label: string
   className?: string
   stopping?: boolean
+  runId?: string
   onStop?(): void
   children?: ReactNode
 }) {
@@ -221,6 +222,7 @@ export function RunningActivity({ label, className, stopping = false, onStop, ch
     <p
       className={['ln-running-status', className].filter(Boolean).join(' ')}
       data-state={stopping ? 'stopping' : 'working'}
+      data-run-id={runId}
       aria-busy="true"
     >
       {label ? <ThinkingLoader size="sm" variant="plain" phases={[label]}/> : null}
@@ -229,6 +231,7 @@ export function RunningActivity({ label, className, stopping = false, onStop, ch
         type="button"
         className="ln-action is-danger"
         data-testid="stop-current-run"
+        data-run-id={runId}
         aria-label={uiAttribute("停止本次运行")}
         disabled={stopping}
         onClick={onStop}
@@ -258,7 +261,7 @@ export function runActivitySummary(
   return worked
 }
 
-// Activity summary and disclosure adapted from RokBot TaskCapsule.tsx (MIT).
+// Activity summary and disclosure adapted from RokBot TaskCapsule.tsx and BotActivityRow.tsx (MIT).
 // Copyright (c) 2026 rokbot contributors; see THIRD_PARTY_NOTICES.md.
 type RunProgressBlocker = 'approval' | 'question'
 type RunProgressState = { kind: 'stopping' | 'approval' | 'question' | 'queued' | 'running' | 'waiting'; label: string; blocker: RunProgressBlocker | null }
@@ -338,10 +341,10 @@ export function RunProgress({ runs, nameFor, waitingRuns, pendingApprovalRunIds,
     ? expanded ? uiAttribute('收起进度') : questionHint ? uiAttribute('查看当前进度') : uiAttribute('查看进度')
     : label
   const toggle = <button type="button" className="ln-action" data-testid="run-progress-toggle" aria-expanded={expanded} aria-controls={panelId} onClick={() => onExpandedChange(!expanded)}>
-    <Icon name={expanded ? 'up' : 'down'} size={14}/>{toggleText}
+    <Icon name={expanded ? 'up' : 'down'} size={14}/><span>{toggleText}</span>
   </button>
   return <div>
-    <RunningActivity label={single ? label : ''} stopping={single?.state.kind === 'stopping'}
+    <RunningActivity label={single ? label : ''} stopping={single?.state.kind === 'stopping'} runId={single?.run.id}
       onStop={single && onStopRun && canStopRun(single.state) ? () => onStopRun(single.run) : undefined}>
       {toggle}
     </RunningActivity>

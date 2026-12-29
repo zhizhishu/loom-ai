@@ -763,6 +763,18 @@ describe('foreground quick ask in the expanded progress capsule', () => {
     snapshot('与 Nova 的对话', [member('a1', 'Nova')], { agentRuns, ...over })
   const progressToggle = (host: HTMLElement): HTMLButtonElement | null =>
     host.querySelector<HTMLButtonElement>('[data-testid="run-progress-toggle"]')
+  const enterAsk = async (host: HTMLElement) => {
+    const button = host.querySelector<HTMLButtonElement>('[data-testid="foreground-open"]')!
+    expect(button).not.toBeNull()
+    await click(button)
+    expect(host.querySelector('.ln-composer textarea')).toBeNull()
+    expect(host.querySelectorAll('[data-testid="foreground-ask-input"]')).toHaveLength(1)
+  }
+  const leaveAsk = async (host: HTMLElement) => {
+    await click(host.querySelector<HTMLButtonElement>('[data-testid="foreground-close"]')!)
+    expect(host.querySelector('[data-testid="foreground-ask"]')).toBeNull()
+    expect(host.querySelectorAll('.ln-composer textarea')).toHaveLength(1)
+  }
   const askSection = (host: HTMLElement): HTMLElement | null =>
     host.querySelector<HTMLElement>('[data-testid="foreground-ask"]')
   const askInput = (host: HTMLElement): HTMLInputElement =>
@@ -806,7 +818,26 @@ describe('foreground quick ask in the expanded progress capsule', () => {
     await act(async () => { call.resolve(value); await Promise.resolve(); await Promise.resolve() })
   }
 
-  it('answers in the expanded capsule while the background run stays busy and never triggers a normal send', async () => {
+  it('opens only on request, restores the ordinary editor on Escape and preserves both drafts', async () => {
+    const { client, pending } = foregroundClient()
+    const onSend = vi.fn()
+    const screen = await render(view(client, singleThread(), [], { draft: '保留普通草稿', onSend }))
+    try {
+      await enterAsk(screen.host)
+      await typeInto(askInput(screen.host), '先问一句')
+      await press(askInput(screen.host), 'Escape')
+      expect(askSection(screen.host)).toBeNull()
+      const editor = screen.host.querySelector<HTMLTextAreaElement>('.ln-composer textarea')!
+      expect(editor.value).toBe('保留普通草稿')
+      expect(document.activeElement).toBe(editor)
+      await enterAsk(screen.host)
+      expect(askInput(screen.host).value).toBe('先问一句')
+      expect(pending).toHaveLength(0)
+      expect(onSend).not.toHaveBeenCalled()
+    } finally { await screen.unmount() }
+  })
+
+  it('answers from the shared composer while the background run stays busy and never triggers a normal send', async () => {
     const { client, request, pending } = foregroundClient()
     const onSend = vi.fn(), onDraft = vi.fn(), onStopRun = vi.fn()
     const screen = await render(view(client, singleThread(), [], { draft: '目前进度呢？', onSend, onDraft, onStopRun }))
@@ -814,6 +845,7 @@ describe('foreground quick ask in the expanded progress capsule', () => {
       expect(askSection(screen.host)).toBeNull()
       expect(screen.host.textContent).not.toContain('前台快问')
       await click(progressToggle(screen.host) as HTMLButtonElement)
+      await enterAsk(screen.host)
       const ask = askSection(screen.host)
       expect(ask).not.toBeNull()
       expect(ask?.textContent).toContain('前台快问')
@@ -841,6 +873,7 @@ describe('foreground quick ask in the expanded progress capsule', () => {
       expect(screen.host.textContent).not.toContain('不可见推理')
       expect(progressToggle(screen.host)?.getAttribute('aria-expanded')).toBe('true')
       expect(screen.host.textContent).toContain('Nova正在处理')
+      await leaveAsk(screen.host)
       const composer = screen.host.querySelector<HTMLTextAreaElement>('.ln-composer textarea') as HTMLTextAreaElement
       expect(composer.value).toBe('目前进度呢？')
       expect(onSend).not.toHaveBeenCalled()
@@ -855,6 +888,7 @@ describe('foreground quick ask in the expanded progress capsule', () => {
     const screen = await render(view(client, singleThread(), [], { draft: '目前进度呢？' }))
     try {
       await click(progressToggle(screen.host) as HTMLButtonElement)
+      await enterAsk(screen.host)
       await typeInto(askInput(screen.host), '折叠后还在吗？')
       await click(askSubmit(screen.host))
       expect(pending).toHaveLength(1)
@@ -863,6 +897,7 @@ describe('foreground quick ask in the expanded progress capsule', () => {
       expect(askSection(screen.host)).toBeNull()
       await settlePending(pending[0]!, { isolated: true, threadId: 'th-1', text: '折叠期间到达的回答' })
       await click(progressToggle(screen.host) as HTMLButtonElement)
+      await enterAsk(screen.host)
       expect(askAnswer(screen.host)?.textContent).toBe('折叠期间到达的回答')
 
       await typeInto(askInput(screen.host), '第一问')
@@ -887,6 +922,7 @@ describe('foreground quick ask in the expanded progress capsule', () => {
     const screen = await render(view(first.client, singleThread(), [], { draft: '目前进度呢？' }))
     try {
       await click(progressToggle(screen.host) as HTMLButtonElement)
+      await enterAsk(screen.host)
       await typeInto(askInput(screen.host), '未隔离问题')
       await click(askSubmit(screen.host))
       await settlePending(first.pending[0]!, { isolated: false, threadId: 'th-1', text: '未隔离回答', reasoning: '未隔离推理' })
@@ -912,6 +948,7 @@ describe('foreground quick ask in the expanded progress capsule', () => {
       await screen.rerender(view(first.client, secondThread, [], { item: secondItem, draft: '目前进度呢？' }))
       expect(askSection(screen.host)).toBeNull()
       await click(progressToggle(screen.host) as HTMLButtonElement)
+      await enterAsk(screen.host)
       expect(askInput(screen.host).value).toBe('')
       await settlePending(first.pending[2]!, { isolated: true, threadId: 'th-1', text: '旧线程回答' })
       expect(screen.host.textContent).not.toContain('旧线程回答')
@@ -938,6 +975,7 @@ describe('foreground quick ask in the expanded progress capsule', () => {
     const screen = await render(view(client, singleThread([activeRun({ id: 'run-live', executionEpoch: 7 })]), [], { draft: '目前进度呢？' }))
     try {
       await click(progressToggle(screen.host) as HTMLButtonElement)
+      await enterAsk(screen.host)
       await typeInto(askInput(screen.host), '后台还在忙吗？')
       await click(askSubmit(screen.host))
       await settlePending(pending[0]!, { isolated: true, threadId: 'th-1', text: '旧纪元回答' })
@@ -957,11 +995,13 @@ describe('foreground quick ask in the expanded progress capsule', () => {
     const screen = await render(view(client, singleThread(), [], { draft: '换个方法', onDraft }))
     try {
       await click(progressToggle(screen.host) as HTMLButtonElement)
+      await enterAsk(screen.host)
       const imports = screen.host.querySelectorAll<HTMLButtonElement>('[data-testid="foreground-ask-import"]')
       expect(imports).toHaveLength(1)
       expect(screen.host.querySelector('[data-testid="foreground-ask-bring"]')).toBeNull()
       await click(imports[0] as HTMLButtonElement)
       expect(askInput(screen.host).value).toBe('换个方法')
+      await leaveAsk(screen.host)
       const composer = screen.host.querySelector<HTMLTextAreaElement>('.ln-composer textarea') as HTMLTextAreaElement
       expect(composer.value).toBe('换个方法')
       expect(onDraft).not.toHaveBeenCalled()
@@ -1119,7 +1159,8 @@ describe('foreground quick ask in the expanded progress capsule', () => {
       expect(toggle.textContent).toContain('查看当前进度')
       await click(toggle)
       expect(progressScreen.host.querySelectorAll('[data-testid="midturn-action"]')).toHaveLength(0)
-      expect(progressScreen.host.querySelectorAll('[data-testid="foreground-ask"]')).toHaveLength(1)
+      expect(progressScreen.host.querySelector('[data-testid="foreground-ask"]')).toBeNull()
+      expect(progressScreen.host.querySelectorAll('[data-testid="foreground-open"]')).toHaveLength(1)
       expect(progressSend).not.toHaveBeenCalled()
       expect(progressDraft).not.toHaveBeenCalled()
       expect((progressScreen.host.querySelector('.ln-composer textarea') as HTMLTextAreaElement).value).toBe('做到哪里了')
@@ -1196,9 +1237,11 @@ describe('foreground quick ask in the expanded progress capsule', () => {
       expect(askInput(chatScreen.host).value).toBe('今天心情不太好')
       expect(progressToggle(chatScreen.host)?.getAttribute('aria-expanded')).toBe('true')
       await typeInto(askInput(chatScreen.host), '保留独立输入')
-      await click(bring as HTMLButtonElement)
+      await leaveAsk(chatScreen.host)
+      await click(chatScreen.host.querySelector<HTMLButtonElement>('[data-testid="midturn-foreground"]')!)
       expect(askInput(chatScreen.host).value).toBe('保留独立输入')
       expect(pending).toHaveLength(0)
+      await leaveAsk(chatScreen.host)
       const textarea = chatScreen.host.querySelector<HTMLTextAreaElement>('.ln-composer textarea') as HTMLTextAreaElement
       const enter = await press(textarea, 'Enter')
       expect(enter.defaultPrevented).toBe(true)
@@ -1252,6 +1295,7 @@ describe('foreground quick ask in the expanded progress capsule', () => {
     try {
       expect(progressToggle(ready.host)).not.toBeNull()
       await click(progressToggle(ready.host) as HTMLButtonElement)
+      await enterAsk(ready.host)
       expect(askSection(ready.host)).not.toBeNull()
       expect(ready.host.querySelectorAll('[data-testid="foreground-ask"]')).toHaveLength(1)
       expect(ready.host.querySelector('[data-testid="midturn-action"]')).toBeNull()
@@ -1272,6 +1316,7 @@ describe('foreground quick ask in the expanded progress capsule', () => {
         const toggle = progressToggle(screen.host)
         if (toggle) await click(toggle)
         expect(askSection(screen.host), entry.name).toBeNull()
+        expect(screen.host.querySelector('[data-testid="foreground-open"]'), entry.name).toBeNull()
       } finally {
         await screen.unmount()
       }
@@ -1287,6 +1332,7 @@ describe('foreground quick ask in the expanded progress capsule', () => {
     }))
     try {
       await click(progressToggle(screen.host) as HTMLButtonElement)
+      await enterAsk(screen.host)
       expect(screen.host.querySelector('[data-testid="midturn-action"]')).toBeNull()
       expect(screen.host.querySelector('[data-testid="foreground-mode-supplement"]')?.hasAttribute('disabled')).toBe(true)
       const mode = (id: string) => screen.host.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`) as HTMLButtonElement
@@ -1304,6 +1350,7 @@ describe('foreground quick ask in the expanded progress capsule', () => {
       const enter = await press(textarea, 'Enter')
       expect(enter.defaultPrevented).toBe(true)
       expect(onSend).toHaveBeenCalledTimes(1)
+      await enterAsk(screen.host)
       await click(mode('foreground-mode-ask'))
       await typeInto(askInput(screen.host), '后台还好吗？')
       await press(askInput(screen.host), 'Enter')
@@ -1325,6 +1372,7 @@ describe('foreground quick ask in the expanded progress capsule', () => {
         const toggle = progressToggle(blocked.host)
         if (toggle) await click(toggle)
         expect(askSection(blocked.host), name).toBeNull()
+        expect(blocked.host.querySelector('[data-testid="foreground-open"]'), name).toBeNull()
         expect(blocked.host.querySelector('[data-testid="foreground-mode-new-task"]'), name).toBeNull()
       } finally { await blocked.unmount() }
     }
@@ -1335,6 +1383,7 @@ describe('foreground quick ask in the expanded progress capsule', () => {
     }))
     try {
       await click(progressToggle(mention.host) as HTMLButtonElement)
+      await enterAsk(mention.host)
       const mentionSupplement = mention.host.querySelector<HTMLButtonElement>('[data-testid="foreground-mode-supplement"]') as HTMLButtonElement
       const mentionNewTask = mention.host.querySelector<HTMLButtonElement>('[data-testid="foreground-mode-new-task"]') as HTMLButtonElement
       expect(mentionSupplement.hasAttribute('disabled')).toBe(true)
@@ -1353,6 +1402,7 @@ describe('foreground quick ask in the expanded progress capsule', () => {
     }))
     try {
       await click(progressToggle(supp.host) as HTMLButtonElement)
+      await enterAsk(supp.host)
       const mode = (id: string) => supp.host.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`) as HTMLButtonElement
       await click(mode('foreground-mode-supplement'))
       expect(supplementSend).not.toHaveBeenCalled()
@@ -1371,6 +1421,7 @@ describe('foreground quick ask in the expanded progress capsule', () => {
     }))
     try {
       await click(progressToggle(screen.host) as HTMLButtonElement)
+      await enterAsk(screen.host)
       const supplement = screen.host.querySelector<HTMLButtonElement>('[data-testid="foreground-mode-supplement"]') as HTMLButtonElement
       expect(supplement.disabled).toBe(true)
       const newTask = screen.host.querySelector<HTMLButtonElement>('[data-testid="foreground-mode-new-task"]') as HTMLButtonElement
@@ -1379,6 +1430,7 @@ describe('foreground quick ask in the expanded progress capsule', () => {
       expect(onSend).not.toHaveBeenCalled()
       expect(onStartNewTask).not.toHaveBeenCalled()
       expect(pending).toHaveLength(0)
+      await leaveAsk(screen.host)
       const textarea = screen.host.querySelector<HTMLTextAreaElement>('.ln-composer textarea') as HTMLTextAreaElement
       const enter = await press(textarea, 'Enter')
       expect(enter.defaultPrevented).toBe(true)
@@ -1397,6 +1449,7 @@ describe('foreground quick ask in the expanded progress capsule', () => {
     }))
     try {
       await click(progressToggle(screen.host) as HTMLButtonElement)
+      await enterAsk(screen.host)
       expect(askSection(screen.host)).not.toBeNull()
       expect(askInput(screen.host).value).toBe('')
       expect(screen.host.querySelector('[data-testid="foreground-ask-import"]')).toBeNull()
@@ -1418,6 +1471,7 @@ describe('foreground quick ask in the expanded progress capsule', () => {
       expect(onStartNewTask).not.toHaveBeenCalled()
       expect(onStopRun).not.toHaveBeenCalled()
 
+      await leaveAsk(screen.host)
       const textarea = screen.host.querySelector<HTMLTextAreaElement>('.ln-composer textarea') as HTMLTextAreaElement
       const sendEnter = await press(textarea, 'Enter')
       expect(sendEnter.defaultPrevented).toBe(true)
@@ -1427,9 +1481,11 @@ describe('foreground quick ask in the expanded progress capsule', () => {
       expect(onDraft).not.toHaveBeenCalled()
 
       await settlePending(pending[0]!, { isolated: true, threadId: 'th-1', text: '独立快答一', reasoning: '不可见推理' })
+      await enterAsk(screen.host)
       expect(askAnswer(screen.host)?.textContent).toBe('独立快答一')
       expect(screen.host.textContent).not.toContain('不可见推理')
-      expect(textarea.value).toBe('主草稿：补充到当前执行')
+      await leaveAsk(screen.host)
+      expect((screen.host.querySelector('.ln-composer textarea') as HTMLTextAreaElement).value).toBe('主草稿：补充到当前执行')
       expect(onSend).toHaveBeenCalledTimes(1)
       expect(onStopRun).not.toHaveBeenCalled()
     } finally { await screen.unmount() }
@@ -1450,6 +1506,7 @@ describe('foreground quick ask in the expanded progress capsule', () => {
     try {
       expect(screen.host.textContent).toContain('待确认…')
       await click(progressToggle(screen.host) as HTMLButtonElement)
+      await enterAsk(screen.host)
       expect(askSection(screen.host)).not.toBeNull()
       expect(askInput(screen.host).value).toBe('')
       expect(screen.host.querySelector('[data-testid="foreground-ask-import"]')).toBeNull()
@@ -1478,6 +1535,7 @@ describe('foreground quick ask in the expanded progress capsule', () => {
       expect(askAnswer(screen.host)?.textContent).toBe('独立快答二')
       expect(screen.host.textContent).not.toContain('原发送正文')
 
+      await leaveAsk(screen.host)
       const textarea = screen.host.querySelector<HTMLTextAreaElement>('.ln-composer textarea') as HTMLTextAreaElement
       const enter = await press(textarea, 'Enter')
       expect(enter.defaultPrevented).toBe(true)

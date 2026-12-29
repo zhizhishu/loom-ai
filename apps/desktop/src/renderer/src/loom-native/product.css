@@ -6,8 +6,8 @@
 @layer components {
 /* 窗口与三栏用中性格子（--ln-bg / --ln-side）直接铺色：不再铺装饰渐变，
    也不给常驻面板挂 backdrop-filter；只有真正浮在内容上的浮层保留一层薄模糊。 */
-.ln-topbar{background:var(--ln-side)}
-.ln-frame{background:var(--ln-bg);border:1px solid var(--ln-glass-line);box-shadow:var(--ln-shadow)}
+.ln-topbar{background:var(--ln-bg)}
+.ln-frame{background:var(--ln-bg);border:0;box-shadow:none}
 .ln-sidebar{background:var(--ln-side)}
 .ln-conversation{background:var(--ln-bg)}
 .ln-surface-dialog.ln-rename-dialog{width:min(400px,calc(100vw - 32px))}

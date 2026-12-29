@@ -9,6 +9,7 @@ import { PendingInbox } from './PendingInbox'
 import type { AgentRunView, ActionApprovalView, LocalAttachmentOwnerLocator, StoredCommandResult,WorkspaceSelection } from '@contracts'
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
+import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import type { BusinessEnvironment } from '../business-environment'
 import type { ArtifactSelection, ConversationItem, InspectorTab, InspectorMode, WorkItem } from './types'
 import { useLoomData } from './useLoomData'
@@ -20,7 +21,7 @@ import { refreshArtifactSelection } from './artifact-service'
 import { withQuote, type ArtifactQuote } from './artifact-quote'
 import { SharePortProvider } from './share-dialog'
 import { Avatar } from './Avatar'
-import { Icon, IconButton } from './icons'
+import { Icon, IconButton, type IconName } from './icons'
 import './native.css'
 import './product.css'
 import { ConfirmDialog, FormMessage, SurfaceDialog } from './Controls'
@@ -235,8 +236,7 @@ type ThreadAction = { threadId: string; title: string } & (
   { kind: 'hide' } | { kind: 'rename' | 'delete'; expectedVersion: number }
 )
 
-/** PiBot-style React/Vite application frame with a new Mikka-reference component
- * tree. Only the authenticated adapter, domain types and animated avatar are shared. */
+/** Secondary destinations share the workspace menu, not a permanent third column. */
 export function RailBottom({ children }: { children: React.ReactNode }) {
   return <div className="ln-rail-bottom">{children}</div>
 }
@@ -383,14 +383,19 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
     return()=>window.removeEventListener('loom-outbox-changed',count)
   },[data.conversations])
 
-  const [sidebarOpen, setSidebarOpen] = useState(() => window.innerWidth > 800)
-  const [inspectorOpen, setInspectorOpen] = useState(() => window.innerWidth > 800)
+  // Adapted from rokbot packages/web-ui/src/components/workspace/WorkspacePage.tsx
+  // Copyright (c) 2026 rokbot contributors (MIT). Desktop collapse and phone navigation are independent.
+  const [compact, setCompact] = useState(() => window.innerWidth <= 800)
+  const [desktopSidebar, setDesktopSidebar] = useState(true)
+  const [mobileList, setMobileList] = useState(false)
+  const sidebarOpen = compact ? mobileList : desktopSidebar
+  const setSidebarOpen = compact ? setMobileList : setDesktopSidebar
+  const [inspectorOpen, setInspectorOpen] = useState(false)
   useEffect(() => {
-    const narrow = window.matchMedia('(max-width: 520px)')
-    const collapseForNarrow = () => { if (narrow.matches) setInspectorOpen(false) }
-    collapseForNarrow()
-    narrow.addEventListener('change', collapseForNarrow)
-    return () => narrow.removeEventListener('change', collapseForNarrow)
+    const narrow = window.matchMedia('(max-width: 800px)')
+    const changeLayout = () => { setCompact(narrow.matches); setMobileList(false) }
+    narrow.addEventListener('change', changeLayout)
+    return () => narrow.removeEventListener('change', changeLayout)
   }, [])
   const [expanded, setExpanded] = useState(false)
   const frameRef = useRef<HTMLElement>(null)
@@ -463,7 +468,7 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
   const [automationDirty, setAutomationDirty] = useState(false)
   const [pendingAutomationLeave, setPendingAutomationLeave] = useState<(() => void) | null>(null)
   const openAutomations = () => leaveSettings(() => safeInspectorAction(() => {
-    setSettingsSection(null); setCapabilityDirty(false); setCanvasOpen(false); setAutomationsOpen(true)
+    setSettingsSection(null); setCapabilityDirty(false); setCanvasOpen(false); setMobileList(false); setAutomationsOpen(true)
   }))
   // The page's unsaved edits guard the same navigations the settings page does.
   const leaveAutomations = (action: () => void) => { if (automationsOpen && automationDirty) setPendingAutomationLeave(() => action); else action() }
@@ -487,8 +492,7 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
   const runSurfaceOpener = useRef<HTMLElement | null>(null)
   const [roomInitialWorkspace,setRoomInitialWorkspace] = useState<WorkspaceSelection|null>(null)
   const [roomMode, setRoomMode] = useState<'assistant' | 'group' | 'work'>('group')
-  // 两个 ＋ 分工：左侧 rail 那个新建助手（对话框的「新建助手」页），
-  // 会话列表头那个新建群聊；共用一个弹窗，只换 mode。没有第三个入口。
+  // 菜单里新建助手，会话列表头的 ＋ 新建群聊；共用一个弹窗，只换 mode。
   const beginAssistant = () => { setRoomInitialWorkspace(null);setRoomMode('assistant'); setNewRoom(true) }
   const beginConversation = () => { setRoomInitialWorkspace(null);setRoomMode('group'); setNewRoom(true) }
   const beginWork = () => { setRoomInitialWorkspace(null);setRoomMode('work'); setNewRoom(true) }
@@ -521,9 +525,16 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
   const [dockSelection, setDockSelection] = useState<{ threadId: string | null; taskId: string | null } | null>(null)
   const [capabilityEpoch, setCapabilityEpoch] = useState(0)
   const [capabilityDirty, setCapabilityDirty] = useState(false)
+  useEffect(() => {
+    if (compact && !capabilityDirty) setInspectorOpen(false)
+  }, [compact])
   const [pendingInspectorAction, setPendingInspectorAction] = useState<(() => void) | null>(null)
   const safeInspectorAction = (action: () => void) => { if (capabilityDirty) setPendingInspectorAction(() => action); else action() }
-  const openCreatedConversation: typeof data.openConversation = (...args) => guardedSettingsTask(leaveSettings, () => { setSettingsSection(null); setCanvasOpen(false); return data.openConversation(...args) })
+  const openCreatedConversation: typeof data.openConversation = (...args) => guardedSettingsTask(leaveSettings, () => {
+    setSettingsSection(null); setCanvasOpen(false); setMobileList(false)
+    if (!capabilityDirty) closeInspector()
+    return data.openConversation(...args)
+  })
   const manageAssistant = (agentId?: string, create = false) => {
     const activeElement = document.activeElement
     studioRestoreFocus.current = activeElement instanceof HTMLElement ? activeElement : null
@@ -577,6 +588,9 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
   }, [environment.client, selectedThreadId, grantEpoch, reviewOpen])
   const roomGrants = grantState?.thread === selectedThreadId && grantState?.client === environment.client ? grantState : null
   const grants = roomGrants?.rows.filter(g => g.expiresAt === null || g.expiresAt * 1000 > Date.now()) ?? []
+  const closeInspector = () => {
+    setRightDetail(null); setInspectorOpen(false); setExpanded(false); setCapabilityDirty(false)
+  }
   const showDetail = (file: ChatDeliveredFile|null) => {
     if (!selectedThreadId) return
     safeInspectorAction(() => {
@@ -645,7 +659,11 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
   const settingsLeaveGuard = useRef<SettingsLeaveGuard | null>(null)
   const registerSettingsLeave = useRef((guard: SettingsLeaveGuard | null) => { settingsLeaveGuard.current = guard }).current
   const leaveSettings: SettingsLeaveGuard = (action, keep) => { const guard = settingsSection ? settingsLeaveGuard.current : null; if (guard) guard(action, keep); else action() }
-  const select = (item: ConversationItem, remember = true, taskId: string | null = null) => leaveSettings(() => { void selectNow(item, remember, taskId) })
+  // Ordinary thread navigation returns to chat. Explicit work-result navigation uses selectNow directly.
+  const select = (item: ConversationItem, remember = true, taskId: string | null = null) => leaveSettings(() => {
+    closeInspector()
+    void selectNow(item, remember, taskId)
+  })
   const selectNow = async (item: ConversationItem, remember: boolean, taskId: string | null) => {
     setSettingsSection(null)
     setCanvasOpen(false)
@@ -655,7 +673,7 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
       selectionHistory.current = [...selectionHistory.current.slice(0, historyIndex.current + 1), item]
       historyIndex.current = selectionHistory.current.length - 1; updateHistory(value => value + 1)
     }
-    if (window.innerWidth <= 800) setSidebarOpen(false)
+    setMobileList(false)
     try { await data.select(item) } catch (error) { report(error) }
   }
   // Selecting any conversation is a page change: automation and inspector drafts ask first, then the settings guard runs.
@@ -668,6 +686,7 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
     if (conversation) { openItem(conversation, true, taskId); return }
     leaveSettings(() => leaveAutomations(() => safeInspectorAction(() => {
       setSettingsSection(null); setAutomationsOpen(false); setAutomationDirty(false); setCapabilityDirty(false); setCanvasOpen(false)
+      closeInspector(); setMobileList(false)
       setDockSelection({ threadId, taskId })
       void data.openConversation(threadId).catch(report)
     })))
@@ -679,7 +698,7 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
       setAutomationsOpen(false); setAutomationDirty(false); setCapabilityDirty(false); setCanvasOpen(false)
       setMembersThreadId(item.threadId!)
       if (item.threadId !== data.snapshot?.thread.id) select(item)
-      else if (window.innerWidth <= 800) setSidebarOpen(false)
+      else setMobileList(false)
     }))
   }
   const showMembers = () => { if (active?.threadId) setMembersThreadId(active.threadId) }
@@ -1020,7 +1039,7 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
   }
   const openWork = (mode: InspectorMode = 'work', item?: WorkItem) => leaveSettings(() => safeInspectorAction(() => { setSettingsSection(null)
     leaveAutomations(() => {
-      setAutomationsOpen(false); setCanvasOpen(false); setCapabilityDirty(false); setRightDetail(null); setInspectorMode(mode); setInspectorOpen(true); setExpanded(false)
+      setAutomationsOpen(false); setCanvasOpen(false); setMobileList(false); setCapabilityDirty(false); setRightDetail(null); setInspectorMode(mode); setInspectorOpen(true); setExpanded(false)
       if (!item) return
       const conversation = data.conversations.find(row => row.threadId === item.mission.threadId)
       if (conversation) void selectNow(conversation, true, item.task.taskId)
@@ -1115,7 +1134,7 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
     }
     window.addEventListener('keydown', handler)
     return () => window.removeEventListener('keydown', handler)
-  }, [])
+  }, [setSidebarOpen])
   useEffect(() => { sessionStorage.setItem('loom.native.theme', theme) }, [theme])
   useEffect(() => { try { sessionStorage.setItem('loom.workspace.panel', panelFor(inspectorMode, tab)) } catch { /* View remains usable without storage. */ } }, [inspectorMode, tab])
   const openAttachment = async (messageId: string, attachmentId: string) => {
@@ -1211,15 +1230,18 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
     // Re-read the work bundle: the Lead may have written a plan without changing the Mission shell.
     void data.refresh().catch(report)
   }
+  const openThreads = (createIfEmpty = false) => leaveSettings(() => leaveAutomations(() => safeInspectorAction(() => {
+    setSettingsSection(null); setAutomationsOpen(false); setAutomationDirty(false); setCanvasOpen(false)
+    closeInspector(); setSidebarOpen(true)
+    if (createIfEmpty && !active) beginConversation()
+  })))
   const openDestination = (destination: WorkspaceDestination) => {
     if (destination.kind === 'settings') {
       if (destination.id !== settingsSection) leaveSettings(() => openSettings(destination.id))
       return
     }
     switch (destination.id) {
-      case 'threads': return leaveSettings(() => leaveAutomations(() => safeInspectorAction(() => {
-        setSettingsSection(null); setAutomationsOpen(false); setCanvasOpen(false); setExpanded(false); setSidebarOpen(true)
-      })))
+      case 'threads': return openThreads()
       case 'automations': return openAutomations()
       case 'canvas': return openCanvas()
       case 'work': return openWork()
@@ -1231,6 +1253,18 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
   }
   const surfaceLoading = <span role="status" className="ln-loading">{t('正在加载…')}</span>
   const shortcutKey = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl'
+  const menuTrigger = useRef<HTMLButtonElement>(null)
+  const menuAction = useRef<(() => void) | null>(null)
+  const menuItem = (icon: IconName, label: string, action: () => void, { active = false, disabled = false, badge = 0 } = {}) =>
+    <DropdownMenu.Item asChild disabled={disabled} onSelect={() => { menuAction.current = action }}>
+      <button type="button" className={`ln-profile-menu-item${active ? ' is-active' : ''}`} data-icon={icon}
+        aria-label={label} aria-current={active ? 'page' : undefined} disabled={disabled}>
+        <Icon name={icon} size={16}/><span>{label}</span>{badge > 0 && <small aria-label={t('待发送 {0} 条', badge)}>{badge}</small>}
+      </button>
+    </DropdownMenu.Item>
+  const menuLabel = railLabel('主要页面', 'Main pages')
+  const canBack = historyIndex.current > 0
+  const canForward = historyIndex.current < selectionHistory.current.length - 1
   const startNewTaskProps = { onStartNewTask: startNewTaskFromDraft }
   return <SharePortProvider port={environment.shares ?? null} theme={theme}><div className={`ln-app ${expanded && inspectorOpen ? 'ln-inspector-expanded' : ''}`} data-theme={theme} data-loom-frontend="native-v2">
     <BotBoard open={boardOpen} agents={data.agents} conversations={data.conversations} missions={data.missions} bundles={data.bundles} error={data.error} refresh={data.refresh} theme={theme} onClose={()=>setBoardOpen(false)} onCreate={()=>{setBoardOpen(false);manageAssistant(undefined,true)}} onDetails={row=>{setBoardOpen(false);manageAssistant(row.key,false)}} onOpen={card=>{
@@ -1241,26 +1275,58 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
     <PendingInbox open={pendingOpen} client={environment.client} threadIds={Array.from(new Set(data.conversations.flatMap(c=>c.threadId?[c.threadId]:[])))} theme={theme} onClose={()=>setPendingOpen(false)}
       onAccepted={(threadId, commandId) => updateComposer({ type: 'consume-command', threadId, commandId })}/>
     <header className="ln-topbar" aria-label="LOOM 窗口栏">
-      <div className="ln-window-left"><div className="ln-traffic-lights" aria-hidden="true"><i/><i/><i/></div><IconButton icon="left" label={t('后退')} disabled={historyIndex.current <= 0} onClick={() => navigate(-1)}/><IconButton icon="right" label={t('前进')} disabled={historyIndex.current >= selectionHistory.current.length - 1} onClick={() => navigate(1)}/></div>
+      <div className="ln-window-left">
+        <DropdownMenu.Root>
+          <DropdownMenu.Trigger asChild>
+            <button ref={menuTrigger} type="button" className="ln-icon-button" data-testid="workspace-menu-toggle" aria-label={menuLabel} title={menuLabel}>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+            </button>
+          </DropdownMenu.Trigger>
+          <DropdownMenu.Portal>
+            <div className="ln-portal" data-theme={theme}>
+              <DropdownMenu.Content className="ln-rail ln-profile-menu" aria-label={menuLabel} align="start" sideOffset={6} collisionPadding={8}
+                style={{ maxHeight: 'var(--radix-dropdown-menu-content-available-height)', overflowY: 'auto' }}
+                onCloseAutoFocus={event => {
+                  // Let Esc use Radix's default restoration. A dialog must capture the persistent opener, not a removed row.
+                  const action = menuAction.current
+                  if (!action) return
+                  menuAction.current = null
+                  event.preventDefault()
+                  menuTrigger.current?.focus({ preventScroll: true })
+                  action()
+                }}>
+                {menuItem('home', railLabel('对话','Threads'), () => openThreads(true), { active: !settingsSection && !automationsOpen && !canvasOpen })}
+                {menuItem('plus', t('新建助手'), beginAssistant)}
+                {menuItem('people', t('管理助手'), () => manageAssistant(activeAgent?.agentId))}
+                {menuItem('dashboard', t('协作面板'), () => setBoardOpen(true))}
+                {menuItem('branch', t('运行与成果'), openRunSurface)}
+                {menuItem('canvas', t('无限画布'), openCanvas, { active: canvasOpen })}
+                <RailBottom>
+                  {pendingCount > 0 && menuItem('inbox', t('待发送'), () => setPendingOpen(true), { badge: pendingCount })}
+                  {menuItem('files', railLabel('工作目录','Workspace folders'), () => leaveSettings(() => openSettings('workspace')), { active: settingsSection === 'workspace' })}
+                  {environment.admin && menuItem('lock', t('用户与权限'), () => leaveSettings(() => openSettings('users')), { active: settingsSection === 'users' })}
+                  {compact && menuItem('left', t('后退'), () => navigate(-1), { disabled: !canBack })}
+                  {compact && menuItem('right', t('前进'), () => navigate(1), { disabled: !canForward })}
+                </RailBottom>
+              </DropdownMenu.Content>
+            </div>
+          </DropdownMenu.Portal>
+        </DropdownMenu.Root>
+        {!compact && <><IconButton icon="left" label={t('后退')} disabled={!canBack} onClick={() => navigate(-1)}/><IconButton icon="right" label={t('前进')} disabled={!canForward} onClick={() => navigate(1)}/></>}
+      </div>
       <button type="button" className="ln-search-trigger" onClick={() => { setQuery(''); setModal('search') }}><Icon name="search" size={14}/><span>{t('搜索工作空间')}</span><kbd>{shortcutKey} K</kbd></button>
-      <div className="ln-window-actions"><button className="ln-top-work" type="button" title={t('等待你处理的工作')} aria-label={t('等待你处理的工作')} onClick={() => openWork()}><Icon name="chat" size={15}/>{attentionCount > 0 && <span>{attentionCount}</span>}</button></div>
-    </header>
-    <div className="ln-window-body"><nav className="ln-rail" aria-label="主要页面">
-      {/* rail 的 ＋ 只开「新建助手」；会话列表头的 ＋ 才是新建群聊。 */}
-      <IconButton icon="plus" label={t('新建')} onClick={beginAssistant}/>
-      <IconButton icon="home" label={railLabel('对话','Threads')} active={!studioOpen && !settingsSection && !automationsOpen && !canvasOpen} onClick={() => leaveSettings(() => { setSettingsSection(null); leaveAutomations(() => { setAutomationsOpen(false); setCanvasOpen(false); setExpanded(false); setSidebarOpen(true); if (!active) beginConversation() }) })}/>
-      <IconButton icon="people" label={t('管理助手')} active={studioOpen} onClick={() => manageAssistant(activeAgent?.agentId)}/>
-      <IconButton icon="dashboard" label={t('协作面板')} active={boardOpen} onClick={() => setBoardOpen(true)}/>
-      <IconButton icon="branch" label={t('运行与成果')} active={runSurfaceOpen} onClick={openRunSurface}/>
-      <IconButton icon="canvas" label={t('无限画布')} active={canvasOpen} onClick={openCanvas}/>
-      <IconButton icon="files" label={railLabel('工作目录','Workspace folders')} active={settingsSection === 'workspace'} onClick={() => leaveSettings(() => openSettings('workspace'))}/>
+      <div className="ln-window-actions">
+      <UpdateRailBadge snapshot={shellUpdates.snapshot} onOpen={() => leaveSettings(() => openSettings('about'))}/>
       <button type="button" className={`ln-icon-button ${quickAskOpen ? 'is-active' : ''}`} data-icon="sparkle" data-testid="quick-ask-trigger" aria-label={t('快问')} title={`${t('快问')} (${shortcutKey} Shift+K)`} aria-haspopup="dialog" aria-expanded={quickAskOpen} aria-keyshortcuts="Control+Shift+K Meta+Shift+K" disabled={quickAskUnavailable} onClick={event => { if (quickAskOpen) closeQuickAsk(); else openQuickAsk(event.currentTarget) }}><Icon name="sparkle"/></button>
-      <RailBottom>{pendingCount>0&&<><IconButton icon="inbox" label={t('待发送')} active={pendingOpen} onClick={() => setPendingOpen(true)}/><small aria-label={t('待发送 {0} 条', pendingCount)}>{pendingCount}</small></>}{environment.admin && <IconButton icon="lock" label={t('用户与权限')} active={settingsSection === 'users'} onClick={() => leaveSettings(() => openSettings('users'))}/>}<UpdateRailBadge snapshot={shellUpdates.snapshot} onOpen={() => leaveSettings(() => openSettings('about'))}/><ProfileMenu theme={theme} shortcutKey={shortcutKey} cloudUser={environment.cloudPeople?.current ?? null} onSettings={() => openSettings()} onHistory={() => setModal('history')} onLogout={onLogout}/></RailBottom>
-    </nav>
-      <section ref={frameRef} className="ln-frame" aria-label={t('LOOM 工作空间')}>
+      <button className="ln-top-work" type="button" title={t('等待你处理的工作')} aria-label={t('等待你处理的工作')} onClick={() => openWork()}><Icon name="bell" size={16}/>{attentionCount > 0 && <span>{attentionCount}</span>}</button>
+      <ProfileMenu theme={theme} shortcutKey={shortcutKey} cloudUser={environment.cloudPeople?.current ?? null} onSettings={() => openSettings()} onHistory={() => setModal('history')} onLogout={onLogout}/>
+      </div>
+    </header>
+    <div className="ln-window-body">
+      <section ref={frameRef} className="ln-frame" data-sidebar-open={sidebarOpen && !settingsSection && !canvasOpen} aria-label={t('LOOM 工作空间')}>
         {settingsSection ? <Suspense fallback={surfaceLoading}><SettingsPage section={settingsSection} onLeaveGuard={registerSettingsLeave} onSection={setSettingsSection} environment={environment} agents={data.agents} theme={theme} onTheme={setTheme} threadId={active?.threadId ?? undefined} onLogout={onLogout} onRefreshWorkspace={() => { void data.refresh().catch(report) }} onManageAssistants={() => manageAssistant(activeAgent?.agentId)} onStartWorkspace={root => { setSettingsSection(null); beginWorkIn(root) }} onChanged={onCapabilitiesChanged}/></Suspense>
         : canvasOpen ? <Suspense fallback={surfaceLoading}><InfiniteCanvasWorkspace environment={environment} theme={theme}/></Suspense>
-        : <>{sidebarOpen && <Sidebar firstRunThreadId={data.firstRunThreadId} agents={data.agents} items={data.conversations} selectedId={data.selectedId} loading={data.loading} groupRosters={groupRosters} hidden={data.hidden} onRestoreHidden={threadId => { void data.setHidden(threadId, false) }} onSelect={openThread} onCreate={() => leaveAutomations(beginConversation)} onCollapse={() => setSidebarOpen(false)} onEditAssistant={manageAssistant}
+        : <>{sidebarOpen && <Sidebar compactLayout={compact} firstRunThreadId={data.firstRunThreadId} agents={data.agents} items={data.conversations} selectedId={data.selectedId} loading={data.loading} groupRosters={groupRosters} hidden={data.hidden} onRestoreHidden={threadId => { void data.setHidden(threadId, false) }} onSelect={openThread} onCreate={() => leaveAutomations(beginConversation)} onCollapse={() => setSidebarOpen(false)} onEditAssistant={manageAssistant}
           theme={theme} onManageMembers={manageMembers} onReorder={data.reorderConversations}
           onRenameConversation={item => void prepareThreadAction('rename', item)}
           onHideConversation={item => void prepareThreadAction('hide', item)}
@@ -1274,7 +1340,7 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
           allowNodeModeChange={Boolean(selectedThreadId && data.snapshot?.members.filter(m => m.membershipStatus === 'active').length === 1 &&
             data.snapshot.members.some(m => m.membershipStatus === 'active' && m.agentId === activeAgent?.agentId))} approvals={approvals} approvalBusy={approvalBusy} onShowReview={()=>showDetail(null)}
           onResolve={resolveApproval} onBatch={decidePending} grants={grants} onGrant={roomGrants && !roomGrants.error ? addGrant : undefined}
-          onRevoke={revokeGrant} grantsError={roomGrants?.error} onReloadGrants={() => reloadGrants(v => v + 1)} onBack={()=>setRightDetail(null)} questions={piQuestions.questions} selectedTaskId={dockSelection?.threadId === (active?.threadId ?? null) ? dockSelection?.taskId ?? null : null} onTaskSelect={taskId => setDockSelection({ threadId: active?.threadId ?? null, taskId })} threadId={active?.threadId} conversationTitle={activeTitle} onCreateWork={beginWork} onConnectDevice={() => openSettings('devices')} workbench={environment.workbench} client={environment.client} theme={theme} onManageAssistant={manageAssistant} onCapabilityDirty={setCapabilityDirty} onLibrary={() => safeInspectorAction(() => { setCapabilityDirty(false); setLibraryOpen(true) })} agents={inspectorAgents} bundles={data.bundles} agent={activeAgent ? displayAgentCopy(activeAgent) : null} mode={inspectorMode} tab={tab} onTab={value => safeInspectorAction(() => { setTab(value); setCapabilityDirty(false) })} onMode={value => safeInspectorAction(() => { setInspectorMode(value); setCapabilityDirty(false) })} onClose={() => safeInspectorAction(() => { setRightDetail(null); setInspectorOpen(false); setExpanded(false); setCapabilityDirty(false) })} onExpand={() => setExpanded(value => !value)} expanded={expanded} onArtifact={setArtifact} loading={data.loading} onOpenConversation={threadId => openConversationById(threadId)}/>}</>}</>}</section>
+          onRevoke={revokeGrant} grantsError={roomGrants?.error} onReloadGrants={() => reloadGrants(v => v + 1)} onBack={()=>setRightDetail(null)} questions={piQuestions.questions} selectedTaskId={dockSelection?.threadId === (active?.threadId ?? null) ? dockSelection?.taskId ?? null : null} onTaskSelect={taskId => setDockSelection({ threadId: active?.threadId ?? null, taskId })} threadId={active?.threadId} conversationTitle={activeTitle} onCreateWork={beginWork} onConnectDevice={() => openSettings('devices')} workbench={environment.workbench} client={environment.client} theme={theme} onManageAssistant={manageAssistant} onCapabilityDirty={setCapabilityDirty} onLibrary={() => safeInspectorAction(() => { setCapabilityDirty(false); setLibraryOpen(true) })} agents={inspectorAgents} bundles={data.bundles} agent={activeAgent ? displayAgentCopy(activeAgent) : null} mode={inspectorMode} tab={tab} onTab={value => safeInspectorAction(() => { setTab(value); setCapabilityDirty(false) })} onMode={value => safeInspectorAction(() => { setInspectorMode(value); setCapabilityDirty(false) })} onClose={() => safeInspectorAction(closeInspector)} onExpand={() => setExpanded(value => !value)} expanded={expanded} onArtifact={setArtifact} loading={data.loading} onOpenConversation={threadId => openConversationById(threadId)}/>}</>}</>}</section>
     </div>
     {(notice || data.error) && <div className="ln-notice" role="alert"><span>{notice || data.error}</span><IconButton icon="refresh" label="重试读取" onClick={() => { setNotice(null); void data.refresh().catch(report) }}/><IconButton icon="close" label="关闭提示" onClick={() => setNotice(null)}/></div>}
     {visitedPanels.studio&&<Suspense fallback={null}><AssistantStudio threadId={active?.threadId ?? undefined} onCreatedConversation={openCreatedConversation} catalogEpoch={capabilityEpoch} open={studioOpen} environment={environment} agents={runtimeAgents} onRuntimeSaved={onRuntimeSaved} initialAgentId={studioAgent} initialCreate={studioCreate} theme={theme} onClose={closeStudio} onRefresh={data.refresh} onLibrary={() => setLibraryOpen(true)} onCreateRoom={() => { setStudioOpen(false); setRoomMode('group'); setNewRoom(true) }}/></Suspense>}
