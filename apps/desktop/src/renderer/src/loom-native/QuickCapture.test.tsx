@@ -36,7 +36,13 @@ function stubMediaDevices(value: unknown): void {
 }
 
 function stubObjectUrls() {
-  const create = vi.fn(() => 'blob:quick-capture-preview')
+  let sequence = 0
+  const created: Array<{ url: string; confirmedThumbnail: boolean }> = []
+  const create = vi.fn((object: Blob | MediaSource) => {
+    const url = `blob:quick-capture-object-${++sequence}`
+    created.push({ url, confirmedThumbnail: object instanceof File })
+    return url
+  })
   const revoke = vi.fn()
   const createDescriptor = Object.getOwnPropertyDescriptor(URL, 'createObjectURL')
   const revokeDescriptor = Object.getOwnPropertyDescriptor(URL, 'revokeObjectURL')
@@ -48,7 +54,12 @@ function stubObjectUrls() {
     if (revokeDescriptor) Object.defineProperty(URL, 'revokeObjectURL', revokeDescriptor)
     else delete (URL as unknown as { revokeObjectURL?: unknown }).revokeObjectURL
   })
-  return { create, revoke }
+  return {
+    create,
+    revoke,
+    previews: () => created.filter(entry => !entry.confirmedThumbnail).map(entry => entry.url),
+    thumbnails: () => created.filter(entry => entry.confirmedThumbnail).map(entry => entry.url)
+  }
 }
 
 function stubDom(options: { toBlob?: (call: number) => Blob | null; videoWidth?: number; videoHeight?: number } = {}) {
@@ -303,7 +314,10 @@ describe('QuickCapture single-frame handoff and release', () => {
     expect(dom.remove).toHaveBeenCalledTimes(1)
     expect(onFile).not.toHaveBeenCalled()
     expect(previewSvg()).not.toBeNull()
-    expect(previewSvg()?.querySelector('image')?.getAttribute('href')).toBe('blob:quick-capture-preview')
+    expect(urls.previews()).toHaveLength(1)
+    const previewUrl = urls.previews()[0]!
+    expect(previewSvg()?.querySelector('image')?.getAttribute('href')).toBe(previewUrl)
+    expect(urls.thumbnails()).toHaveLength(0)
     expect(urls.create).toHaveBeenCalledTimes(1)
     expect(urls.revoke).not.toHaveBeenCalled()
     expect(selectionRect()?.getAttribute('width')).toBe('400')
@@ -319,7 +333,11 @@ describe('QuickCapture single-frame handoff and release', () => {
     expect(file.name).toBe(CAPTURE_FILE_NAME)
     expect(file.type).toBe('image/png')
     expect(previewSvg()).toBeNull()
-    expect(urls.revoke).toHaveBeenCalledWith('blob:quick-capture-preview')
+    expect(urls.revoke).toHaveBeenCalledWith(previewUrl)
+    const confirmedThumbnails = urls.thumbnails()
+    expect(confirmedThumbnails).toHaveLength(1)
+    expect(confirmedThumbnails[0]).not.toBe(previewUrl)
+    expect(urls.revoke).not.toHaveBeenCalledWith(confirmedThumbnails[0])
     expect(dom.created.length).toBeGreaterThanOrEqual(2)
     expect(dom.created.every(element => element.width === 0 && element.height === 0)).toBe(true)
     expect(document.querySelector('[data-testid="quick-capture-confirmed"]')?.textContent)
@@ -330,6 +348,7 @@ describe('QuickCapture single-frame handoff and release', () => {
     await act(async () => { remove[0]!.click() })
     expect(onFile).toHaveBeenLastCalledWith(null)
     expect(document.querySelector('[data-testid="quick-capture-confirmed"]')).toBeNull()
+    expect(urls.revoke).toHaveBeenCalledWith(confirmedThumbnails[0])
   })
 
   it('discards the private frame on cancel and leaves Escape to the surrounding dialog', async () => {
@@ -339,6 +358,7 @@ describe('QuickCapture single-frame handoff and release', () => {
     await mount(<div onKeyDown={parentKey}><QuickCapture file={null} onFile={onFile}/></div>)
     await startCapture()
     expect(previewSvg()).not.toBeNull()
+    const previewUrl = urls.previews()[0]!
 
     const escape = await pressKey(previewSvg()!, 'Escape')
     expect(escape.defaultPrevented).toBe(false)
@@ -350,7 +370,8 @@ describe('QuickCapture single-frame handoff and release', () => {
     })
     expect(previewSvg()).toBeNull()
     expect(onFile).not.toHaveBeenCalled()
-    expect(urls.revoke).toHaveBeenCalledWith('blob:quick-capture-preview')
+    expect(urls.revoke).toHaveBeenCalledWith(previewUrl)
+    expect(urls.thumbnails()).toHaveLength(0)
     expect(dom.created.every(element => element.width === 0 && element.height === 0)).toBe(true)
   })
 
@@ -363,13 +384,15 @@ describe('QuickCapture single-frame handoff and release', () => {
 
     await startCapture()
     expect(previewSvg()).not.toBeNull()
+    const previewUrl = urls.previews()[0]!
     await act(async () => {
       confirmButton()!.click()
       await tick()
     })
     expect(previewSvg()).toBeNull()
     expect(onFile).not.toHaveBeenCalled()
-    expect(urls.revoke).toHaveBeenCalledWith('blob:quick-capture-preview')
+    expect(urls.revoke).toHaveBeenCalledWith(previewUrl)
+    expect(urls.thumbnails()).toHaveLength(0)
     expect(dom.created.every(element => element.width === 0 && element.height === 0)).toBe(true)
     expect(document.querySelector('[role="alert"]')?.textContent).toContain('无法生成选区图片')
   })
@@ -382,6 +405,7 @@ describe('QuickCapture selection gestures and keyboard', () => {
     const parentKey = vi.fn()
     await mount(<div onKeyDown={parentKey}><Harness onFile={onFile}/></div>)
     await startCapture()
+    const previewUrl = urls.previews()[0]!
 
     const svg = previewSvg()!
     setSvgBounds(svg, 400, 300)
@@ -430,8 +454,9 @@ describe('QuickCapture selection gestures and keyboard', () => {
     })
     expect(selectionRect()?.getAttribute('x')).toBe('66')
     expect(selectionRect()?.getAttribute('y')).toBe('50')
-    expect(selectionRect()?.getAttribute('width')).toBe('50')
-    expect(selectionRect()?.getAttribute('height')).toBe('36')
+    // CSS-to-image scaling may introduce subpixel error. The crop below must still be pixel-exact.
+    expect(Number(selectionRect()?.getAttribute('width'))).toBeCloseTo(50, 10)
+    expect(Number(selectionRect()?.getAttribute('height'))).toBeCloseTo(36, 10)
 
     await act(async () => {
       confirmButton()!.click()
@@ -439,7 +464,9 @@ describe('QuickCapture selection gestures and keyboard', () => {
     })
     expect(onFile).toHaveBeenCalledTimes(1)
     expect(dom.drawImage).toHaveBeenLastCalledWith(dom.created[0], 66, 50, 50, 36, 0, 0, 50, 36)
-    expect(urls.revoke).toHaveBeenCalledWith('blob:quick-capture-preview')
+    expect(urls.revoke).toHaveBeenCalledWith(previewUrl)
+    expect(urls.thumbnails()).toHaveLength(1)
+    expect(urls.revoke).not.toHaveBeenCalledWith(urls.thumbnails()[0])
   })
 })
 
@@ -505,8 +532,9 @@ describe('QuickCapture release on assistant switch, close and pending picker', (
     const { unmount } = await mount(<Harness onFile={onFile}/>)
     await startCapture()
     expect(previewSvg()).not.toBeNull()
+    const previewUrl = urls.previews()[0]!
     await unmount()
-    expect(urls.revoke).toHaveBeenCalledWith('blob:quick-capture-preview')
+    expect(urls.revoke).toHaveBeenCalledWith(previewUrl)
     expect(dom.created.every(element => element.width === 0 && element.height === 0)).toBe(true)
     expect(onFile).not.toHaveBeenCalled()
   })
@@ -519,6 +547,7 @@ describe('QuickCapture release on assistant switch, close and pending picker', (
     const { root } = await mount(<Harness scope={scopeA} onFile={onFile}/>)
     await startCapture()
     expect(previewSvg()).not.toBeNull()
+    const previewUrl = urls.previews()[0]!
     await act(async () => {
       confirmButton()!.click()
       await tick()
@@ -529,12 +558,16 @@ describe('QuickCapture release on assistant switch, close and pending picker', (
       .toContain(CAPTURE_FILE_NAME)
     expect(document.querySelector('[data-testid="quick-capture-keep-hint"]')?.textContent)
       .toContain('移除附件即可清除')
-    expect(urls.revoke).toHaveBeenCalledWith('blob:quick-capture-preview')
+    expect(urls.revoke).toHaveBeenCalledWith(previewUrl)
+    const confirmedThumbnail = urls.thumbnails()[0]!
+    expect(confirmedThumbnail).not.toBe(previewUrl)
+    expect(urls.revoke).not.toHaveBeenCalledWith(confirmedThumbnail)
 
     // Same assistant, different account/connection: the old confirmed file must not survive.
     await act(async () => { root.render(<Harness scope={scopeB} onFile={onFile}/>) })
     expect(onFile).toHaveBeenLastCalledWith(null)
     expect(document.querySelector('[data-testid="quick-capture-confirmed"]')).toBeNull()
+    expect(urls.revoke).toHaveBeenCalledWith(confirmedThumbnail)
     expect(previewSvg()).toBeNull()
     expect(stop).toHaveBeenCalledTimes(1)
     expect(getDisplayMedia).toHaveBeenCalledTimes(1)
@@ -583,6 +616,7 @@ describe('QuickCapture release on assistant switch, close and pending picker', (
     const cropRoot = await mount(<Harness scope={cropScopeA} onFile={cropOnFile}/>)
     await startCapture()
     expect(previewSvg()).not.toBeNull()
+    const previewUrl = setup.urls.previews()[0]!
     await act(async () => { confirmButton()!.click() })
     expect(pendingBlob).toHaveLength(1)
     expect(cropOnFile).not.toHaveBeenCalled()
@@ -594,28 +628,39 @@ describe('QuickCapture release on assistant switch, close and pending picker', (
     expect(cropOnFile).not.toHaveBeenCalled()
     expect(previewSvg()).toBeNull()
     expect(setup.stop).toHaveBeenCalledTimes(1)
-    expect(setup.urls.revoke).toHaveBeenCalledWith('blob:quick-capture-preview')
+    expect(setup.urls.revoke).toHaveBeenCalledWith(previewUrl)
+    expect(setup.urls.thumbnails()).toHaveLength(0)
   })
 
   it('keeps the already confirmed draft when disabled but still releases unconfirmed preview and streams', async () => {
     const confirmed = new File(['confirmed'], CAPTURE_FILE_NAME, { type: 'image/png' })
     const { dom, urls } = setupCaptureEnvironment()
     const onFile = vi.fn()
-    const { root } = await mount(<QuickCapture file={confirmed} onFile={onFile}/>)
-    await act(async () => { root.render(<QuickCapture file={confirmed} disabled onFile={onFile}/>) })
+    const { root } = await mount(<Harness initialFile={confirmed} onFile={onFile}/>)
+    await act(async () => { root.render(<Harness initialFile={confirmed} disabled onFile={onFile}/>) })
     expect(onFile).not.toHaveBeenCalled()
     expect(document.querySelector('[data-testid="quick-capture-confirmed"]')?.textContent)
       .toContain(CAPTURE_FILE_NAME)
     expect(dom.created.every(element => element.width === 0 && element.height === 0)).toBe(true)
+    expect(urls.thumbnails()).toHaveLength(1)
+    expect(urls.previews()).toHaveLength(0)
+    const activeThumbnail = urls.thumbnails()[0]!
     expect(urls.revoke).not.toHaveBeenCalled()
     const remove = document.querySelectorAll<HTMLButtonElement>('[data-testid="quick-capture-confirmed"] button')
     expect(remove).toHaveLength(1)
     await act(async () => { remove[0]!.click() })
     expect(onFile).not.toHaveBeenCalled()
-    await act(async () => { root.render(<QuickCapture file={confirmed} onFile={onFile}/>) })
+    expect(document.querySelector('[data-testid="quick-capture-confirmed"]')?.textContent)
+      .toContain(CAPTURE_FILE_NAME)
+    expect(urls.revoke).not.toHaveBeenCalledWith(activeThumbnail)
+    await act(async () => { root.render(<Harness initialFile={confirmed} onFile={onFile}/>) })
+    expect(urls.thumbnails()).toEqual([activeThumbnail])
     const enabledRemove = document.querySelectorAll<HTMLButtonElement>('[data-testid="quick-capture-confirmed"] button')
     await act(async () => { enabledRemove[0]!.click() })
     expect(onFile).toHaveBeenLastCalledWith(null)
+    expect(urls.previews()).toHaveLength(0)
+    expect(document.querySelector('[data-testid="quick-capture-confirmed"]')).toBeNull()
+    expect(urls.revoke).toHaveBeenCalledExactlyOnceWith(activeThumbnail)
   })
 
   it('releases the private preview when disabled or when the confirmed file prop changes (assistant switch)', async () => {
@@ -624,21 +669,24 @@ describe('QuickCapture release on assistant switch, close and pending picker', (
     const { root } = await mount(<QuickCapture file={null} onFile={onFile}/>)
     await startCapture()
     expect(previewSvg()).not.toBeNull()
+    const firstPreviewUrl = urls.previews()[0]!
     await act(async () => { root.render(<QuickCapture file={null} disabled onFile={onFile}/>) })
     expect(previewSvg()).toBeNull()
-    expect(urls.revoke).toHaveBeenCalledWith('blob:quick-capture-preview')
+    expect(urls.revoke).toHaveBeenCalledWith(firstPreviewUrl)
     expect(dom.created.every(element => element.width === 0 && element.height === 0)).toBe(true)
     expect(onFile).not.toHaveBeenCalled()
 
     await act(async () => { root.render(<QuickCapture file={null} onFile={onFile}/>) })
     await startCapture()
     expect(previewSvg()).not.toBeNull()
+    const secondPreviewUrl = urls.previews()[1]!
+    expect(secondPreviewUrl).not.toBe(firstPreviewUrl)
     const other = new File(['other'], 'other.png', { type: 'image/png' })
     await act(async () => {
       root.render(<QuickCapture file={other} onFile={onFile}/>)
     })
     expect(previewSvg()).toBeNull()
-    expect(urls.revoke).toHaveBeenCalledWith('blob:quick-capture-preview')
+    expect(urls.revoke).toHaveBeenCalledWith(secondPreviewUrl)
     expect(dom.created.every(element => element.width === 0 && element.height === 0)).toBe(true)
   })
 })

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import { useUiText } from '../interface-language'
 import { Avatar } from './Avatar'
@@ -126,16 +126,22 @@ export function QuickAsk({
     onClose()
   }
 
-  const handleContentKeyDownCapture = (event: KeyboardEvent<HTMLDivElement>) => {
+  const handleEscapeKeyDown = (event: KeyboardEvent) => {
+    composingRef.current = Boolean(event.isComposing || event.keyCode === 229)
+    if (composingRef.current) {
+      event.preventDefault()
+      return
+    }
+    if (!pickerOpen) return
+    // Radix listens for Escape on document capture before React; claim it for the picker.
+    event.preventDefault()
+    setPickerOpen(false)
+    triggerRef.current?.focus()
+  }
+
+  const handleContentKeyDownCapture = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     const native = event.nativeEvent
     composingRef.current = Boolean(native.isComposing || native.keyCode === 229)
-    if (composingRef.current) return
-    if (event.key === 'Escape' && pickerOpen) {
-      event.preventDefault()
-      event.stopPropagation()
-      setPickerOpen(false)
-      triggerRef.current?.focus()
-    }
   }
 
   const chooseAgent = (agentId: string) => {
@@ -152,7 +158,7 @@ export function QuickAsk({
     onSubmit({ agentId: selected.agentId, text: draft, ...(confirmedFile ? { files: [confirmedFile] } : {}) })
   }
 
-  const onTextareaKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+  const onTextareaKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
     if (event.nativeEvent.isComposing || event.keyCode === 229) { composingRef.current = true; return }
     if (event.defaultPrevented) return
     if (event.key === 'Tab' && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
@@ -179,7 +185,7 @@ export function QuickAsk({
         <Dialog.Content className="ln-dialog ln-search-dialog" data-slot="dialog" data-testid="quick-ask-dialog"
           aria-describedby={undefined} aria-busy={busy}
           onOpenAutoFocus={handleOpenAutoFocus} onCloseAutoFocus={handleCloseAutoFocus}
-          onKeyDownCapture={handleContentKeyDownCapture}>
+          onEscapeKeyDown={handleEscapeKeyDown} onKeyDownCapture={handleContentKeyDownCapture}>
           <header>
             <Dialog.Title>{t('快问')}</Dialog.Title>
             <button type="button" className="ln-icon-button" data-testid="quick-ask-close" aria-label={t('关闭（Esc）')} title={t('关闭（Esc）')} onClick={onClose}>

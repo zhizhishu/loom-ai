@@ -189,6 +189,11 @@ describe('QuickAsk', () => {
     expect(document.activeElement).toBe(textarea())
 
     await act(async () => { selector().click() })
+    const composingEscape = await press(selector(), 'Escape', { isComposing: true, keyCode: 229 })
+    expect(composingEscape.defaultPrevented).toBe(true)
+    expect(document.querySelector('[data-testid="quick-ask-picker"]')).not.toBeNull()
+    expect(dialog()).not.toBeNull()
+    expect(onClose).not.toHaveBeenCalled()
     const pickerEscape = await press(selector(), 'Escape')
     expect(pickerEscape.defaultPrevented).toBe(true)
     expect(document.querySelector('[data-testid="quick-ask-picker"]')).toBeNull()

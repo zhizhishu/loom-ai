@@ -3,6 +3,7 @@ import {
   useEffect,
   useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type KeyboardEvent,
@@ -142,6 +143,8 @@ export function QuickCapture({ onFile, disabled = false, file, scope }: QuickCap
   const [selection, setSelection] = useState<CaptureRect | null>(null)
   const [notice, setNotice] = useState<CaptureNotice>(null)
   const [stageWidth, setStageWidth] = useState(0)
+  // PendingAttachments owns thumbnail URLs for the lifetime of the file list.
+  const attachments = useMemo(() => file ? [file] : [], [file])
 
   const frameRef = useRef<CapturedFrame | null>(null)
   const previewUrlRef = useRef<string | null>(null)
@@ -485,7 +488,7 @@ export function QuickCapture({ onFile, disabled = false, file, scope }: QuickCap
       <p className="ln-computer-target-hint" data-testid="quick-capture-keep-hint">
         {t('仅使用这张已确认的截图。移除附件即可清除，交给助手时只加入新对话草稿。')}
       </p>
-      <PendingAttachments files={[file]} onRemove={() => { if (!disabled) onFile(null) }}/>
+      <PendingAttachments files={attachments} onRemove={() => { if (!disabled) onFile(null) }}/>
     </div>}
     {frame && previewUrl && safeSelection && display
       ? <section aria-label={t('框选屏幕区域')} data-testid="quick-capture-preview-section">
