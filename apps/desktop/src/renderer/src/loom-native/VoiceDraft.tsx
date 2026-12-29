@@ -345,6 +345,7 @@ export function VoiceDraft({ onText, reply, disabled = false }: VoiceDraftProps)
   const hasDictationControl = dictation !== 'unsupported'
   const hasPlayControl = readVoice === 'ready' && trimmedReply.length > 0
   const hasAutoReadControl = readVoice === 'ready'
+  const canHangUp = listening || speaking || autoRead
   const hasReadHint = trimmedReply.length > 0 && (readVoice === 'no-local' || readVoice === 'blocked')
   if (!hasDictationControl && !hasPlayControl && !hasAutoReadControl && !hasReadHint) return null
 
@@ -410,9 +411,8 @@ export function VoiceDraft({ onText, reply, disabled = false }: VoiceDraftProps)
         >
           <Icon name={autoRead ? 'stop' : 'audio'} size={15}/>{autoRead ? t('停止自动续读') : t('自动续读回答')}
         </button>}
-        {(listening || speaking) && <button
+        {canHangUp && <button
           type="button"
-          disabled={disabled}
           aria-label={uiAttribute('挂断并清理本次语音')}
           onClick={hangUp}
         >

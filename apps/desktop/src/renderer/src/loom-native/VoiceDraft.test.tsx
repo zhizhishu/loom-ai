@@ -186,11 +186,15 @@ async function flush(): Promise<void> {
   })
 }
 
-function button(label: string): HTMLButtonElement | undefined {
-  return [...host.querySelectorAll('button')].find(element => {
+function matchingButtons(label: string): HTMLButtonElement[] {
+  return [...host.querySelectorAll('button')].filter(element => {
     const text = element.getAttribute('aria-label') ?? ''
     return text.includes(label) || (element.textContent ?? '').includes(label)
   })
+}
+
+function button(label: string): HTMLButtonElement | undefined {
+  return matchingButtons(label)[0]
 }
 
 function click(element?: HTMLElement | null): void {
@@ -668,6 +672,70 @@ describe('VoiceDraft opt-in auto-continue replies', () => {
     expect(speech.utterances).toHaveLength(4)
     unmountRoot()
     expect(speech.synth.cancel).toHaveBeenCalledTimes(4)
+  })
+
+  it('keeps hang-up available for a waiting auto-continue session even while disabled, and needs a fresh opt-in afterwards', async () => {
+    installRecognition()
+    const { utterances, synth } = installSpeech([{ name: 'local', lang: 'zh-CN', localService: true }])
+    const onText = vi.fn()
+    render(<Harness reply="当前回答" onTextSpy={onText} />)
+    await flush()
+    click(button('自动续读回答'))
+    click(button('允许使用语音'))
+    expect(button('停止自动续读')).toBeDefined()
+    expect(synth.speak).not.toHaveBeenCalled()
+    expect(matchingButtons('挂断')).toHaveLength(1)
+    expect(button('挂断')?.disabled).toBe(false)
+
+    render(<Harness reply="当前回答" disabled onTextSpy={onText} />)
+    expect(button('停止自动续读')?.disabled).toBe(true)
+    expect(matchingButtons('挂断')).toHaveLength(1)
+    expect(button('挂断')?.disabled).toBe(false)
+
+    synth.speaking = true
+    click(button('挂断'))
+    expect(synth.cancel).not.toHaveBeenCalled()
+    expect(button('挂断')).toBeUndefined()
+    expect(button('自动续读回答')).toBeDefined()
+    synth.speaking = false
+
+    render(<Harness reply="下一条回答" onTextSpy={onText} />)
+    expect(utterances).toHaveLength(0)
+    expect(synth.speak).not.toHaveBeenCalled()
+
+    click(button('自动续读回答'))
+    expect(utterances).toHaveLength(0)
+    expect(button('停止自动续读')).toBeDefined()
+    render(<Harness reply="恢复后的新回答" onTextSpy={onText} />)
+    expect(utterances).toHaveLength(1)
+    expect(utterances[0]!.text).toBe('恢复后的新回答')
+    expect(synth.speak).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows a single hang-up control beside the existing stop controls while auto-continue is reading', async () => {
+    installRecognition()
+    const { utterances, synth } = installSpeech([{ name: 'local', lang: 'zh-CN', localService: true }])
+    const onText = vi.fn()
+    render(<Harness reply="一" onTextSpy={onText} />)
+    await flush()
+    click(button('自动续读回答'))
+    click(button('允许使用语音'))
+    render(<Harness reply="二" onTextSpy={onText} />)
+    expect(utterances).toHaveLength(1)
+    expect(matchingButtons('挂断')).toHaveLength(1)
+    expect(matchingButtons('停止自动续读')).toHaveLength(1)
+    expect(matchingButtons('停止朗读')).toHaveLength(1)
+
+    click(button('挂断'))
+    expect(synth.cancel).toHaveBeenCalledTimes(1)
+    expect(button('挂断')).toBeUndefined()
+    expect(button('停止自动续读')).toBeUndefined()
+    expect(button('停止朗读')).toBeUndefined()
+    expect(button('自动续读回答')).toBeDefined()
+
+    render(<Harness reply="三" onTextSpy={onText} />)
+    expect(utterances).toHaveLength(1)
+    expect(synth.speak).toHaveBeenCalledTimes(1)
   })
 
   it('hides the auto-continue entry without an explicitly local voice', async () => {
