@@ -34,5 +34,5 @@ if (location.pathname === '/g8') {
 } else if (location.pathname === '/controls') {
   void import('./controls-fixture').then(({ ControlsFixture }) => createRoot(document.getElementById('root')!).render(<ControlsFixture/>))
 } else if (location.pathname === '/gallery') {
-  void import('./workbench-gallery').then(({ GalleryFixture }) => createRoot(document.getElementById('root')!).render(<GalleryFixture/>))
+  void import('./workbench-gallery.tsx').then(({ GalleryFixture }) => createRoot(document.getElementById('root')!).render(<GalleryFixture/>))
 } else createRoot(document.getElementById('root')!).render(<Fixture/>)
