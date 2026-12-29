@@ -52,22 +52,29 @@ export interface CanvasTeachingProps {
   onClose(): void
 }
 
+function releaseObjectUrl(url: string): void {
+  if (typeof URL.revokeObjectURL !== 'function') return
+  try { URL.revokeObjectURL(url) } catch { /* the browser already released it */ }
+}
+
 function downloadSkillMarkdown(markdown: string): void {
   const blob = new Blob([markdown], { type: 'text/markdown;charset=utf-8' })
-  const canCreateObjectUrl = typeof URL.createObjectURL === 'function'
-  const url = canCreateObjectUrl ? URL.createObjectURL(blob) : ''
-  const revoke = typeof URL.revokeObjectURL === 'function' ? URL.revokeObjectURL.bind(URL) : null
-  const anchor = document.createElement('a')
-  if (url) anchor.href = url
-  anchor.download = CANVAS_TEACHING_SKILL_FILE
-  anchor.rel = 'noopener'
-  document.body.append(anchor)
-  anchor.click()
-  anchor.remove()
-  if (url && revoke) {
-    window.setTimeout(() => {
-      try { revoke(url) } catch { /* the browser already released it */ }
-    }, 1500)
+  const url = URL.createObjectURL(blob)
+  if (!url) throw new Error('Empty object URL for export')
+  let anchor: HTMLAnchorElement | null = null
+  let requested = false
+  try {
+    anchor = document.createElement('a')
+    anchor.href = url
+    anchor.download = CANVAS_TEACHING_SKILL_FILE
+    anchor.rel = 'noopener'
+    document.body.append(anchor)
+    anchor.click()
+    requested = true
+  } finally {
+    try { anchor?.remove() } catch { /* already detached */ }
+    if (requested) window.setTimeout(() => releaseObjectUrl(url), 1500)
+    else releaseObjectUrl(url)
   }
 }
 
@@ -84,7 +91,7 @@ export function CanvasTeaching({ open, theme, board, initialSelectedIds, onClose
   const [history, setHistory] = useState<TeachHistory>(() => startTeachHistory(initialDraft))
   const [previewIndex, setPreviewIndex] = useState(0)
   const [confirmOpen, setConfirmOpen] = useState(false)
-  const [notice, setNotice] = useState<string | null>(null)
+  const [exportStatus, setExportStatus] = useState<'requested' | 'failed' | null>(null)
   const [trial, setTrial] = useState<TeachTrial | null>(null)
   const boardIdRef = useRef(board.id)
 
@@ -94,7 +101,7 @@ export function CanvasTeaching({ open, theme, board, initialSelectedIds, onClose
     setHistory(startTeachHistory(initialDraft))
     setPreviewIndex(0)
     setConfirmOpen(false)
-    setNotice(null)
+    setExportStatus(null)
     setTrial(null)
   }, [board.id, initialDraft])
 
@@ -125,9 +132,13 @@ export function CanvasTeaching({ open, theme, board, initialSelectedIds, onClose
       setConfirmOpen(false)
       return
     }
-    downloadSkillMarkdown(renderTeachSkillMarkdown(draft, trial))
     setConfirmOpen(false)
-    setNotice(t('已导出 SKILL.md 草稿及手动试跑核对记录：未保存到技能库，未授予权限，也不会自动执行。'))
+    try {
+      downloadSkillMarkdown(renderTeachSkillMarkdown(draft, trial))
+      setExportStatus('requested')
+    } catch {
+      setExportStatus('failed')
+    }
   }
 
   if (!open) return null
@@ -336,7 +347,10 @@ export function CanvasTeaching({ open, theme, board, initialSelectedIds, onClose
           {trial && !trialCurrent && <p className="ln-canvas-ai-hint" role="alert">{t('试跑记录已失效：请重新逐步核对。')}</p>}
         </fieldset>
 
-        {notice && <p className="ln-canvas-ai-hint" role="status" aria-live="polite">{notice}</p>}
+        {exportStatus === 'failed' && <p className="ln-canvas-ai-hint" role="alert">{t('导出失败，请重试')}</p>}
+        {exportStatus === 'requested' && <p className="ln-canvas-ai-hint" role="status" aria-live="polite">
+          {t('已请求导出 SKILL.md 草稿及手动试跑核对记录：未保存到技能库，未授予权限，也不会自动执行。')}
+        </p>}
         <footer className="ln-canvas-form-actions">
           <button type="button" className="ln-canvas-quiet" onClick={onClose}>{t('关闭')}</button>
           <button

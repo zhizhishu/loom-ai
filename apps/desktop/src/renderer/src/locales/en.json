@@ -3157,7 +3157,7 @@
   "收起进度": "Hide progress",
   "查看当前进度": "View current progress",
   "源码 {0}:{1} · {2}": "Source {0}:{1} · {2}",
-  "已导出 SKILL.md 草稿及手动试跑核对记录：未保存到技能库，未授予权限，也不会自动执行。": "SKILL.md and your manual checks were exported. No skill was installed, no permissions were granted, and nothing will run automatically.",
+  "已请求导出 SKILL.md 草稿及手动试跑核对记录：未保存到技能库，未授予权限，也不会自动执行。": "Download requested for the SKILL.md draft and your manual checks. No skill was installed, no permissions were granted, and nothing will run automatically.",
   "手动试跑（真实引导）": "Manual walkthrough",
   "不是自动运行：不会执行命令、操作界面或上传。请你在外部自行照步骤操作，再逐步核对并确认通过或失败。": "Try each step yourself and mark it as passed or failed. This does not run commands, operate the interface, or upload anything.",
   "已确认 {0} / {1} 步；改稿或切换画板后，已记录的试跑结果会失效并需重新验证。": "{0} of {1} steps checked. Editing the draft or switching boards invalidates the results.",

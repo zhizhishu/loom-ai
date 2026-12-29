@@ -45,7 +45,7 @@ function makeBoard(): { board: CanvasBoard; a: ReturnType<typeof createNoteCard>
   return { board, a, b, priv, image, arrow }
 }
 
-function stubDownloadCapture(): { blobs: Blob[]; downloads: Array<{ download: string; href: string }> } {
+function stubDownloadCapture(): { blobs: Blob[]; downloads: Array<{ download: string; href: string }>; clickSpy: { mockImplementation(fn: (this: HTMLAnchorElement) => unknown): unknown } } {
   const blobs: Blob[] = []
   const downloads: Array<{ download: string; href: string }> = []
   const originalCreate = Object.getOwnPropertyDescriptor(URL, 'createObjectURL')
@@ -70,7 +70,7 @@ function stubDownloadCapture(): { blobs: Blob[]; downloads: Array<{ download: st
     else delete (URL as unknown as { revokeObjectURL?: unknown }).revokeObjectURL
     restoreUrlStub = null
   }
-  return { blobs, downloads }
+  return { blobs, downloads, clickSpy }
 }
 
 beforeEach(() => {
@@ -283,7 +283,62 @@ describe('CanvasTeaching', () => {
     expect(markdown).not.toContain('秘密图片提示')
     expect(markdown).not.toContain(image.image)
     expect(fetchMock).not.toHaveBeenCalled()
-    expect(teachingDialog().textContent).toContain('已导出 SKILL.md 草稿')
+    expect(teachingDialog().textContent).toContain('已请求导出 SKILL.md 草稿')
+    expect(teachingDialog().textContent).toContain('未保存到技能库')
+  })
+
+  it('reports every export failure, releases object URLs, and keeps the draft and manual trial record', async () => {
+    const { board, a, b } = makeBoard()
+    const { downloads, clickSpy } = stubDownloadCapture()
+    await mountTeaching(board, [`card:${a.id}`, `card:${b.id}`])
+    await click(buttonByLabel('第 1 步标记通过', teachingDialog()))
+    await click(buttonByLabel('第 2 步标记失败', teachingDialog()))
+    const revoke = URL.revokeObjectURL as unknown as ReturnType<typeof vi.fn>
+    const create = URL.createObjectURL as unknown as ReturnType<typeof vi.fn>
+
+    const attempt = async (): Promise<void> => {
+      await click(buttonByLabel('导出 SKILL.md 草稿', teachingDialog()))
+      await click(buttonByText('确认导出', document.querySelector('.ln-confirm-dialog')!))
+      expect(teachingDialog().textContent).toContain('导出失败，请重试')
+      expect(teachingDialog().textContent).not.toContain('已请求导出')
+      expect(teachingDialog().querySelector('input[aria-label="技能名称"]')).not.toBeNull()
+      expect(teachingDialog().querySelectorAll('[data-teach-step]')).toHaveLength(2)
+      expect(teachingDialog().textContent).toContain('已确认 2 / 2 步')
+      expect(teachingDialog().querySelector('[data-trial-status="passed"]')).not.toBeNull()
+      expect(teachingDialog().querySelector('[data-trial-status="failed"]')).not.toBeNull()
+      expect(document.querySelectorAll('a[download]')).toHaveLength(0)
+    }
+
+    delete (URL as unknown as { createObjectURL?: unknown }).createObjectURL
+    await attempt()
+    expect(clickSpy).not.toHaveBeenCalled()
+
+    Object.defineProperty(URL, 'createObjectURL', { configurable: true, writable: true, value: vi.fn(() => '') })
+    await attempt()
+    expect(clickSpy).not.toHaveBeenCalled()
+    expect(revoke).not.toHaveBeenCalled()
+
+    const throwing = vi.fn(() => { throw new Error('create failed') })
+    Object.defineProperty(URL, 'createObjectURL', { configurable: true, writable: true, value: throwing })
+    await attempt()
+    expect(throwing).toHaveBeenCalled()
+    expect(clickSpy).not.toHaveBeenCalled()
+
+    Object.defineProperty(URL, 'createObjectURL', { configurable: true, writable: true, value: vi.fn(() => 'blob:teach-fail') })
+    clickSpy.mockImplementation(() => { throw new Error('click blocked') })
+    await attempt()
+    expect(clickSpy).toHaveBeenCalledTimes(1)
+    expect(revoke).toHaveBeenCalledWith('blob:teach-fail')
+
+    Object.defineProperty(URL, 'createObjectURL', { configurable: true, writable: true, value: create })
+    clickSpy.mockImplementation(function (this: HTMLAnchorElement) {
+      downloads.push({ download: this.download, href: this.href })
+    })
+    await click(buttonByLabel('导出 SKILL.md 草稿', teachingDialog()))
+    await click(buttonByText('确认导出', document.querySelector('.ln-confirm-dialog')!))
+    expect(downloads).toHaveLength(1)
+    expect(teachingDialog().textContent).toContain('已请求导出 SKILL.md 草稿')
+    expect(teachingDialog().textContent).not.toContain('导出失败')
   })
 
   it('guides manual trial verification with pass/fail notes and reverify, and exports only real confirmations', async () => {
