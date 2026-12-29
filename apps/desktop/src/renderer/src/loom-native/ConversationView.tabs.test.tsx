@@ -1387,4 +1387,104 @@ describe('foreground quick ask in the expanded progress capsule', () => {
       expect(onDraft).not.toHaveBeenCalled()
     } finally { await screen.unmount() }
   })
+
+  it('allows an isolated quick ask while an ordinary send is in flight and keeps Enter single-shot', async () => {
+    const { client, request, pending } = foregroundClient()
+    const onSend = vi.fn(), onDraft = vi.fn(), onStartNewTask = vi.fn(), onStopRun = vi.fn()
+    const roots = [activeRun({ canSteer: true, executionEpoch: 7 }), activeRun({ id: 'run-2', canSteer: false, executionEpoch: 3 })]
+    const screen = await render(view(client, singleThread(roots), [], {
+      draft: '主草稿：补充到当前执行', sending: true, onSend, onDraft, onStartNewTask, onStopRun
+    }))
+    try {
+      await click(progressToggle(screen.host) as HTMLButtonElement)
+      expect(askSection(screen.host)).not.toBeNull()
+      expect(askInput(screen.host).value).toBe('')
+      expect(screen.host.querySelector('[data-testid="foreground-ask-import"]')).toBeNull()
+      const mode = (id: string) => screen.host.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`) as HTMLButtonElement
+      expect(mode('foreground-mode-supplement').disabled).toBe(true)
+      expect(mode('foreground-mode-new-task').disabled).toBe(true)
+      await click(mode('foreground-mode-new-task'))
+      expect(screen.host.querySelector('[data-testid="foreground-route-confirm-button"]')).toBeNull()
+      expect(onStartNewTask).not.toHaveBeenCalled()
+
+      await typeInto(askInput(screen.host), '快问：后台还好吗？')
+      const askEnter = await press(askInput(screen.host), 'Enter')
+      expect(askEnter.defaultPrevented).toBe(true)
+      expect(pending).toHaveLength(1)
+      expect(pending[0]?.args).toEqual({ threadId: 'th-1', question: '快问：后台还好吗？', effort: 'off', isolate: true })
+      expect(request.mock.calls.map(call => call[0])).not.toContain('thread.messages.send')
+      expect(onSend).not.toHaveBeenCalled()
+      expect(onDraft).not.toHaveBeenCalled()
+      expect(onStartNewTask).not.toHaveBeenCalled()
+      expect(onStopRun).not.toHaveBeenCalled()
+
+      const textarea = screen.host.querySelector<HTMLTextAreaElement>('.ln-composer textarea') as HTMLTextAreaElement
+      const sendEnter = await press(textarea, 'Enter')
+      expect(sendEnter.defaultPrevented).toBe(true)
+      expect(onSend).toHaveBeenCalledTimes(1)
+      expect(pending).toHaveLength(1)
+      expect(textarea.value).toBe('主草稿：补充到当前执行')
+      expect(onDraft).not.toHaveBeenCalled()
+
+      await settlePending(pending[0]!, { isolated: true, threadId: 'th-1', text: '独立快答一', reasoning: '不可见推理' })
+      expect(askAnswer(screen.host)?.textContent).toBe('独立快答一')
+      expect(screen.host.textContent).not.toContain('不可见推理')
+      expect(textarea.value).toBe('主草稿：补充到当前执行')
+      expect(onSend).toHaveBeenCalledTimes(1)
+      expect(onStopRun).not.toHaveBeenCalled()
+    } finally { await screen.unmount() }
+  })
+
+  it('allows an independent quick ask while an ordinary receipt is unconfirmed and keeps Enter single-shot', async () => {
+    const { client, request, pending } = foregroundClient()
+    const onSend = vi.fn(), onDraft = vi.fn(), onStartNewTask = vi.fn(), onStopRun = vi.fn()
+    const outgoing: OutgoingSend[] = [{
+      localId: 'out-1', originKey: 'th-1', itemId: 'th-1', threadId: 'th-1', agentId: 'a1',
+      draft: { text: '原发送正文', files: [] }, consume: true, status: 'sending',
+      threadMessageId: null, baselineIds: [], createdAt: '2026-12-27T00:00:00.000Z'
+    }]
+    const screen = await render(view(client, singleThread(), [], {
+      draft: '主草稿：只看桌面', outgoing, pendingConfirmationIds: ['out-1'],
+      onSend, onDraft, onStartNewTask, onStopRun
+    }))
+    try {
+      expect(screen.host.textContent).toContain('待确认…')
+      await click(progressToggle(screen.host) as HTMLButtonElement)
+      expect(askSection(screen.host)).not.toBeNull()
+      expect(askInput(screen.host).value).toBe('')
+      expect(screen.host.querySelector('[data-testid="foreground-ask-import"]')).toBeNull()
+      const mode = (id: string) => screen.host.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`) as HTMLButtonElement
+      expect(mode('foreground-mode-supplement').disabled).toBe(true)
+      expect(mode('foreground-mode-new-task').disabled).toBe(true)
+      await click(mode('foreground-mode-supplement'))
+      await click(mode('foreground-mode-new-task'))
+      expect(screen.host.querySelector('[data-testid="foreground-route-confirm-button"]')).toBeNull()
+      expect(screen.host.querySelector('[data-testid="midturn-action"]')).toBeNull()
+      expect(onStartNewTask).not.toHaveBeenCalled()
+      expect(onSend).not.toHaveBeenCalled()
+
+      await typeInto(askInput(screen.host), '快问：回执到了吗？')
+      await press(askInput(screen.host), 'Enter')
+      expect(pending).toHaveLength(1)
+      expect(pending[0]?.args).toEqual({ threadId: 'th-1', question: '快问：回执到了吗？', effort: 'off', isolate: true })
+      expect(request.mock.calls.map(call => call[0])).not.toContain('thread.messages.send')
+      expect(request.mock.calls.map(call => call[0])).not.toContain('chat.muse.inbox')
+      expect(onSend).not.toHaveBeenCalled()
+      expect(onDraft).not.toHaveBeenCalled()
+      expect(onStopRun).not.toHaveBeenCalled()
+      expect(askAnswer(screen.host)).toBeNull()
+
+      await settlePending(pending[0]!, { isolated: true, threadId: 'th-1', text: '独立快答二' })
+      expect(askAnswer(screen.host)?.textContent).toBe('独立快答二')
+      expect(screen.host.textContent).not.toContain('原发送正文')
+
+      const textarea = screen.host.querySelector<HTMLTextAreaElement>('.ln-composer textarea') as HTMLTextAreaElement
+      const enter = await press(textarea, 'Enter')
+      expect(enter.defaultPrevented).toBe(true)
+      expect(onSend).toHaveBeenCalledTimes(1)
+      expect(pending).toHaveLength(1)
+      expect(textarea.value).toBe('主草稿：只看桌面')
+      expect(onDraft).not.toHaveBeenCalled()
+    } finally { await screen.unmount() }
+  })
 })

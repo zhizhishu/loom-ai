@@ -331,6 +331,7 @@ describe('ForegroundAsk', () => {
 
       await click(mode('foreground-mode-new-task'))
       expect(mode('foreground-mode-new-task').getAttribute('aria-pressed')).toBe('true')
+      expect(confirm()?.disabled).toBe(false)
       expect(onStartNewTask).not.toHaveBeenCalled()
       expect(onSupplement).not.toHaveBeenCalled()
       expect(request).not.toHaveBeenCalled()

@@ -246,7 +246,6 @@ export function ForegroundAsk({ controller, draft, plainText, canSupplement = fa
     {activeMode !== 'ask' && <div data-testid="foreground-route-confirm">
       <small className="ln-composer-hint">{preview}</small>
       <button type="button" className="ln-action is-primary" data-testid="foreground-route-confirm-button"
-        disabled={activeMode === 'supplement' ? !supplementReady : !newTaskReady}
         onClick={confirmRoute}>{activeMode === 'supplement' ? t('发送补充到当前执行') : t('另起新任务')}</button>
     </div>}
     {activeMode === 'ask' && <form onSubmit={event => event.preventDefault()}>

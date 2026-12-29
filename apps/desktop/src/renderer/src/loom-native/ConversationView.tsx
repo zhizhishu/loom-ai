@@ -746,9 +746,12 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
   const threadId = snapshot?.thread.id ?? null
   const deliveryThreadId = threadId && item?.threadId === threadId ? threadId : null
   const activeRun = running.length === 1 ? running[0] : undefined
-  const composerBaseEligible = Boolean(deliveryThreadId && canConfigure && !loading && !approvalBusy
-    && !sending && !files.length && !quote && !error && !errorRecovery && !pendingConfirmationIds.length
-    && !outgoing.some(send => send.status !== 'confirmed'))
+  const composerReady = Boolean(deliveryThreadId && canConfigure && !loading && !approvalBusy
+    && !files.length && !quote && !error && !errorRecovery)
+  // 普通发送在途/回执未确认与隔离快问互不阻塞；草稿路由仍按原条件禁用。
+  const ordinarySendInFlight = Boolean(sending || pendingConfirmationIds.length
+    || outgoing.some(send => send.status !== 'confirmed'))
+  const composerBaseEligible = composerReady && !ordinarySendInFlight
   const midturnEligible = Boolean(composerBaseEligible
     && activeRun?.agentId === activeAgent?.agentId && activeRun?.status === 'running'
     && !activeRun.waitReason && !waitingRuns.has(activeRun.id) && !pendingQuestions.length && !pendingApprovalRunIds.length
@@ -761,7 +764,7 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
   const progressQuestionHint = hint?.kind === 'progress'
   // Independent quick ask works beside one or many healthy root tasks of the matched single assistant.
   // It reuses the same safety base as midturn hints without widening single-target steer eligibility.
-  const foregroundAskEligible = Boolean(composerBaseEligible && client
+  const foregroundAskEligible = Boolean(composerReady && client
     && activeRootRuns.length > 0 && activeRootRuns.every(run => run.agentId === activeAgent?.agentId
       && run.status === 'running' && !run.waitReason && !waitingRuns.has(run.id)
       && !pendingApprovalRunIds.includes(run.id) && !stoppingRunIds.includes(run.id) && !run.cancelRequestedAt)
@@ -779,7 +782,7 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
   const supplementFromForeground = () => {
     if (!composing.current && input.current?.value === draft && canSupplementFromForeground) sendComposer()
   }
-  const canStartNewTaskFromForeground = Boolean(foregroundAskEligible && plainDraft && draft.trim() && onStartNewTask)
+  const canStartNewTaskFromForeground = Boolean(!ordinarySendInFlight && foregroundAskEligible && plainDraft && draft.trim() && onStartNewTask)
   const startNewTaskFromForeground = () => {
     if (!composing.current && input.current?.value === draft && canStartNewTaskFromForeground) onStartNewTask?.(draft)
   }
@@ -1164,8 +1167,8 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
         {progressExpanded && foregroundAskEligible && <ForegroundAsk
           key={foregroundScopeKey}
           controller={foregroundAsk}
-          draft={draft}
-          plainText={plainDraft}
+          draft={ordinarySendInFlight ? '' : draft}
+          plainText={!ordinarySendInFlight && plainDraft}
           canSupplement={canSupplementFromForeground}
           onSupplement={supplementFromForeground}
           supplementKey={supplementScopeKey}
