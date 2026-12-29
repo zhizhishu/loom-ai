@@ -16,6 +16,10 @@ Core 拥有成员/Thread/Mission、AgentRun/claim、工作区授权、所选能�
 
 Node catalog 中的 installation identity 绑定实际 executable 内容与 OS file identity，真实启动再次核验。WS connection generation、workspace generation、Run execution epoch、native process epoch 和 bundle attempt 是不同轴，不能互相替代。远端 process key 是明确的 node/process/epoch 身份，不能伪装为 A 的本机 PID 或 Windows Job。
 
+Host 的设备列表仅在节点在线、未撤销且当前活动连接声明支持对应版本的电脑传输时返回 `computer.advertised=true`。
+离线或撤销后，即使旧连接尚未清理也不能据此提供屏幕入口。该字段不授予查看或操作权限；节点归属、
+设备授权及实际请求的连接代次仍各自校验。
+
 ## 三条相互独立的执行关系
 
 | 关系 | 负责的工作 | 权威和生命周期 |

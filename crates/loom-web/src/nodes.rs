@@ -2259,6 +2259,11 @@ impl Hub {
             .map(|node| {
                 let live_kinds = live.get(&node.node_id);
                 let node_id = node.node_id.clone();
+                let advertised = computer_is_advertised(
+                    node.status == "online",
+                    node.revoked_at.is_some(),
+                    live_kinds.is_some_and(|(_, computer)| *computer),
+                );
                 let view = json!({                    "nodeId": node.node_id,
                     "displayName": node.display_name,
                     "role": node.role,
@@ -2287,7 +2292,7 @@ impl Hub {
                     // computer transport. A node without a desktop reports
                     // false and is never offered as a screen target.
                     "computer": {
-                        "advertised": live_kinds.is_some_and(|(_, computer)| *computer),
+                        "advertised": advertised,
                         "version": COMPUTER_VERSION,
                     },
                 });
@@ -4509,6 +4514,13 @@ fn cli_availability(online: bool, path_present: bool, live: bool) -> &'static st
     }
 }
 
+/// The read-only computer projection needs the stored presence to say online,
+/// the durable row to be unrevoked, and the current live connection to have
+/// declared this version. A live map left behind by a race cannot advertise.
+fn computer_is_advertised(online: bool, revoked: bool, declared: bool) -> bool {
+    online && !revoked && declared
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct ShimRequest {
@@ -5647,6 +5659,76 @@ mod tests {
         .await;
         assert!(call.await.expect("join").is_ok());
         assert!(hub.inner.lock().await.computer_waits.is_empty());
+    }
+
+    #[test]
+    fn computer_advertised_requires_online_unrevoked_and_declared() {
+        assert!(computer_is_advertised(true, false, true));
+        assert!(!computer_is_advertised(true, false, false));
+        assert!(!computer_is_advertised(false, false, true));
+        assert!(!computer_is_advertised(true, true, true));
+    }
+
+    #[tokio::test]
+    async fn computer_projection_does_not_advertise_from_stale_live_information() {
+        let hub = test_hub();
+        let (node_id, _frames) = attach_reports(&hub, Vec::new()).await;
+
+        // The online connection has not declared computer yet.
+        let listed = hub.list_nodes_for_tenant(None).await.unwrap();
+        let node = remote_node(&listed, &node_id);
+        assert_eq!(node["status"], "online");
+        assert_eq!(node["computer"]["advertised"], false);
+        assert_eq!(node["computer"]["version"], json!(COMPUTER_VERSION));
+
+        // The current connection declares the version: the projection follows.
+        let generation = hub.inner.lock().await.nodes[&node_id].generation;
+        hub.set_computer_versions(&node_id, generation, vec![COMPUTER_VERSION])
+            .await;
+        let listed = hub.list_nodes_for_tenant(None).await.unwrap();
+        let node = remote_node(&listed, &node_id);
+        assert_eq!(node["status"], "online");
+        assert_eq!(node["computer"]["advertised"], true);
+        let views = hub.node_views().await.unwrap();
+        let view = views
+            .iter()
+            .find(|(id, _)| id == &node_id)
+            .expect("the node is projected");
+        assert_eq!(view.1["computer"]["advertised"], true);
+
+        // A stored close leaves the live map carrying the socket and declaration,
+        // while the session pair already reads offline: the projection must not
+        // advertise from the stale live map.
+        let socket_id = generation.to_string();
+        assert!(
+            hub.store
+                .close_device_session(&node_id, &socket_id)
+                .unwrap()
+        );
+        assert_eq!(hub.computer_generation(&node_id).await, Some(generation));
+        let listed = hub.list_nodes_for_tenant(None).await.unwrap();
+        let node = remote_node(&listed, &node_id);
+        assert_eq!(node["status"], "offline");
+        assert_eq!(node["computer"]["advertised"], false);
+        let single = hub.get_node_for_tenant(None, &node_id).await.unwrap();
+        assert_eq!(single["computer"]["advertised"], false);
+
+        // A separate fresh online node, revoked directly in the store while its
+        // live socket still declares computer, also cannot advertise.
+        let (revoked_id, _revoked_frames) = attach_reports(&hub, Vec::new()).await;
+        let generation = hub.inner.lock().await.nodes[&revoked_id].generation;
+        hub.set_computer_versions(&revoked_id, generation, vec![COMPUTER_VERSION])
+            .await;
+        assert!(matches!(
+            hub.store.revoke(&revoked_id).unwrap(),
+            RevokeResult::Revoked { .. }
+        ));
+        assert_eq!(hub.computer_generation(&revoked_id).await, Some(generation));
+        let listed = hub.list_nodes_for_tenant(None).await.unwrap();
+        let node = remote_node(&listed, &revoked_id);
+        assert_eq!(node["status"], "offline");
+        assert!(node["revokedAt"].as_str().is_some());
+        assert_eq!(node["computer"]["advertised"], false);
     }
 
     /// A completed remote capture reports the same device the node captured.

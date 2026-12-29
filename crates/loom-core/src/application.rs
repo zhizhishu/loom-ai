@@ -5805,12 +5805,10 @@ impl Core {
                         "failure": relevant_probe_attempt
                             .and_then(|attempt| attempt.failure.as_ref())
                             .or_else(|| product_diagnostic.and_then(|diagnostic| diagnostic.failure.as_ref())),
-                        "lastAttemptedAt": installation
-                            .and_then(|installation| installation.snapshot.as_ref())
-                            .map(|snapshot| snapshot.last_attempted_at.as_str())
-                            .or_else(|| installation
-                                .and_then(|installation| installation.last_probe_attempt.as_ref())
-                                .map(|attempt| attempt.attempted_at.as_str())),
+                        "lastAttemptedAt": product_runtime_last_attempted_at(
+                            installation,
+                            relevant_probe_attempt,
+                        ),
                         "lastSuccessfulProbeAt": installation
                             .and_then(|installation| installation.snapshot.as_ref())
                             .and_then(|snapshot| snapshot.last_successful_probe_at.as_deref()),
@@ -24029,6 +24027,26 @@ fn runtime_attempt_precedes(attempt: &AdapterProbeAttempt, timestamp: &str) -> b
     attempted_at < last_successful_at
 }
 
+fn product_runtime_last_attempted_at<'a>(
+    installation: Option<&'a AdapterInstallationView>,
+    relevant_probe_attempt: Option<&'a AdapterProbeAttempt>,
+) -> Option<&'a str> {
+    // The displayed failure and its timestamp must describe the same attempt;
+    // a retained snapshot can still carry the previous check time.
+    relevant_probe_attempt
+        .map(|attempt| attempt.attempted_at.as_str())
+        .or_else(|| {
+            installation
+                .and_then(|installation| installation.snapshot.as_ref())
+                .map(|snapshot| snapshot.last_attempted_at.as_str())
+        })
+        .or_else(|| {
+            installation
+                .and_then(|installation| installation.last_probe_attempt.as_ref())
+                .map(|attempt| attempt.attempted_at.as_str())
+        })
+}
+
 fn native_resume_failure(error: &anyhow::Error) -> NativeSessionResumeFailure {
     error
         .downcast_ref::<NativeSessionResumeFailure>()
@@ -38041,6 +38059,264 @@ done
             created_at: last_successful_probe_at.to_string(),
             updated_at: last_successful_probe_at.to_string(),
         }
+    }
+
+    #[test]
+    fn last_attempted_at_tracks_the_selected_failed_attempt() {
+        let snapshot_at = "2026-10-15T00:00:00Z";
+        let later_at = "2026-10-15T00:10:00Z";
+        let failed_at = "2026-10-15T00:05:00Z";
+        let project = |installation: &AdapterInstallationView| {
+            let relevant = relevant_failed_runtime_probe_attempt(installation);
+            (
+                relevant.map(|attempt| attempt.attempted_at.clone()),
+                product_runtime_last_attempted_at(Some(installation), relevant).map(str::to_owned),
+            )
+        };
+        for (
+            name,
+            last_success,
+            status,
+            fingerprint,
+            attempted_at,
+            expected_relevant,
+            expected_last,
+        ) in [
+            (
+                "current failure",
+                snapshot_at,
+                "failed",
+                "sha256:test",
+                failed_at,
+                Some(failed_at),
+                Some(failed_at),
+            ),
+            (
+                "older failure superseded by same-identity success",
+                later_at,
+                "failed",
+                "sha256:test",
+                failed_at,
+                None,
+                Some(later_at),
+            ),
+            (
+                "failure of another identity",
+                later_at,
+                "failed",
+                "sha256:other",
+                failed_at,
+                Some(failed_at),
+                Some(failed_at),
+            ),
+            (
+                "ready attempt keeps the snapshot time",
+                snapshot_at,
+                "ready",
+                "sha256:test",
+                failed_at,
+                None,
+                Some(snapshot_at),
+            ),
+        ] {
+            let mut installation = managed_runtime_fixture(last_success, Some("retry"));
+            let attempt = installation.last_probe_attempt.as_mut().unwrap();
+            attempt.status = status.to_string();
+            attempt.executable_fingerprint = Some(fingerprint.to_string());
+            attempt.attempted_at = attempted_at.to_string();
+            let (relevant_at, last_attempted_at) = project(&installation);
+            assert_eq!(relevant_at.as_deref(), expected_relevant, "{name}");
+            assert_eq!(last_attempted_at.as_deref(), expected_last, "{name}");
+        }
+    }
+
+    #[test]
+    fn last_attempted_at_preserves_snapshot_and_attempt_fallback_semantics() {
+        let snapshot_at = "2026-10-15T00:00:00Z";
+        let failed_at = "2026-10-15T00:05:00Z";
+        let mut installation = managed_runtime_fixture(snapshot_at, None);
+        let last = |installation: Option<&AdapterInstallationView>| {
+            let relevant = installation.and_then(relevant_failed_runtime_probe_attempt);
+            product_runtime_last_attempted_at(installation, relevant).map(str::to_owned)
+        };
+        assert_eq!(last(Some(&installation)).as_deref(), Some(snapshot_at));
+        assert_eq!(last(None), None);
+        installation.snapshot.as_mut().unwrap().last_attempted_at = failed_at.to_string();
+        assert_eq!(last(Some(&installation)).as_deref(), Some(failed_at));
+        installation.snapshot = None;
+        assert_eq!(last(Some(&installation)), None);
+        installation.last_probe_attempt = Some(AdapterProbeAttempt {
+            id: "attempt-without-snapshot".to_string(),
+            installation_id: installation.id.clone(),
+            status: "failed".to_string(),
+            failure_class: "transient".to_string(),
+            diagnostic_code: Some("runtime_probe_transient_failure".to_string()),
+            candidate_path: installation.executable_path.clone(),
+            executable_fingerprint: Some("sha256:test".to_string()),
+            attempted_at: failed_at.to_string(),
+            retry_after: None,
+            failure: None,
+        });
+        assert_eq!(last(Some(&installation)).as_deref(), Some(failed_at));
+        installation.last_probe_attempt.as_mut().unwrap().status = "ready".to_string();
+        assert_eq!(last(Some(&installation)).as_deref(), Some(failed_at));
+        installation.last_probe_attempt = None;
+        assert_eq!(last(Some(&installation)), None);
+    }
+
+    #[test]
+    fn last_attempted_at_follows_existing_timestamp_ordering_for_offsets_and_invalid_values() {
+        let success_at = "2026-10-15T00:00:00Z";
+        let source = managed_runtime_fixture(success_at, Some("retry"));
+        let project = |attempted_at: &str| {
+            let mut installation = source.clone();
+            installation
+                .last_probe_attempt
+                .as_mut()
+                .unwrap()
+                .attempted_at = attempted_at.to_string();
+            let relevant = relevant_failed_runtime_probe_attempt(&installation);
+            (
+                relevant.is_some(),
+                product_runtime_last_attempted_at(Some(&installation), relevant).map(str::to_owned),
+            )
+        };
+        for (attempted_at, relevant, expected_last) in [
+            ("2026-10-15T00:00:00Z", true, "2026-10-15T00:00:00Z"),
+            (
+                "2026-10-15T08:00:00+08:00",
+                true,
+                "2026-10-15T08:00:00+08:00",
+            ),
+            (
+                "2026-10-15T08:05:00+08:00",
+                true,
+                "2026-10-15T08:05:00+08:00",
+            ),
+            ("2026-10-15T00:05:00+08:00", false, success_at),
+            ("not-a-timestamp", true, "not-a-timestamp"),
+        ] {
+            let (is_relevant, last_attempted_at) = project(attempted_at);
+            assert_eq!(is_relevant, relevant, "{attempted_at}");
+            assert_eq!(
+                last_attempted_at.as_deref(),
+                Some(expected_last),
+                "{attempted_at}"
+            );
+        }
+        let failed_at = "2026-10-15T00:05:00Z";
+        let mut installation = managed_runtime_fixture("not-a-success-timestamp", Some("retry"));
+        installation
+            .last_probe_attempt
+            .as_mut()
+            .unwrap()
+            .attempted_at = failed_at.to_string();
+        let relevant = relevant_failed_runtime_probe_attempt(&installation);
+        assert!(relevant.is_some());
+        assert_eq!(
+            product_runtime_last_attempted_at(Some(&installation), relevant),
+            Some(failed_at)
+        );
+    }
+
+    #[tokio::test]
+    async fn runtime_status_payload_pairs_a_selected_failure_with_its_attempt_time() {
+        let (database, root) = loom_core::test_support::seeded_runtime_database();
+        let kind = *current_platform_enabled_runtime_kinds()
+            .first()
+            .expect("a platform-enabled Runtime is needed for the status projection");
+        let snapshot_at = "2026-10-15T00:00:00Z";
+        let failed_at = "2026-10-15T00:05:00Z";
+        database
+            .connection()
+            .execute(
+                r#"INSERT INTO adapter_installation(
+                    id, adapter_kind, executable_path, command_name, installation_class,
+                    source, auth_scope, enabled, generation, path_state, version,
+                    created_at, updated_at
+                ) VALUES (?1, ?2, '/synthetic/runtime', ?3, 'managed_default', 'custom',
+                          'default', 1, 1, 'valid', 1, ?4, ?4)"#,
+                rusqlite::params![
+                    "managed-last-attempt-fixture",
+                    kind.as_str(),
+                    kind.command_name(),
+                    snapshot_at
+                ],
+            )
+            .unwrap();
+        database
+            .connection()
+            .execute(
+                r#"INSERT INTO adapter_capability_snapshot(
+                    installation_id, reported_version, executable_fingerprint,
+                    authentication_status, probe_status, observed_at,
+                    last_attempted_at, last_successful_probe_at
+                ) VALUES (?1, 'synthetic-version', 'sha256:fixture', 'unknown', 'ready', ?2, ?2, ?2)"#,
+                rusqlite::params!["managed-last-attempt-fixture", snapshot_at],
+            )
+            .unwrap();
+        database
+            .connection()
+            .execute(
+                r#"INSERT INTO adapter_probe_attempt(
+                    id, installation_id, status, failure_class, diagnostic_code,
+                    candidate_path, executable_fingerprint, attempted_at
+                ) VALUES ('attempt-failed', ?1, 'failed', 'transient',
+                          'runtime_probe_transient_failure', '/synthetic/runtime',
+                          'sha256:fixture', ?2)"#,
+                rusqlite::params!["managed-last-attempt-fixture", failed_at],
+            )
+            .unwrap();
+        let core = test_core_for_database(&root, database).unwrap();
+        let health = core.runtime_health_payload().await.unwrap();
+        let entry = health["runtimeAvailability"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["runtimeKind"] == kind.as_str())
+            .unwrap();
+        assert_eq!(entry["lastAttemptedAt"], failed_at);
+        assert_eq!(entry["lastSuccessfulProbeAt"], snapshot_at);
+        assert_eq!(entry["diagnosticCode"], "runtime_probe_transient_failure");
+        assert_eq!(entry["checking"], false);
+        assert_eq!(entry["status"], "found_uninspected");
+        let succeeded_at = "2026-10-15T00:10:00Z";
+        {
+            let database = core.database.lock().await;
+            database
+                .connection()
+                .execute(
+                    r#"INSERT INTO adapter_probe_attempt(
+                        id, installation_id, status, failure_class, candidate_path,
+                        executable_fingerprint, attempted_at
+                    ) VALUES ('attempt-ready', ?1, 'ready', 'none', '/synthetic/runtime',
+                              'sha256:fixture', ?2)"#,
+                    rusqlite::params!["managed-last-attempt-fixture", succeeded_at],
+                )
+                .unwrap();
+            database
+                .connection()
+                .execute(
+                    r#"UPDATE adapter_capability_snapshot
+                       SET last_attempted_at = ?2, last_successful_probe_at = ?2, observed_at = ?2
+                       WHERE installation_id = ?1"#,
+                    rusqlite::params!["managed-last-attempt-fixture", succeeded_at],
+                )
+                .unwrap();
+        }
+        let health = core.runtime_health_payload().await.unwrap();
+        let entry = health["runtimeAvailability"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["runtimeKind"] == kind.as_str())
+            .unwrap();
+        assert_eq!(entry["lastAttemptedAt"], succeeded_at);
+        assert_eq!(entry["lastSuccessfulProbeAt"], succeeded_at);
+        assert_eq!(entry["diagnosticCode"], Value::Null);
+        assert_eq!(entry["checking"], false);
+        drop(core);
+        std::fs::remove_dir_all(root).ok();
     }
 
     #[test]

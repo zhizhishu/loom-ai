@@ -1321,6 +1321,15 @@ impl McpConfigStore {
         known_agent_ids: &BTreeSet<String>,
     ) -> Result<McpConfigView> {
         let (servers, public_config_json) = if let Some(config) = loaded.config.as_ref() {
+            let mut assigned_by_server: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+            for assignment in &config.loom.assignments {
+                if known_agent_ids.contains(&assignment.agent_id) {
+                    assigned_by_server
+                        .entry(assignment.server_id.as_str())
+                        .or_default()
+                        .push(assignment.agent_id.as_str());
+                }
+            }
             let servers = config
                 .mcp_servers
                 .iter()
@@ -1330,11 +1339,10 @@ impl McpConfigStore {
                         .servers
                         .get(name)
                         .context("MCP metadata parity was lost")?;
-                    let assigned_agent_ids = config
-                        .assignment_ids(&metadata.server_id)
-                        .into_iter()
-                        .filter(|id| known_agent_ids.contains(id))
-                        .collect();
+                    let assigned_agent_ids = assigned_by_server
+                        .get(metadata.server_id.as_str())
+                        .map(|ids| ids.iter().map(|id| (*id).to_string()).collect())
+                        .unwrap_or_default();
                     Ok(McpServerView {
                         server_id: metadata.server_id.clone(),
                         name: name.clone(),
@@ -2474,6 +2482,95 @@ mod slow_tests {
             .unwrap();
         assert_eq!(server.server_id, server_id);
         assert_eq!(server.assigned_agent_ids, ["agent_2"]);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn view_groups_interleaved_assignments_and_stays_read_only() {
+        let (root, store) = temporary_store("view-grouped-assignments");
+        write_raw_config(
+            &store,
+            br#"{
+              "mcpServers": {
+                "alpha": {"command": "node", "args": ["server.js"], "env": {"API_TOKEN": "raw-alpha-secret", "REGION": "cn"}},
+                "beta": {"url": "https://example.org/mcp", "headers": {"Authorization": "Bearer raw-beta-secret", "X-Region": "cn"}},
+                "gamma": {"url": "https://example.net/mcp"}
+              },
+              "_loom": {
+                "schemaVersion": 2,
+                "servers": {
+                  "alpha": {"serverId": "11111111-1111-4111-8111-111111111111", "enabled": true, "source": "user", "executionLocation": "node", "catalogId": "catalog-alpha", "riskLevel": "high", "riskAcknowledged": true},
+                  "beta": {"serverId": "22222222-2222-4222-8222-222222222222", "enabled": false, "source": "import", "riskLevel": "standard"},
+                  "gamma": {"serverId": "33333333-3333-4333-8333-333333333333", "enabled": false, "source": "user", "riskLevel": "standard"}
+                },
+                "assignments": [
+                  {"serverId": "11111111-1111-4111-8111-111111111111", "agentId": "agent_2"},
+                  {"serverId": "22222222-2222-4222-8222-222222222222", "agentId": "agent_ghost"},
+                  {"serverId": "11111111-1111-4111-8111-111111111111", "agentId": "agent_ghost"},
+                  {"serverId": "22222222-2222-4222-8222-222222222222", "agentId": "agent_1"},
+                  {"serverId": "11111111-1111-4111-8111-111111111111", "agentId": "agent_1"}
+                ]
+              }
+            }"#,
+        );
+        let before = fs::read(store.path()).unwrap();
+        let view = store.inspect(&agents()).unwrap();
+        assert_eq!(fs::read(store.path()).unwrap(), before);
+        assert_eq!(view.config_digest, bytes_digest(&before));
+        assert_eq!(store.inspect(&agents()).unwrap(), view);
+        assert!(view.exists);
+        assert!(view.file_issue.is_none());
+        assert_eq!(
+            view.servers
+                .iter()
+                .map(|server| server.name.as_str())
+                .collect::<Vec<_>>(),
+            ["alpha", "beta", "gamma"]
+        );
+        let alpha = &view.servers[0];
+        assert_eq!(alpha.server_id, "11111111-1111-4111-8111-111111111111");
+        assert_eq!(alpha.assigned_agent_ids, ["agent_1", "agent_2"]);
+        assert!(alpha.enabled);
+        assert_eq!(alpha.transport, "stdio");
+        assert_eq!(alpha.endpoint, "node server.js");
+        assert_eq!(alpha.source, McpServerSource::User);
+        assert_eq!(alpha.execution_location, Some(McpExecutionLocation::Node));
+        assert_eq!(alpha.catalog_id.as_deref(), Some("catalog-alpha"));
+        assert_eq!(alpha.risk_level, McpRiskLevel::High);
+        assert!(alpha.risk_acknowledged);
+        assert!(alpha.definition_json.contains(READ_ONLY_MASK));
+        assert!(alpha.definition_json.contains("\"REGION\": \"cn\""));
+        assert!(!alpha.definition_json.contains("raw-alpha-secret"));
+
+        let beta = &view.servers[1];
+        assert_eq!(beta.server_id, "22222222-2222-4222-8222-222222222222");
+        assert_eq!(beta.assigned_agent_ids, ["agent_1"]);
+        assert!(!beta.enabled);
+        assert_eq!(beta.transport, "streamable_http");
+        assert_eq!(beta.endpoint, "https://example.org/mcp");
+        assert_eq!(beta.source, McpServerSource::Import);
+        assert_eq!(beta.execution_location, Some(McpExecutionLocation::Host));
+        assert_eq!(beta.catalog_id, None);
+        assert_eq!(beta.risk_level, McpRiskLevel::Standard);
+        assert!(!beta.risk_acknowledged);
+        assert!(beta.definition_json.contains(READ_ONLY_MASK));
+        assert!(beta.definition_json.contains("\"X-Region\": \"cn\""));
+        assert!(!beta.definition_json.contains("raw-beta-secret"));
+
+        let gamma = &view.servers[2];
+        assert_eq!(gamma.server_id, "33333333-3333-4333-8333-333333333333");
+        assert!(gamma.assigned_agent_ids.is_empty());
+        assert!(!gamma.enabled);
+        assert_eq!(gamma.transport, "streamable_http");
+        assert_eq!(gamma.endpoint, "https://example.net/mcp");
+        assert!(gamma.definition_json.contains("https://example.net/mcp"));
+
+        let public = serde_json::to_string(&view).unwrap();
+        assert!(!public.contains("raw-alpha-secret"));
+        assert!(!public.contains("raw-beta-secret"));
+        assert!(!view.public_config_json.contains("raw-alpha-secret"));
+        assert!(!view.public_config_json.contains("raw-beta-secret"));
+        assert_eq!(fs::read(store.path()).unwrap(), before);
         let _ = fs::remove_dir_all(root);
     }
 
