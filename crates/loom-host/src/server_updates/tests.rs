@@ -497,6 +497,9 @@ enum AssetReply {
     Oversize,
     EofShortNoLength,
     ResumeThenEof,
+    NoValidatorsFullOnRetry,
+    NoValidatorsUnexpectedPartial,
+    ZeroByteFirstPacket,
 }
 
 #[cfg(unix)]
@@ -561,6 +564,11 @@ async fn spawn_fake_update_server(
     let task = tokio::spawn(async move {
         const VALIDATORS: &str =
             "ETag: \"fixture-v1\"\r\nLast-Modified: Mon, 14 Sep 2026 00:00:00 GMT\r\n";
+        let no_validators = matches!(
+            reply,
+            AssetReply::NoValidatorsFullOnRetry | AssetReply::NoValidatorsUnexpectedPartial
+        );
+        let initial_validators = if no_validators { "" } else { VALIDATORS };
         let mut asset_requests = 0usize;
         loop {
             let Ok((mut socket, _)) = listener.accept().await else {
@@ -591,17 +599,23 @@ async fn spawn_fake_update_server(
                 if asset_requests == 1 {
                     let head = match reply {
                         AssetReply::EofShortNoLength => {
-                            format!("HTTP/1.1 200 OK\r\n{VALIDATORS}Connection: close\r\n\r\n")
+                            format!(
+                                "HTTP/1.1 200 OK\r\n{initial_validators}Connection: close\r\n\r\n"
+                            )
                         }
-                        _ => test_response_head("200 OK", bytes.len(), VALIDATORS),
+                        _ => test_response_head("200 OK", bytes.len(), initial_validators),
                     };
                     socket.write_all(head.as_bytes()).await.unwrap();
                     socket.write_all(&bytes[..break_at]).await.unwrap();
                     let _ = socket.flush().await;
                     continue;
                 }
-                let expected = format!("bytes={break_at}-{}", bytes.len() - 1);
-                if range.as_deref() != Some(expected.as_str()) {
+                let expected = if no_validators {
+                    None
+                } else {
+                    Some(format!("bytes={break_at}-{}", bytes.len() - 1))
+                };
+                if range != expected {
                     let body = b"unexpected range";
                     let head = test_response_head("400 Bad Request", body.len(), "");
                     socket.write_all(head.as_bytes()).await.unwrap();
@@ -676,7 +690,9 @@ async fn spawn_fake_update_server(
                             body,
                         )
                     }
-                    AssetReply::EofShortNoLength | AssetReply::ResumeThenEof => (
+                    AssetReply::EofShortNoLength
+                    | AssetReply::ResumeThenEof
+                    | AssetReply::ZeroByteFirstPacket => (
                         test_response_head(
                             "206 Partial Content",
                             rest.len(),
@@ -689,6 +705,17 @@ async fn spawn_fake_update_server(
                         } else {
                             rest.to_vec()
                         },
+                    ),
+                    AssetReply::NoValidatorsFullOnRetry => {
+                        (test_response_head("200 OK", bytes.len(), ""), bytes.clone())
+                    }
+                    AssetReply::NoValidatorsUnexpectedPartial => (
+                        test_response_head(
+                            "206 Partial Content",
+                            rest.len(),
+                            &format!("Content-Range: bytes {break_at}-{last}/{total}\r\n"),
+                        ),
+                        rest.to_vec(),
                     ),
                 };
                 socket.write_all(head.as_bytes()).await.unwrap();
@@ -805,39 +832,40 @@ async fn no_content_length_eof_short_packet_resumes_and_verifies_full_checksum()
 #[cfg(unix)]
 #[tokio::test]
 async fn range_unavailable_200_rewinds_from_zero_once() {
-    let version = "999.0.0";
-    let fixture = make_resume_fixture(version);
-    let break_at = (fixture.bytes.len() / 2).max(1);
-    let server = spawn_fake_update_server(&fixture, break_at, AssetReply::FullOnRange).await;
-    let mut updates = ServerUpdates::new(&fixture.data, vec![]).unwrap();
-    attach_update_server(&mut updates, &fixture, &server.origin);
-    updates.call(UpdateRequest::Check {}).await.unwrap();
-    wait_status(&updates, "available").await;
-    updates
-        .call(UpdateRequest::Download {
-            version: version.into(),
-        })
-        .await
-        .unwrap();
-    wait_status(&updates, "ready_to_install").await;
-    let requests = server.ranges.lock().unwrap().clone();
-    assert_eq!(requests.len(), 2);
-    assert_eq!(
-        requests[1],
-        Some(format!("bytes={break_at}-{}", fixture.bytes.len() - 1))
-    );
-    let staged: Vec<_> = fs::read_dir(fixture.data.join("updates"))
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .collect();
-    assert_eq!(staged.len(), 1);
-    assert_eq!(
-        fs::read(staged[0].join(&fixture.asset)).unwrap(),
-        fixture.bytes
-    );
-    server.task.abort();
-    drop(updates);
-    fs::remove_dir_all(&fixture.fixture).unwrap();
+    for reply in [AssetReply::FullOnRange, AssetReply::NoValidatorsFullOnRetry] {
+        let version = "999.0.0";
+        let fixture = make_resume_fixture(version);
+        let break_at = (fixture.bytes.len() / 2).max(1);
+        let server = spawn_fake_update_server(&fixture, break_at, reply).await;
+        let mut updates = ServerUpdates::new(&fixture.data, vec![]).unwrap();
+        attach_update_server(&mut updates, &fixture, &server.origin);
+        updates.call(UpdateRequest::Check {}).await.unwrap();
+        wait_status(&updates, "available").await;
+        updates
+            .call(UpdateRequest::Download {
+                version: version.into(),
+            })
+            .await
+            .unwrap();
+        wait_status(&updates, "ready_to_install").await;
+        let requests = server.ranges.lock().unwrap().clone();
+        let expected = matches!(reply, AssetReply::FullOnRange)
+            .then(|| format!("bytes={break_at}-{}", fixture.bytes.len() - 1));
+        assert_eq!(requests, vec![None, expected]);
+        let staged: Vec<_> = fs::read_dir(fixture.data.join("updates"))
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        assert_eq!(staged.len(), 1);
+        assert_eq!(
+            fs::read(staged[0].join(&fixture.asset)).unwrap(),
+            fixture.bytes
+        );
+        assert_eq!(updates.snapshot()["downloadPercent"], 100.0);
+        server.task.abort();
+        drop(updates);
+        fs::remove_dir_all(&fixture.fixture).unwrap();
+    }
 }
 
 #[cfg(unix)]
@@ -849,10 +877,19 @@ async fn bad_resume_checksum_range_object_and_oversize_never_install_or_retry() 
         ("changed object", AssetReply::ChangedObject),
         ("oversize", AssetReply::Oversize),
         ("second interruption", AssetReply::ResumeThenEof),
+        (
+            "unsolicited range",
+            AssetReply::NoValidatorsUnexpectedPartial,
+        ),
+        ("empty first response", AssetReply::ZeroByteFirstPacket),
     ] {
         let version = "999.0.0";
         let fixture = make_resume_fixture(version);
-        let break_at = (fixture.bytes.len() / 2).max(1);
+        let break_at = if matches!(reply, AssetReply::ZeroByteFirstPacket) {
+            0
+        } else {
+            (fixture.bytes.len() / 2).max(1)
+        };
         let server = spawn_fake_update_server(&fixture, break_at, reply).await;
         let mut updates = ServerUpdates::new(&fixture.data, vec![]).unwrap();
         attach_update_server(&mut updates, &fixture, &server.origin);
@@ -893,11 +930,22 @@ async fn bad_resume_checksum_range_object_and_oversize_never_install_or_retry() 
             "{label}: install stays fenced"
         );
         let requests = server.ranges.lock().unwrap().clone();
-        assert_eq!(
-            requests.len(),
-            2,
-            "{label}: initial request plus exactly one resume"
+        assert!(
+            updates.0.state.lock().unwrap().prepared.is_none(),
+            "{label}"
         );
+        assert_eq!(
+            requests[0], None,
+            "{label}: initial GET must not send Range"
+        );
+        if break_at == 0 {
+            assert_eq!(requests.len(), 1, "{label}: no bytes to resume");
+        } else {
+            assert_eq!(requests.len(), 2, "{label}: exactly one retry");
+            if matches!(reply, AssetReply::NoValidatorsUnexpectedPartial) {
+                assert_eq!(requests[1], None, "{label}: no validator for Range");
+            }
+        }
         assert!(
             fs::read_dir(fixture.data.join("updates"))
                 .unwrap()

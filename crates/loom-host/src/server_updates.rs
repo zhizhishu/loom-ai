@@ -287,14 +287,15 @@ impl ServerUpdates {
                 ensure!(!retried, "archive transfer interrupted after resume");
                 retried = true;
                 file.flush().await?;
-                let resumed = client
-                    .get(&url)
-                    .header(
+                let request = if validators.has_validators() {
+                    client.get(&url).header(
                         reqwest::header::RANGE,
                         format!("bytes={}-{}", total, release.size - 1),
                     )
-                    .send()
-                    .await?;
+                } else {
+                    client.get(&url)
+                };
+                let resumed = request.send().await?;
                 ensure!(
                     trusted_transport(resumed.url()),
                     "untrusted archive transport"
@@ -506,6 +507,7 @@ impl Validators {
             headers
                 .get(&name)
                 .and_then(|value| value.to_str().ok())
+                .filter(|value| !value.trim().is_empty())
                 .map(str::to_owned)
         };
         Self {
@@ -513,8 +515,11 @@ impl Validators {
             last_modified: value(reqwest::header::LAST_MODIFIED),
         }
     }
+    fn has_validators(&self) -> bool {
+        self.etag.is_some() || self.last_modified.is_some()
+    }
     fn matches(&self, headers: &reqwest::header::HeaderMap) -> bool {
-        if self.etag.is_none() && self.last_modified.is_none() {
+        if !self.has_validators() {
             return false;
         }
         let other = Self::from_headers(headers);
