@@ -104,8 +104,10 @@ export default function ThreadListScreen() {
 
   useEffect(() => live.subscribe(setLiveState), [live])
 
-  // Teardown ends any LOOM activity and retires every pending native call.
-  useEffect(() => () => { void live.dispose() }, [live])
+  // Cleanup ends any LOOM activity and retires every pending native call. `reset` is
+  // reusable, so StrictMode's setup -> cleanup -> setup keeps the same controller usable;
+  // a real unmount still stops native work and a late start cannot publish.
+  useEffect(() => () => { void live.reset() }, [live])
 
   // Sign-in, account switch, sign-out or leaving `live` drops the verified snapshot
   // and ends the activity immediately, including a start that is still in flight.
@@ -169,8 +171,8 @@ export default function ThreadListScreen() {
             return { ok: true as const, pendingApprovals: view.value.approvals.length }
           } catch (failure) {
             reads.set(threadId, { threadId, pendingApprovals: null, activeRuns: null })
-            // A lost session is reported once, under the generation that is still live.
-            if (isSessionLost(failure) && startedGeneration === generationRef.current) {
+            // A lost session is reported once, only while this scan still owns the live generation.
+            if (isSessionLost(failure) && stillCurrent()) {
               reportSessionLost(describeError(failure, 'The session has ended. Sign in again.'))
             }
             return { ok: false as const }
@@ -200,7 +202,12 @@ export default function ThreadListScreen() {
         liveRef.current.reset()
         return
       }
-      if (mode === 'refresh') setRefreshing(true)
+      if (mode === 'refresh') {
+        // Old verified data may not start a new card once a refresh is in flight. An
+        // already enabled card keeps running; only the next verified scan updates it.
+        liveRef.current.invalidateSnapshot()
+        setRefreshing(true)
+      }
       const token = ++loadTokenRef.current
       const startedGeneration = generationRef.current
       // A new load owns the newest list and retires the scan that belonged to the last one.

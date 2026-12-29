@@ -368,6 +368,118 @@ test('dispose ends the activity and retires late native results', async () => {
   assert.equal(await h.controller.enable(), false);
 });
 
+test('StrictMode cleanup reset reuses the same controller across setup -> cleanup -> setup', async () => {
+  const h = harness();
+  await h.bind();
+  h.apply(verifiedSummary(1, 1));
+  await h.controller.enable();
+  assert.equal(h.controller.getState().enabled, true);
+
+  // StrictMode cleanup: stop and retire, not a permanent dispose.
+  await h.controller.reset();
+  assert.deepEqual(h.calls.at(-1), { op: 'stop' });
+  assert.equal(h.controller.getState().enabled, false);
+  assert.equal(h.controller.getState().phase, 'off');
+
+  // Setup again with the same generation: setSession is a no-op, the controller is live.
+  assert.equal(await h.controller.setSession(7, true), true);
+  // The snapshot dropped by cleanup cannot be reused to start without a fresh scan.
+  assert.equal(await h.controller.enable(), false);
+  h.apply(verifiedSummary(2, 1));
+  assert.equal(await h.controller.enable(), true);
+  assert.equal(h.controller.getState().enabled, true);
+  assert.equal(h.calls.filter((call) => call.op === 'start').length, 2);
+});
+
+test('cleanup during an in-flight start retires it safely and still allows a later enable', async () => {
+  let release;
+  const gate = new Promise((resolve) => {
+    release = resolve;
+  });
+  const h = harness({ startGate: gate });
+  await h.bind();
+  h.apply(verifiedSummary(2, 0));
+  const first = h.controller.enable();
+  await flush();
+  // Real unmount or StrictMode cleanup while native start is still pending.
+  const stopped = h.controller.reset();
+  release();
+  assert.equal(await first, false);
+  await stopped;
+  assert.equal(h.calls.at(-1).op, 'stop');
+  assert.equal(h.controller.getState().enabled, false);
+  assert.equal(h.controller.getState().active, null);
+  // Late native result never publishes and does not permanently close the controller.
+  h.apply(verifiedSummary(1, 1));
+  assert.equal(await h.controller.enable(), true);
+  assert.equal(h.controller.getState().enabled, true);
+  assert.equal(h.controller.getState().active, 1);
+  assert.equal(h.calls.filter((call) => call.op === 'start').length, 2);
+});
+
+test('refresh invalidates the old snapshot, never starts from it, and never stops an enabled card', async () => {
+  const h = harness();
+  await h.bind();
+  h.apply(verifiedSummary(2, 1));
+  // Refresh starts: old verified data can no longer trigger an explicit start.
+  h.controller.invalidateSnapshot();
+  assert.equal(await h.controller.enable(), false);
+  assert.equal(h.controller.getState().error, 'unverified');
+  assert.deepEqual(h.calls, []);
+
+  // Fresh scan after the refresh permits an explicit start.
+  h.apply(verifiedSummary(1, 0));
+  assert.equal(await h.controller.enable(), true);
+  assert.deepEqual(h.calls.map((call) => call.op), ['start']);
+
+  // A later ordinary refresh leaves the enabled card on: no stop, no flicker, no restart.
+  h.controller.invalidateSnapshot();
+  await flush();
+  assert.equal(h.controller.getState().enabled, true);
+  assert.equal(h.controller.getState().phase, 'on');
+  assert.equal(h.controller.getState().active, 1);
+  assert.deepEqual(h.calls.map((call) => call.op), ['start']);
+  assert.equal(await h.controller.enable(), true, 'already on stays on without a new start');
+  assert.deepEqual(h.calls.map((call) => call.op), ['start']);
+});
+
+test('refresh while start is pending retires the old start and stops it once', async () => {
+  let release;
+  const gate = new Promise((resolve) => {
+    release = resolve;
+  });
+  const h = harness({ startGate: gate });
+  await h.bind();
+  h.apply(verifiedSummary(2, 1));
+  const stale = h.controller.enable();
+  await flush();
+  assert.equal(h.controller.getState().phase, 'starting');
+  assert.equal(h.controller.getState().enabled, false);
+
+  // Ordinary list refresh arrives while the native start has not answered yet.
+  h.controller.invalidateSnapshot();
+  assert.equal(h.controller.getState().phase, 'off');
+  assert.equal(h.controller.getState().enabled, false);
+  release();
+  assert.equal(await stale, false);
+  await flush();
+  assert.deepEqual(h.calls.map((call) => call.op), ['start', 'stop']);
+  // Old counts never activate, and no stop is queued after the in-flight start settles.
+  assert.equal(h.controller.getState().enabled, false);
+  assert.equal(h.controller.getState().phase, 'off');
+  assert.equal(h.controller.getState().active, null);
+  assert.equal(h.controller.getState().pending, null);
+  assert.equal(await h.controller.enable(), false);
+  assert.equal(h.calls.filter((call) => call.op === 'stop').length, 1);
+
+  // A fresh verified scan after the refresh can still explicitly start.
+  h.apply(verifiedSummary(1, 0));
+  assert.equal(await h.controller.enable(), true);
+  assert.equal(h.controller.getState().enabled, true);
+  assert.equal(h.controller.getState().active, 1);
+  assert.deepEqual(h.calls.map((call) => call.op), ['start', 'stop', 'start']);
+});
+
 // -- shipped screen and native wiring ----------------------------------------
 
 test('thread list wires the controller to the existing verified scan and keeps it opt-in', () => {
@@ -377,7 +489,22 @@ test('thread list wires the controller to the existing verified scan and keeps i
   assert.match(source, /createLiveActivityController\(\{ bridge: resolveLiveBridge\(NativeModules\) \}\)/);
   assert.doesNotMatch(read('src/loom/live-activity.mjs'), /eslint-disable|require\('react-native'\)/);
   assert.match(source, /void live\.setSession\(generation, connection === 'live'\)/);
-  assert.match(source, /useEffect\(\(\) => \(\) => \{ void live\.dispose\(\) \}, \[live\]\)/);
+  // Cleanup uses reusable reset, never permanent dispose: StrictMode setup -> cleanup -> setup
+  // reuses the same controller. Real unmount still stops native work and retires late starts.
+  assert.match(source, /useEffect\(\(\) => \(\) => \{ void live\.reset\(\) \}, \[live\]\)/);
+  assert.doesNotMatch(source, /live\.dispose\(\)/);
+  // Refresh drops the old snapshot before awaiting the list; an on card is not reset/disabled.
+  const load = source.slice(source.indexOf('const load = useCallback('), source.indexOf('const loadRef = useRef(load)'));
+  assert.match(load, /if \(mode === 'refresh'\) \{\s*[^}]*liveRef\.current\.invalidateSnapshot\(\)/);
+  const refresh = load.slice(load.indexOf("if (mode === 'refresh')"), load.indexOf('await client.listThreads('));
+  assert.match(refresh, /liveRef\.current\.invalidateSnapshot\(\)/);
+  assert.doesNotMatch(refresh, /liveRef\.current\.(reset|disable)\(\)/);
+  // A retired scan's catch reports a lost session only while stillCurrent().
+  const scan = source.slice(source.indexOf('const scanActivity = useCallback('), source.indexOf('const load = useCallback('));
+  assert.match(scan, /if \(isSessionLost\(failure\) && stillCurrent\(\)\)/);
+  assert.doesNotMatch(scan, /isSessionLost\(failure\) && startedGeneration === generationRef\.current/);
+  // No polling was introduced for the card or the list.
+  assert.doesNotMatch(source, /setInterval|setTimeout/);
   // The same verified summary that feeds the banners is handed to the controller.
   assert.match(source, /const s = summarizeActivity\(listed, Array\.from\(reads\.values\(\)\)\)/);
   assert.match(source, /liveRef\.current\.applyVerified\(\{\s*generation: startedGeneration/);
@@ -392,12 +519,11 @@ test('thread list wires the controller to the existing verified scan and keeps i
 
   // Failed or unreadable list verification for the current generation withdraws the
   // old snapshot and stops the Lock Screen: no path may clear summary without reset.
-  const loadBody = source.slice(source.indexOf('const load = useCallback('), source.indexOf('const loadRef = useRef(load)'));
-  assert.equal((loadBody.match(/liveRef\.current\.reset\(\)/g) ?? []).length, 4, 'null client, unreadable list, session loss, list error all reset');
+  assert.equal((load.match(/liveRef\.current\.reset\(\)/g) ?? []).length, 4, 'null client, unreadable list, session loss, list error all reset');
   for (const clear of ['setError(read.error)', "setError(describeError(failure, 'The thread list could not be read.'))", 'if (client === null) {', 'if (isSessionLost(failure)) {']) {
-    const at = loadBody.indexOf(clear);
+    const at = load.indexOf(clear);
     assert.ok(at >= 0, clear);
-    assert.ok(loadBody.indexOf('liveRef.current.reset()', at) > at, `${clear} resets the controller`);
+    assert.ok(load.indexOf('liveRef.current.reset()', at) > at, `${clear} resets the controller`);
   }
 });
 

@@ -271,6 +271,18 @@ export function createLiveActivityController(options = {}) {
     });
   }
 
+  /**
+   * Drop the snapshot a new explicit enable could start from, without touching an
+   * activity that is already on. A list refresh uses this so old rows cannot start a
+   * new card while the fresh list and scan are in flight; an enabled card keeps
+   * running until the next verified scan updates it or an invalid scan ends it.
+   */
+  function invalidateSnapshot() {
+    // A pending start still owns the old counts. Retire it exactly once.
+    if (state.phase === 'starting') void reset();
+    else latest = null;
+  }
+
   /** Explicit user opt-in: create the activity only from a fresh verified snapshot. */
   function enable() {
     if (!usable || disposed) return Promise.resolve(false);
@@ -359,6 +371,7 @@ export function createLiveActivityController(options = {}) {
     getState,
     setSession,
     reset,
+    invalidateSnapshot,
     applyVerified,
     enable,
     disable,

@@ -42,6 +42,7 @@ export interface LiveActivityController {
   getState(): LiveActivityState
   setSession(generation: number | null, live: boolean): Promise<unknown>
   reset(): Promise<unknown>
+  invalidateSnapshot(): void
   applyVerified(input: LiveActivityVerifiedInput): void
   enable(): Promise<boolean>
   disable(): Promise<unknown>
