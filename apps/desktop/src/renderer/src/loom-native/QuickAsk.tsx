@@ -62,7 +62,7 @@ export function QuickAsk({
   const available = useMemo(() => quickAskAgents(agents), [agents])
   const [selectedId, setSelectedId] = useState('')
   const [pickerOpen, setPickerOpen] = useState(false)
-  const [capture, setCapture] = useState<{ agentId: string; scopeGeneration: number; open: boolean; file: File } | null>(null)
+  const [capture, setCapture] = useState<{ agentId: string; scopeGeneration: number; file: File } | null>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
   const openerRef = useRef<HTMLElement | null>(null)
@@ -81,7 +81,7 @@ export function QuickAsk({
   const activeId = available.some(agent => agent.agentId === selectedId) ? selectedId : fallbackId
   const selected = available.find(agent => agent.agentId === activeId) ?? null
   const draft = readQuickAskDraft(drafts, activeId)
-  const confirmedFile = capture && open && capture.open && capture.agentId === activeId && capture.scopeGeneration === scopeGeneration ? capture.file : null
+  const confirmedFile = capture && open && capture.agentId === activeId && capture.scopeGeneration === scopeGeneration ? capture.file : null
 
   useEffect(() => {
     if (!open) return
@@ -98,7 +98,7 @@ export function QuickAsk({
   useEffect(() => {
     setCapture(null)
     if (!open) setSelectedId('')
-  }, [activeId, open, initialAgentId, scopeGeneration])
+  }, [activeId, open, scopeGeneration])
 
   const handleOpenAutoFocus = (event: Event) => {
     const active = document.activeElement
@@ -118,17 +118,11 @@ export function QuickAsk({
   }
 
   const handleOpenChange = (next: boolean) => {
-    if (next) return
-    if (composingRef.current) {
-      composingRef.current = false
-      return
-    }
-    onClose()
+    if (!next) onClose()
   }
 
   const handleEscapeKeyDown = (event: KeyboardEvent) => {
-    composingRef.current = Boolean(event.isComposing || event.keyCode === 229)
-    if (composingRef.current) {
+    if (composingRef.current || event.isComposing || event.keyCode === 229) {
       event.preventDefault()
       return
     }
@@ -139,16 +133,13 @@ export function QuickAsk({
     triggerRef.current?.focus()
   }
 
-  const handleContentKeyDownCapture = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    const native = event.nativeEvent
-    composingRef.current = Boolean(native.isComposing || native.keyCode === 229)
-  }
-
   const chooseAgent = (agentId: string) => {
     if (busy) return
-    setCapture(null)
     setPickerOpen(false)
-    setSelectedId(agentId)
+    if (agentId !== activeId) {
+      setCapture(null)
+      setSelectedId(agentId)
+    }
     textareaRef.current?.focus()
   }
 
@@ -159,7 +150,7 @@ export function QuickAsk({
   }
 
   const onTextareaKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.nativeEvent.isComposing || event.keyCode === 229) { composingRef.current = true; return }
+    if (composingRef.current || event.nativeEvent.isComposing || event.keyCode === 229) return
     if (event.defaultPrevented) return
     if (event.key === 'Tab' && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
       // Forward Tab cycles assistants only while the question input is focused.
@@ -168,7 +159,7 @@ export function QuickAsk({
       if (available.length > 1 && !busy) {
         event.preventDefault()
         const nextId = cycleQuickAskAgent(available, activeId, 1)
-        if (nextId) { setCapture(null); setSelectedId(nextId) }
+        if (nextId && nextId !== activeId) { setCapture(null); setSelectedId(nextId) }
       }
       return
     }
@@ -185,7 +176,7 @@ export function QuickAsk({
         <Dialog.Content className="ln-dialog ln-search-dialog" data-slot="dialog" data-testid="quick-ask-dialog"
           aria-describedby={undefined} aria-busy={busy}
           onOpenAutoFocus={handleOpenAutoFocus} onCloseAutoFocus={handleCloseAutoFocus}
-          onEscapeKeyDown={handleEscapeKeyDown} onKeyDownCapture={handleContentKeyDownCapture}>
+          onEscapeKeyDown={handleEscapeKeyDown}>
           <header>
             <Dialog.Title>{t('快问')}</Dialog.Title>
             <button type="button" className="ln-icon-button" data-testid="quick-ask-close" aria-label={t('关闭（Esc）')} title={t('关闭（Esc）')} onClick={onClose}>
@@ -225,7 +216,7 @@ export function QuickAsk({
           <QuickCapture key={`${activeId}:${scopeGeneration}`} scope={connection} disabled={!open || busy || !selected} file={confirmedFile}
             onFile={file => { setCapture(current => {
               if (file && open && !busy && activeId) {
-                return { agentId: activeId, scopeGeneration, open: true, file }
+                return { agentId: activeId, scopeGeneration, file }
               }
               // A late clear from an older connection/assistant scope must not erase a newer file.
               return current && current.agentId === activeId && current.scopeGeneration === scopeGeneration ? null : current

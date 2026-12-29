@@ -399,6 +399,24 @@ describe('QuickCapture single-frame handoff and release', () => {
 })
 
 describe('QuickCapture selection gestures and keyboard', () => {
+  it('keeps fractional coordinates on a scaled preview and rounds each crop edge only once', async () => {
+    const { dom } = setupCaptureEnvironment()
+    const onFile = vi.fn()
+    await mount(<Harness onFile={onFile}/>)
+    await startCapture()
+    const svg = previewSvg()!
+    setSvgBounds(svg, 320, 240)
+    await dispatchPointer(svg, 'pointerdown', { clientX: 33, clientY: 24 })
+    await dispatchPointer(svg, 'pointermove', { clientX: 154, clientY: 144 })
+    await dispatchPointer(svg, 'pointerup', { clientX: 154, clientY: 144 })
+    expect(Number(selectionRect()?.getAttribute('x'))).toBeCloseTo(41.25, 10)
+    expect(Number(selectionRect()?.getAttribute('width'))).toBeCloseTo(151.25, 10)
+    expect(onFile).not.toHaveBeenCalled()
+    await act(async () => { confirmButton()!.click(); await tick() })
+    expect(dom.drawImage).toHaveBeenLastCalledWith(dom.created[0], 41, 30, 152, 150, 0, 0, 152, 150)
+    expect(onFile).toHaveBeenCalledTimes(1)
+  })
+
   it('supports drag creation, move, touch corner resize, keyboard nudges and crops in SVG coordinates without swallowing unrelated keys', async () => {
     const { dom, urls } = setupCaptureEnvironment()
     const onFile = vi.fn()
@@ -641,7 +659,7 @@ describe('QuickCapture release on assistant switch, close and pending picker', (
     expect(onFile).not.toHaveBeenCalled()
     expect(document.querySelector('[data-testid="quick-capture-confirmed"]')?.textContent)
       .toContain(CAPTURE_FILE_NAME)
-    expect(dom.created.every(element => element.width === 0 && element.height === 0)).toBe(true)
+    expect(dom.created).toHaveLength(0)
     expect(urls.thumbnails()).toHaveLength(1)
     expect(urls.previews()).toHaveLength(0)
     const activeThumbnail = urls.thumbnails()[0]!

@@ -228,6 +228,78 @@ describe('QuickAsk', () => {
     expect(onSubmit).toHaveBeenCalledExactlyOnceWith({ agentId: 'a1', text: '  ask exactly  ' })
   })
 
+  it('keeps IME composition truth across keys lacking native flags, and a lone 229 does not stick', async () => {
+    const onClose = vi.fn()
+    const onSubmit = vi.fn()
+    await act(async () => { root.render(<Harness onClose={onClose} onSubmit={onSubmit}/>) })
+    const input = textarea()
+    await act(async () => { input.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true })) })
+
+    const tabDuring = await press(input, 'Tab')
+    expect(tabDuring.defaultPrevented).toBe(false)
+    expect(selector().textContent).toContain('Alpha')
+    const enterDuring = await press(input, 'Enter', { ctrlKey: true })
+    expect(enterDuring.defaultPrevented).toBe(false)
+    expect(onSubmit).not.toHaveBeenCalled()
+    await press(input, 'Escape')
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+    expect(onClose).not.toHaveBeenCalled()
+    expect(dialog()).not.toBeNull()
+
+    await act(async () => { input.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true })) })
+    const lone229 = await press(input, 'Tab', { keyCode: 229 })
+    expect(lone229.defaultPrevented).toBe(false)
+    expect(selector().textContent).toContain('Alpha')
+    const afterLone = await press(input, 'Tab')
+    expect(afterLone.defaultPrevented).toBe(true)
+    expect(selector().textContent).toContain('Beta')
+
+    await type(input, 'draft')
+    await press(input, 'Enter', { ctrlKey: true })
+    expect(onSubmit).toHaveBeenCalledExactlyOnceWith({ agentId: 'a2', text: 'draft' })
+    await press(input, 'Escape')
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the confirmed file when reselecting the current assistant and clears it on a real switch', async () => {
+    const file = new File(['a'], 'keep.png', { type: 'image/png' })
+    const onSubmit = vi.fn()
+    await act(async () => { root.render(<Harness onSubmit={onSubmit}/>) })
+    await act(async () => { captureMock.props!.onFile(file) })
+    expect(captureMock.props?.file).toBe(file)
+    await act(async () => { selector().click() })
+    const alpha = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="option"]')).find(row => row.textContent?.includes('Alpha'))!
+    await act(async () => { alpha.click() })
+    expect(selector().textContent).toContain('Alpha')
+    expect(captureMock.props?.file).toBe(file)
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-testid="quick-ask-submit"]')!.click() })
+    expect(onSubmit).toHaveBeenCalledExactlyOnceWith({ agentId: 'a1', text: '', files: [file] })
+    await act(async () => { selector().click() })
+    const beta = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="option"]')).find(row => row.textContent?.includes('Beta'))!
+    await act(async () => { beta.click() })
+    expect(selector().textContent).toContain('Beta')
+    expect(captureMock.props?.file).toBeNull()
+  })
+
+  it('keeps the confirmed file when only the parent suggestion changes, then submits that original file', async () => {
+    const file = new File(['a'], 'keep-original.png', { type: 'image/png' })
+    const onSubmit = vi.fn()
+    await act(async () => { root.render(<Harness onSubmit={onSubmit}/>) })
+    await act(async () => { selector().click() })
+    const beta = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="option"]')).find(row => row.textContent?.includes('Beta'))!
+    await act(async () => { beta.click() })
+    expect(selector().textContent).toContain('Beta')
+    await act(async () => { captureMock.props!.onFile(file) })
+    expect(captureMock.props?.file).toBe(file)
+    await act(async () => { root.render(<Harness onSubmit={onSubmit} initialAgentId="a2"/>) })
+    expect(selector().textContent).toContain('Beta')
+    expect(captureMock.props?.file).toBe(file)
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-testid="quick-ask-submit"]')!.click() })
+    expect(onSubmit).toHaveBeenCalledExactlyOnceWith({ agentId: 'a2', text: '', files: [file] })
+    expect(onSubmit.mock.calls[0][0].files?.[0]).toBe(file)
+  })
+
   it('only submits a confirmed capture to the selected assistant and clears it on switch, connection change and close', async () => {
     const onSubmit = vi.fn()
     const fileA = new File(['a'], 'alpha.png', { type: 'image/png' })
