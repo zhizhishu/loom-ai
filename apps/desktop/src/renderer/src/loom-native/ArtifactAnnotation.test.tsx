@@ -76,6 +76,10 @@ const setRect = (overlay: HTMLElement, rect: DOMRect): void => {
   const image = host!.querySelector<HTMLImageElement>('img.ln-artifact-image')
   if (image) image.getBoundingClientRect = () => rect
 }
+const setPreviewGeometry = async (overlay: HTMLElement, image: HTMLImageElement, rect: DOMRect): Promise<void> => {
+  setRect(overlay, rect)
+  await fire(image, new Event('load'))
+}
 
 async function mount(overrides: Partial<Parameters<typeof ArtifactAnnotation>[0]> = {}) {
   const onQuote = vi.fn<(quote: ArtifactQuote) => void>()
@@ -109,6 +113,12 @@ const editor = (): HTMLElement | null => host!.querySelector('[data-testid="arti
 const confirm = (): HTMLButtonElement => host!.querySelector<HTMLButtonElement>('[data-testid="artifact-annotation-confirm"]')!
 const cancel = (): HTMLButtonElement => host!.querySelector<HTMLButtonElement>('[data-testid="artifact-annotation-cancel"]')!
 const pin = (): Element | null => host!.querySelector('[data-testid="artifact-ann-pin"]')
+const expectPinAt = (x: number, y: number): void => {
+  const match = /^translate\(\s*([^\s)]+)\s+([^\s)]+)\s*\)$/u.exec(pin()?.getAttribute('transform') ?? '')
+  expect(match).not.toBeNull()
+  expect(Number(match![1])).toBeCloseTo(x, 10)
+  expect(Number(match![2])).toBeCloseTo(y, 10)
+}
 const region = (): Element | null => host!.querySelector('[data-testid="artifact-ann-region"]')
 const hint = (): Element | null => host!.querySelector('[data-testid="artifact-annotation-hint"]')
 
@@ -155,7 +165,7 @@ describe('placing a pin or dragging a region produces one explicit element quote
     expect(editor()).toBeNull()
     await fire(overlay, pointer('pointerup', { clientX: 100, clientY: 50 }))
     expect(editor()).not.toBeNull()
-    expect(pin()?.getAttribute('transform')).toBe('translate(50 50)')
+    expectPinAt(50, 50)
     expect(region()).toBeNull()
     expect(confirm().disabled).toBe(true)
     expect(host!.querySelector('textarea')?.maxLength).toBe(1000)
@@ -186,7 +196,7 @@ describe('placing a pin or dragging a region produces one explicit element quote
     expect(region()?.getAttribute('width')).toBe('50')
     expect(region()?.getAttribute('height')).toBe('60')
     await fire(overlay, pointer('pointerup', { clientX: 120, clientY: 80 }))
-    expect(pin()?.getAttribute('transform')).toBe('translate(35 50)')
+    expectPinAt(35, 50)
     await typeComment('这块区域要重做')
     await click(confirm())
     expect(onQuote).toHaveBeenCalledWith({
@@ -201,7 +211,7 @@ describe('placing a pin or dragging a region produces one explicit element quote
     await fire(overlay, pointer('pointerdown', { clientX: 20, clientY: 20 }))
     await fire(overlay, pointer('pointermove', { clientX: 900, clientY: 900 }))
     await fire(overlay, pointer('pointerup', { clientX: 900, clientY: 900 }))
-    expect(pin()?.getAttribute('transform')).toBe('translate(55 60)')
+    expectPinAt(55, 60)
     await typeComment('越界也要夹住')
     await click(confirm())
     expect(onQuote).toHaveBeenCalledWith(expect.objectContaining({
@@ -260,8 +270,8 @@ describe('placing a pin or dragging a region produces one explicit element quote
   })
 
   it('keeps narrow tall phone previews usable with clamped pins', async () => {
-    const { overlay, onQuote } = await mount()
-    setRect(overlay, box(0, 0, 320, 568))
+    const { overlay, image, onQuote } = await mount()
+    await setPreviewGeometry(overlay, image, box(0, 0, 320, 568))
     await fire(overlay, pointer('pointerdown', { clientX: 160, clientY: 284 }))
     await fire(overlay, pointer('pointerup', { clientX: 160, clientY: 284 }))
     expect(editor()).not.toBeNull()
@@ -274,8 +284,8 @@ describe('placing a pin or dragging a region produces one explicit element quote
 
   it('keeps long file names and comments complete on narrow previews', async () => {
     const file = `out/${'很长目录'.repeat(20)}/chart.png`
-    const { overlay, onQuote } = await mount({ file })
-    setRect(overlay, box(0, 0, 320, 568))
+    const { overlay, image, onQuote } = await mount({ file })
+    await setPreviewGeometry(overlay, image, box(0, 0, 320, 568))
     await fire(overlay, pointer('pointerdown', { clientX: 160, clientY: 284 }))
     await fire(overlay, pointer('pointerup', { clientX: 160, clientY: 284 }))
     const long = `批注 ${'内容'.repeat(300)}`
@@ -333,11 +343,11 @@ describe('keyboard placement, DOM readiness and version switches', () => {
   it('places and moves a pin with the keyboard', async () => {
     const { overlay } = await mount()
     await key(overlay, 'Enter')
-    expect(pin()?.getAttribute('transform')).toBe('translate(50 50)')
+    expectPinAt(50, 50)
     await key(overlay, 'ArrowRight')
-    expect(pin()?.getAttribute('transform')).toBe('translate(51 50)')
+    expectPinAt(51, 50)
     await key(overlay, 'ArrowRight', { shiftKey: true })
-    expect(pin()?.getAttribute('transform')).toBe('translate(56 50)')
+    expectPinAt(56, 50)
   })
 
   it('creates and resizes a region with the keyboard and confirms it explicitly', async () => {
@@ -408,6 +418,9 @@ describe('keyboard placement, DOM readiness and version switches', () => {
     })
     const overlay = host.querySelector<HTMLDivElement>('[data-testid="artifact-annotation-overlay"]')!
     const image = host.querySelector<HTMLImageElement>('img.ln-artifact-image')!
+    overlay.setPointerCapture = vi.fn()
+    overlay.hasPointerCapture = vi.fn(() => false)
+    overlay.releasePointerCapture = vi.fn()
     setRect(overlay, box(0, 0, 200, 100))
     setImageReady(image, false, box(0, 0, 200, 100))
     await fire(overlay, pointer('pointerdown', { clientX: 100, clientY: 50 }))

@@ -153,6 +153,9 @@ const pointerEvent = (type: string, init: PointerEventInit = {}): PointerEvent =
 })
 const placePin = async (overlay: HTMLElement, clientX = 100, clientY = 50): Promise<void> => {
   const rect = { left: 0, top: 0, width: 200, height: 100, right: 200, bottom: 100, x: 0, y: 0, toJSON: () => ({}) } as DOMRect
+  overlay.setPointerCapture = vi.fn()
+  overlay.hasPointerCapture = vi.fn(() => false)
+  overlay.releasePointerCapture = vi.fn()
   overlay.getBoundingClientRect = () => rect
   const image = overlay.parentElement?.querySelector<HTMLImageElement>('img.ln-artifact-image')
   if (image) {
