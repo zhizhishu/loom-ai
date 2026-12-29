@@ -149,7 +149,9 @@ describe('ForegroundAsk', () => {
     try {
       expect(screen.host.textContent).toContain('前台快问')
       expect(screen.host.textContent).toContain('使用前台配置，不存历史。')
-      expect(screen.host.querySelector('.ln-question-request')).not.toBeNull()
+      expect(screen.host.querySelectorAll('.ln-composer')).toHaveLength(1)
+      expect(askInput(screen.host).closest('.ln-composer')).toBe(screen.host.querySelector('[data-testid="foreground-ask"]'))
+      expect(screen.host.querySelector('.ln-question-request')).toBeNull()
       expect(screen.host.querySelector('.ln-foreground-ask')).toBeNull()
       await typeInto(askInput(screen.host), '现在在忙什么？')
       await click(submitButton(screen.host))

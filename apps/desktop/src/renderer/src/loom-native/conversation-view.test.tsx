@@ -454,13 +454,17 @@ describe('thinking bubbles: 助手消息里的思考过程（默认折叠）', (
     expect(html.indexOf('ln-thinking-bubble')).toBeLessThan(html.indexOf('ln-run-event-line'))
   })
 
-  it('运行中自动展开并出状态脉冲（不再等用户点开）', () => {
+  it('运行中默认折叠，保留状态脉冲与可打开的脱敏正文', () => {
     const html = view(threadWith({ agentRuns: [thinkingRun()], messages: [reply()], executionEvidence: [thoughtRow()] }))
-    expect(html).toMatch(/<button[^>]*class="ln-thinking-toggle"[^>]*aria-expanded="true"/)
+    const toggle = html.match(/<button[^>]*class="ln-thinking-toggle"[^>]*>/)?.[0] ?? ''
+    expect(toggle).toContain('aria-expanded="false"')
+    const target = toggle.match(/aria-controls="([^"]+)"/)?.[1]
+    expect(target).toBeTruthy()
+    expect(html).toContain(`<div class="ln-thinking-body" id="${target}" hidden="" data-open="false">`)
     expect(html).toContain('data-state="thinking"')
     expect(html).toContain('ln-thinking-pulse')
     expect(html).toContain('思考中…')
-    // 运行中正文直接可见（没有 hidden），且还没有「已思考」这个收尾事实。
+    // 正文保留在折叠体，展开无需重新请求；尚无「已思考」的收尾事实。
     const thinkingPre = html.match(/<pre[^>]*>这是一段已遮蔽的思考<\/pre>/)?.[0] ?? ''
     expect(thinkingPre).not.toBe('')
     expect(thinkingPre).not.toContain('hidden')
@@ -718,9 +722,16 @@ describe('live thinking: 运行中的整段正文按稳定 key 并回思考块',
     }))
     expect(bubbles(html)).toBe(2)
     expect(html.indexOf('这是一段已遮蔽的思考')).toBeLessThan(html.indexOf('第二块还在写'))
-    // 两块都在运行中展开：各自的开关都是 aria-expanded=true。
-    const expandedToggles = html.match(/<button[^>]*class="ln-thinking-toggle"[^>]*aria-expanded="true"/g) ?? []
-    expect(expandedToggles).toHaveLength(2)
+    const toggles = html.match(/<button[^>]*class="ln-thinking-toggle"[^>]*>/g) ?? []
+    expect(toggles).toHaveLength(2)
+    const targets = toggles.map(button => {
+      expect(button).toContain('aria-expanded="false"')
+      const id = button.match(/aria-controls="([^"]+)"/)?.[1]
+      expect(id).toBeTruthy()
+      expect(html).toContain(`<div class="ln-thinking-body" id="${id}" hidden="" data-open="false">`)
+      return id
+    })
+    expect(new Set(targets).size).toBe(2)
   })
 
   it('更短的一段绝不盖掉已有正文（运行期快照不乱改历史）', () => {
