@@ -1329,14 +1329,22 @@ describe('foreground quick ask in the expanded progress capsule', () => {
       } finally { await blocked.unmount() }
     }
 
-    const mention = await render(view(client, singleThread(single), [], { draft: '@Nova 补充：看桌面', onSend, onStartNewTask }))
+    const mentionSend = vi.fn(), mentionStart = vi.fn()
+    const mention = await render(view(client, singleThread(single), [], {
+      draft: '@Nova 补充：看桌面', onSend: mentionSend, onStartNewTask: mentionStart
+    }))
     try {
       await click(progressToggle(mention.host) as HTMLButtonElement)
-      expect(mention.host.querySelector('[data-testid="foreground-mode-supplement"]')?.hasAttribute('disabled')).toBe(true)
-      expect(mention.host.querySelector('[data-testid="foreground-mode-new-task"]')?.hasAttribute('disabled')).toBe(true)
+      const mentionSupplement = mention.host.querySelector<HTMLButtonElement>('[data-testid="foreground-mode-supplement"]') as HTMLButtonElement
+      const mentionNewTask = mention.host.querySelector<HTMLButtonElement>('[data-testid="foreground-mode-new-task"]') as HTMLButtonElement
+      expect(mentionSupplement.hasAttribute('disabled')).toBe(true)
+      expect(mentionNewTask.hasAttribute('disabled')).toBe(true)
       expect(mention.host.querySelector('[data-testid="foreground-ask-import"]')).toBeNull()
-      expect(onSend).not.toHaveBeenCalled()
-      expect(onStartNewTask).not.toHaveBeenCalled()
+      await click(mentionSupplement)
+      await click(mentionNewTask)
+      expect(mention.host.querySelector('[data-testid="foreground-route-confirm-button"]')).toBeNull()
+      expect(mentionSend).not.toHaveBeenCalled()
+      expect(mentionStart).not.toHaveBeenCalled()
     } finally { await mention.unmount() }
 
     const supplementSend = vi.fn(), start = vi.fn()
