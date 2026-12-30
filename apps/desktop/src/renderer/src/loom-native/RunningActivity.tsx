@@ -7,6 +7,7 @@ import { uiAttribute } from '../interface-language'
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from './EmptyState'
 import { Icon } from './icons'
 import { manualRetryUx } from './retry-ux'
+import { formatRunProgressSummary, type RunProgressKind } from './run-progress-summary'
 import './run-status.css'
 import './running-activity.css'
 
@@ -264,7 +265,7 @@ export function runActivitySummary(
 // Activity summary and disclosure adapted from RokBot TaskCapsule.tsx and BotActivityRow.tsx (MIT).
 // Copyright (c) 2026 rokbot contributors; see THIRD_PARTY_NOTICES.md.
 type RunProgressBlocker = 'approval' | 'question'
-type RunProgressState = { kind: 'stopping' | 'approval' | 'question' | 'queued' | 'running' | 'waiting'; label: string; blocker: RunProgressBlocker | null }
+type RunProgressState = { kind: RunProgressKind; label: string; blocker: RunProgressBlocker | null }
 
 /** waitingRuns may be the approval+question union; approval wins so a run is never double-counted as a question. */
 function runBlocker(run: AgentRunView, waitingRuns: ReadonlySet<string>, pendingApprovalRunIds: readonly string[]): RunProgressBlocker | null {
@@ -311,10 +312,12 @@ export function RunProgress({ runs, nameFor, waitingRuns, pendingApprovalRunIds,
   if (!rows.length) return null
   const single = rows.length === 1 ? rows[0] : null
   const counts = { stopping: 0, approval: 0, question: 0, queued: 0, running: 0, waiting: 0 }
+  const runningAssistants = new Set<string>()
   // A stop may still be waiting for an answer or approval.
   let approvalBlocked = 0, questionBlocked = 0
-  for (const { state } of rows) {
+  for (const { run, state } of rows) {
     counts[state.kind]++
+    if (state.kind === 'running') runningAssistants.add(run.agentId)
     if (state.blocker === 'approval') approvalBlocked++
     if (state.blocker === 'question') questionBlocked++
   }
@@ -349,6 +352,7 @@ export function RunProgress({ runs, nameFor, waitingRuns, pendingApprovalRunIds,
       {toggle}
     </RunningActivity>
     <div id={panelId} hidden={!expanded}>
+      {expanded && !single && <p className="ln-run-meta" data-testid="run-progress-summary">{formatRunProgressSummary(counts, runningAssistants.size)}</p>}
       {expanded && <ul className="ln-run-list">
         {rows.map(({ run, name, state }) => {
           const summary = run.inputSummary?.trim()

@@ -18,6 +18,7 @@ import { GroupAvatar } from './GroupAvatar'
 import { ContextActionMenu, type ContextActionItem } from './ContextActionMenu'
 import { useSortableList } from './useSortableList'
 import { composerRecipients, mentionRecipient } from './group-mentions'
+import { parallelEligible, parallelRecipients, parallelRosterIssue, type ParallelReason } from './parallel-targets'
 import { MentionPopup } from './MentionPopup'
 import { completeMention, liveMentionQuery, mentionOptions, mentionQuery, mentionScope, type MentionMember, type MentionQuery } from './mention-completion'
 import { useComposerSendPreference } from './ComposerSendPreference'
@@ -52,7 +53,7 @@ import { runtimeInstallGuide } from '../runtime-install-guide'
 import { isNewConversationMemberAvailable, newConversationMemberStatus } from '../new-conversation-availability'
 import { shouldSendComposerKey } from '../../../shared/shortcuts'
 import { adapterLabel } from '../runtime-products'
-import { hasThreadResults, resultStatusLabel, threadResultEntries, type ThreadSegment } from './thread-artifacts'
+import { hasThreadResults, resultStatusLabel, sourceQuoteLookup, threadResultEntries, type ThreadSegment } from './thread-artifacts'
 import { ThreadResults } from './ThreadResults'
 import { ThreadFindBar } from './ThreadFindBar'
 import type { ComputerAgentPort } from './host-services'
@@ -462,7 +463,7 @@ function OptimisticUserMessage({ send, pending }: { send: OutgoingSend; pending:
   </article>
 }
 
-export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, onRuntimeSaved, onCapabilitiesChanged, item, snapshot, agents, bundles, loading, sending, draft, files, error, errorDiagnostic = null, quote = null, onRemoveQuote, onDraft, onFiles, onSend, onPrompt, onProfile, onArtifact, onShowSidebar, sidebarHidden, onShowWork, inspectorHidden, onAttachment, onPreviewAttachment, onResolveApproval, approvalBusy, reviewExpanded, onToggleReview, onBatchApprove, onBatchReject, onOpenDelivery, onMembers, onEditAssistant, onManageMembers, theme = 'day', onWorkspaceManager, onRetryRun, onConfigureRuntime, onOpenRuntimeSetup, hostPlatform = null, questions = [], onAnswerQuestion, onStopRun, stoppingRunIds = [], onOpenTaskCitation, computerAgents = null, firstRunThreadId = null, outgoing = EMPTY_OUTGOING, pendingConfirmationIds = EMPTY_MESSAGE_IDS, errorRecovery = null, onRecoverFailed, onRetryFailed, onStartNewTask }: {
+export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, onRuntimeSaved, onCapabilitiesChanged, item, snapshot, agents, bundles, loading, sending, draft, files, error, errorDiagnostic = null, quote = null, onRemoveQuote, onDraft, onFiles, onSend, onPrompt, onProfile, onArtifact, onSourceQuote, onShowSidebar, sidebarHidden, onShowWork, inspectorHidden, onAttachment, onPreviewAttachment, onResolveApproval, approvalBusy, reviewExpanded, onToggleReview, onBatchApprove, onBatchReject, onOpenDelivery, onMembers, onEditAssistant, onManageMembers, theme = 'day', onWorkspaceManager, onRetryRun, onConfigureRuntime, onOpenRuntimeSetup, hostPlatform = null, questions = [], onAnswerQuestion, onStopRun, stoppingRunIds = [], onOpenTaskCitation, computerAgents = null, firstRunThreadId = null, outgoing = EMPTY_OUTGOING, pendingConfirmationIds = EMPTY_MESSAGE_IDS, errorRecovery = null, onRecoverFailed, onRetryFailed, onStartNewTask }: {
   item: ConversationItem | null; snapshot: ThreadSnapshot | null; agents: AgentProfile[]; bundles: WorkBundle[]; loading: boolean; sending: boolean
   draft: string; files: File[]; error: string | null; errorDiagnostic?: string | null
   /** Optimistic user rows accepted by the shell; reconciled by threadMessageId, never by body. */
@@ -484,6 +485,7 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
   /** Image thumbnails for a sent attachment read back through Core; absent when the connection cannot preview. */
   onPreviewAttachment?: AttachmentPreviewLoader
   reviewExpanded?: boolean; onToggleReview?(): void; onBatchApprove?(): void; onBatchReject?(): void
+  onSourceQuote?(selection: ArtifactSelection, quote: ArtifactQuote): void
   onOpenDelivery?(file: ChatDeliveredFile): void
   onResolveApproval(approvalId: string, optionId: string): void; approvalBusy: boolean; onMembers?(): void; onWorkspaceManager?(): void
   theme?: 'day' | 'night'; onEditAssistant?(agentId: string): void; onManageMembers?(): void
@@ -505,6 +507,7 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
   const progressHost = useRef<HTMLDivElement>(null)
   const previousRuns = useRef<readonly AgentRunView[]>([])
   const composing = useRef(false)
+  const [imeComposing, setImeComposing] = useState(false)
   const pinned = useRef(true)
   const readingFind = useRef(false)
   const pauseFollowing = useCallback(() => {
@@ -525,6 +528,7 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
   // 「成果」段（Mikka 的 Artifact 段）：这条线程实际产出的一切，按 计划/改动/报告/截图 分组。
   // 会话流尾部的产物卡与成果段读同一份 entries，打开的是同一个既有预览入口（成果浮层）。
   const resultEntries = useMemo(() => threadResultEntries(bundles, snapshot?.thread.id), [bundles, snapshot?.thread.id])
+  const findQuotedSource = useMemo(() => sourceQuoteLookup(resultEntries), [resultEntries])
   const hasResults = hasThreadResults(resultEntries)
   const [segment, setSegment] = useState<ThreadSegment>('chat')
   const activeSegment: ThreadSegment = hasResults ? segment : 'chat'
@@ -577,6 +581,8 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
   const [mentionIndex, setMentionIndex] = useState(0)
   const mentionToken = useRef<string | null>(null)
   const pendingCaret = useRef<number | null>(null)
+  const [parallelChoice, setParallelChoice] = useState<{ client: ThreadClient | undefined; context: string; picked: string[] } | null>(null)
+  const parallelSent = useRef(false)
   const displayAgents = useMemo(() => agents.map(displayAgentCopy), [agents, interfaceLanguage])
   const activeAgent = displayAgents.find(agent => agent.agentId === (item?.agentId || snapshot?.thread.defaultLeadAgentId))
   const pendingConfirmation = useMemo(() => new Set(pendingConfirmationIds), [pendingConfirmationIds])
@@ -698,7 +704,10 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
   }, [snapshot, item?.threadId, addressedRecipients, rawActiveMembers, activeAgent?.agentId])
   // Freeze a known target at submit. A queued supplement without one can use the next same-thread snapshot.
   const composerRecipientsForSend = () => steerTargets.length ? { ...addressedRecipients, steerTargets } : addressedRecipients
-  const sendComposer = () => onSend(composerRecipientsForSend())
+  const sendComposer = () => {
+    setParallelChoice(null)
+    onSend(composerRecipientsForSend())
+  }
   const hasDraftContent = Boolean(draft.trim() || files.length)
   // Only plain single-chat text queues while a send is in flight; attachments, quotes
   // and group sends keep the existing single-send contract.
@@ -751,6 +760,71 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
   // 普通发送在途/回执未确认与隔离快问互不阻塞；草稿路由仍按原条件禁用。
   const ordinarySendInFlight = Boolean(sending || pendingConfirmationIds.length
     || outgoing.some(send => send.status !== 'confirmed'))
+  // 同 id、同名也可能是退群后重新加入。名册或档案换版时，旧勾选在这一帧就整批失效。
+  const parallelContext = () => JSON.stringify([item?.id, deliveryThreadId, loading, snapshot?.thread.membershipGeneration,
+    members.map(member => [member.agentId, member.displayName, member.version, member.leaveRequestedAt, member.profilePresence]),
+    mentionMembers.map(member => [member.agentId, member.displayName, member.storageName, member.version, member.presence, member.removedAt])])
+  const parallel = parallelChoice && isGroup && activeSegment === 'chat' && parallelChoice.client === client
+    && parallelChoice.context === parallelContext() ? parallelChoice : null
+  useEffect(() => { if (parallelChoice && !parallel) setParallelChoice(null) }, [parallelChoice, parallel])
+  const parallelBlocker = (): ParallelReason | null => {
+    const check = parallelEligible({
+      threadId: deliveryThreadId, busy: ordinarySendInFlight || loading || approvalBusy,
+      error: Boolean(error || errorRecovery), composing: imeComposing,
+      hasMention: Boolean(mentionOpen || /[@＠]/u.test(draft)), hasQuote: Boolean(quote), hasFiles: files.length > 0,
+      activeAgentIds: running.map(run => run.agentId)
+    }, activeMembers)
+    if (!check.ok) return check.reason
+    if (pendingApprovalRunIds.length || pendingQuestions.length) return 'active'
+    // 本地化的选项名、原始收件人名、快照名册都必须能唯一指认助手。
+    if (members.length !== rawActiveMembers.length) return 'roster'
+    return parallelRosterIssue(members) ?? parallelRosterIssue(rawActiveMembers)
+  }
+  const parallelReason = parallel ? parallelBlocker() : null
+  const invalidParallelRoster = parallelReason === 'roster' || parallelReason === 'ambiguous-name'
+  const parallelReasonText = (reason: ParallelReason) => ({
+    'cross-thread': t('当前会话未同步，不能并行发送'),
+    'ambiguous-name': t('群里有同名助手，不能并行发送'),
+    ime: t('输入法组合中，不能并行发送'),
+    busy: t('发送在途或回执未确认，不能并行发送'),
+    error: t('请先处理错误，再并行发送'),
+    files: t('带附件时不能并行发送'),
+    quote: t('带引用时不能并行发送'),
+    mention: t('正文含 @ 时不能并行发送'),
+    roster: t('至少需要两位在册助手'),
+    active: t('有助手正在执行，不能并行发送')
+  })[reason]
+  // 传原始勾选而非过滤后的剩余名单；与普通 @ 一样，发送时使用存储名。
+  const parallelTargets = parallel && !parallelReason && draft.trim() ? parallelRecipients(parallel.picked, rawActiveMembers) : null
+  const toggleParallelTarget = (agentId: string) => {
+    setParallelChoice(current => current && {
+      ...current, picked: current.picked.includes(agentId) ? current.picked.filter(id => id !== agentId) : [...current.picked, agentId]
+    })
+  }
+  const moveParallelFocus = (event: ReactKeyboardEvent<HTMLButtonElement>, index: number) => {
+    if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey
+      || composing.current || event.nativeEvent.isComposing || event.keyCode === 229) return
+    const step = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0
+    if (!step) return // Tab 和空格、回车沿用原生按钮行为。
+    const options = event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="checkbox"]')
+    if (!options?.length) return
+    event.preventDefault()
+    options[(index + step + options.length) % options.length]?.focus()
+  }
+  const cancelParallel = () => {
+    setParallelChoice(null)
+    const editor = input.current
+    if (!editor || editor.ownerDocument.activeElement === editor) return
+    const target = editor.form?.querySelector<HTMLButtonElement>('.ln-parallel-trigger') ?? editor
+    target.focus()
+  }
+  const sendParallel = () => {
+    if (!parallelTargets || parallelSent.current || composing.current || input.current?.value !== draft) return
+    parallelSent.current = true
+    setParallelChoice(null)
+    input.current?.focus()
+    onSend(parallelTargets)
+  }
   const composerBaseEligible = composerReady && !ordinarySendInFlight
   const midturnEligible = Boolean(composerBaseEligible
     && activeRun?.agentId === activeAgent?.agentId && activeRun?.status === 'running'
@@ -960,6 +1034,7 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
     if (composing.current || !scope) { mentionToken.current = null; setMention(null); setMentionIndex(0); return }
     const next = mentionQuery(element.value, element.selectionStart ?? element.value.length, element.selectionEnd ?? element.value.length, mentionMembers)
     const token = next ? `${next.start}:${next.end}:${next.query}` : null
+    if (next) setParallelChoice(null)
     setMention(next ? { scope, query: next } : null)
     if (mentionToken.current !== token) { mentionToken.current = token; setMentionIndex(0) }
   }
@@ -986,6 +1061,7 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
     // 菜单显示本地化名字，输入框沿用群聊补全的真实名字，保证路由与手动输入一致。
     const insertion = member ? `${prefix}${(member.storageName ?? member.displayName).trim()} ` : prefix
     const next = `${draft.slice(0, start)}${insertion}${draft.slice(end)}`
+    setParallelChoice(null)
     onDraft(next)
     window.setTimeout(() => {
       const target = input.current
@@ -1104,12 +1180,16 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
         const author = displayAgents.find(agent => agent.agentId === message.authorId)
         const handoff = !user && /\[LOOM_HANDOFF|"dispatchId"|"tool_call_id"/.test(message.body)
         const quoted = splitQuote(message.body)
+        const sourceQuote = quoted.quote
+        const source = sourceQuote && deliveryThreadId && !loading && onSourceQuote ? findQuotedSource(sourceQuote) : null
         const messageRuns = user ? [] : (thinkingByMessage.get(message.id) ?? [])
           .filter(run => runHasChatSurface(run) || runIsLive(run))
         const messageThinking = messageRuns.filter(run => thinkingByRun.has(run.id))
         const messageContent = handoff
           ? <details className="ln-execution-record"><summary><Icon name="branch" size={14}/><span><strong>{t('执行记录')}</strong><small>{t('查看分工和工具使用情况')}</small></span><Icon name="right" size={12}/></summary><AgentMarkdown text={message.body}/></details>
-          : <CollapsibleMessage>{quoted.quote && <ArtifactQuoteLine quote={quoted.quote}/>}<AgentMarkdown text={quoted.text} proposalContext={message.authorType === 'agent' ? proposalContexts?.get(message.authorId) ?? fallbackProposal : undefined}/></CollapsibleMessage>
+          : <CollapsibleMessage>{sourceQuote && <ArtifactQuoteLine quote={sourceQuote}
+              onOpen={source && onSourceQuote ? () => onSourceQuote(source, sourceQuote) : null}/>}
+            <AgentMarkdown text={quoted.text} proposalContext={message.authorType === 'agent' ? proposalContexts?.get(message.authorId) ?? fallbackProposal : undefined}/></CollapsibleMessage>
         const neighborMessage = (offset: number): ThreadMessageView | null => {
           const neighbor = flowEntries[entryIndex + offset]
           return neighbor?.kind === 'message' ? neighbor.message : null
@@ -1219,6 +1299,10 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
           canStartNewTask={canStartNewTaskFromForeground}
           onStartNewTask={startNewTaskFromForeground}/>}
       {activeSegment === 'chat' && !asking && <form className="ln-composer"
+        onKeyDown={event => {
+          if (!parallel || event.key !== 'Escape' || event.defaultPrevented || composing.current || event.nativeEvent.isComposing || event.keyCode === 229) return
+          event.preventDefault(); event.stopPropagation(); cancelParallel()
+        }}
         onDragOver={event => {
           if (Array.from(event.dataTransfer.types).includes('Files')) { event.preventDefault(); event.dataTransfer.dropEffect = 'copy' }
         }}
@@ -1258,8 +1342,33 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
                 }}>{hint.kind === 'redirect' ? t('发送改向说明（不停止运行）') : t('发送补充到当前执行')}</button>}
         </div>}
         {mentionOpen && <MentionPopup id="ln-mention-options" options={mentionChoices} activeIndex={mentionActiveIndex} onPick={pickMention} onHover={setMentionIndex}/>}
+        {parallel && <div className="ln-mention-popup" role="group" aria-label={t('选择并行助手')} data-slot="parallel-targets">
+          {activeMembers.map((member, index) => {
+            const picked = parallel.picked.includes(member.agentId)
+            return <button type="button" key={`${member.agentId}:${index}`} role="checkbox" aria-checked={picked}
+              className={`ln-mention-option${picked ? ' is-active' : ''}`} data-agent-id={member.agentId}
+              disabled={invalidParallelRoster} autoFocus={index === 0 && !invalidParallelRoster}
+              onKeyDown={event => moveParallelFocus(event, index)} onClick={() => toggleParallelTarget(member.agentId)}>
+              <span className="ln-mention-option-name">{member.displayName}</span>
+              {picked && <Icon name="check" size={12}/>}
+            </button>
+          })}
+          <p className="ln-composer-hint" role="status">{parallelReason ? parallelReasonText(parallelReason)
+            : t('已选 {0} 位助手，至少选 2 位', parallel.picked.length)}</p>
+          <button type="button" className="ln-action is-primary" data-testid="parallel-confirm"
+            disabled={!parallelTargets} onClick={sendParallel}>{t('并行发送')}</button>
+          <button type="button" className="ln-action" data-testid="parallel-cancel"
+            autoFocus={invalidParallelRoster} onClick={cancelParallel}>{t('取消')}</button>
+        </div>}
         <footer className="ln-composer-footer"><div className="ln-composer-left">
           {isGroup && activeMembers.length > 0 && <IconButton icon="at" label={t('提及助手')} onClick={() => insertMention()}/>}
+          {isGroup && activeMembers.length > 1 && <IconButton icon="people" className="ln-parallel-trigger" label={t('并行交给…')} active={!!parallel} onClick={() => {
+            if (composing.current) return
+            if (parallel) { cancelParallel(); return }
+            mentionToken.current = null; setMention(null); setMentionIndex(0)
+            parallelSent.current = false
+            setParallelChoice({ client, context: parallelContext(), picked: [] })
+          }}/>}
           <input ref={fileInput} type="file" multiple accept={USER_ATTACHMENT_ACCEPT} hidden onChange={event => { addPickedAttachments(event.target.files, files, onFiles); event.target.value = '' }}/>
           <IconButton icon="plus" label={t('添加附件，也可以直接粘贴图片')} onClick={() => fileInput.current?.click()}/>
         </div>
@@ -1268,8 +1377,8 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
           aria-label={t('给{0}发消息', speakerName)} placeholder={t('给 {0} 发消息', speakerName)} rows={1}
           aria-expanded={mentionOpen ? true : undefined} aria-controls={mentionOpen ? 'ln-mention-options' : undefined}
           aria-activedescendant={mentionOpen ? `ln-mention-options-option-${mentionActiveIndex}` : undefined}
-          onCompositionStart={() => { composing.current = true; mentionToken.current = null; setMention(null); setMentionIndex(0) }}
-          onCompositionEnd={event => { composing.current = false; syncMention(event.currentTarget) }}
+          onCompositionStart={() => { composing.current = true; setImeComposing(true); mentionToken.current = null; setMention(null); setMentionIndex(0) }}
+          onCompositionEnd={event => { composing.current = false; setImeComposing(false); syncMention(event.currentTarget) }}
           onClick={event => syncMention(event.currentTarget)}
           onKeyUp={event => { if (event.key.startsWith('Arrow') || event.key === 'Home' || event.key === 'End') syncMention(event.currentTarget) }}
           onBlur={() => { mentionToken.current = null; setMention(null); setMentionIndex(0) }}

@@ -22,7 +22,18 @@ vi.mock('./pi-questions', () => ({ usePiQuestions: () => ({ questions: [], error
 vi.mock('./QuickCapture', () => ({
   QuickCapture: (props: { file: File | null; disabled?: boolean; scope?: unknown; onFile(file: File | null): void }) => {
     captureMock.props = props
-    return null
+    const [review, setReview] = useState<'current' | 'previous' | null>(null)
+    if (!props.file || props.disabled) return null
+    return <div data-testid="quick-capture" onKeyDown={event => {
+      // The real child handles Escape on bubble, after Radix's document capture listener.
+      if (review && event.key === 'Escape' && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) setReview(null)
+    }}>
+      <button type="button" data-testid="quick-capture-open-review" aria-pressed={review === 'current'} onClick={() => setReview('current')}/>
+      <button type="button" data-testid="quick-capture-open-previous" aria-pressed={review === 'previous'} onClick={() => setReview('previous')}/>
+      {review && <section data-testid="quick-capture-review-dialog">
+        <button type="button" autoFocus data-testid="quick-capture-review-close" onClick={() => setReview(null)}/>
+      </section>}
+    </div>
   }
 }))
 vi.mock('./BotBoard', () => ({ BotBoard: () => null }))
@@ -206,6 +217,43 @@ describe('QuickAsk', () => {
     expect(onClose).toHaveBeenCalledTimes(1)
     expect(dialog()).toBeNull()
     expect(document.activeElement).toBe(opener)
+  })
+
+  it('closes the capture review and refocuses its opener before Escape dismisses the picker and QuickAsk', async () => {
+    const onClose = vi.fn()
+    const file = new File(['a'], 'keep.png', { type: 'image/png' })
+    await act(async () => { root.render(<Harness onClose={onClose}/>) })
+    await act(async () => { captureMock.props!.onFile(file) })
+    const ask = dialog()!
+    const previous = ask.querySelector<HTMLButtonElement>('[data-testid="quick-capture-open-previous"]')!
+    await act(async () => { selector().click(); previous.click() })
+    const close = ask.querySelector<HTMLButtonElement>('[data-testid="quick-capture-review-close"]')!
+    expect(document.activeElement).toBe(close)
+
+    await press(close, 'Escape', { isComposing: true })
+    await press(close, 'Escape', { repeat: true })
+    const consumed = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+    consumed.preventDefault()
+    await act(async () => { close.dispatchEvent(consumed) })
+    expect(document.activeElement).toBe(close)
+
+    expect((await press(close, 'Escape')).defaultPrevented).toBe(true)
+    expect(ask.querySelector('[data-testid="quick-capture-review-dialog"]')).toBeNull()
+    expect(document.activeElement).toBe(previous)
+    expect(captureMock.props?.file).toBe(file)
+    expect(selector().getAttribute('aria-expanded')).toBe('true')
+    await press(previous, 'Escape')
+    expect(selector().getAttribute('aria-expanded')).toBe('false')
+    expect(document.activeElement).toBe(selector())
+
+    const current = ask.querySelector<HTMLButtonElement>('[data-testid="quick-capture-open-review"]')!
+    await act(async () => { current.click() })
+    await press(document, 'Escape')
+    expect(ask.querySelector('[data-testid="quick-capture-review-dialog"]')).toBeNull()
+    expect(document.activeElement).toBe(current)
+    expect(onClose).not.toHaveBeenCalled()
+    await press(current, 'Escape')
+    expect(onClose).toHaveBeenCalledTimes(1)
   })
 
   it('keeps IME composition from switching, submitting or dismissing, and submits the exact text with Ctrl+Enter', async () => {
@@ -752,6 +800,158 @@ describe('LoomApp quick ask wiring', () => {
     await act(async () => { document.querySelector<HTMLButtonElement>('[data-testid="quick-ask-system-shortcut"]')!.click() })
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
     expect(bridge.setEnabled).toHaveBeenCalledTimes(2)
+    expect(document.querySelectorAll('[data-testid="quick-ask-dialog"]')).toHaveLength(1)
+  })
+
+  it('keeps the floating entry independently off by default, wakes one shared dialog, and cleans up on switch and unmount', async () => {
+    const listeners = new Set<() => void>()
+    const unsubscribe = vi.fn(() => {})
+    const shortcutSet = vi.fn(async (enabled: boolean) => ({ supported: true, enabled, accelerator: 'CommandOrControl+Alt+Shift+J' }))
+    const shortcutBridge = {
+      get: vi.fn(async () => ({ supported: true, enabled: false, accelerator: 'CommandOrControl+Alt+Shift+J' })),
+      setEnabled: shortcutSet,
+      onRequested: vi.fn((listener: () => void) => {
+        listeners.add(listener)
+        return () => { listeners.delete(listener); unsubscribe() }
+      })
+    }
+    const floatSet = vi.fn(async (enabled: boolean) => ({ supported: true, enabled }))
+    const floatBridge = {
+      get: vi.fn(async () => ({ supported: true, enabled: false })),
+      setEnabled: floatSet
+    }
+    const makeClient = () => ({ request: vi.fn(async (method: string) => method === 'mcp.config.get' ? { servers: [], configDigest: '0' } : Promise.reject(new Error('unused'))) })
+    const a = makeClient(), b = makeClient()
+    await act(async () => {
+      root.render(<LoomApp environment={{ client: a, desktop: { quickAskShortcut: shortcutBridge, quickAskFloat: floatBridge } } as unknown as BusinessEnvironment}/>)
+    })
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+    expect(listeners.size).toBe(1)
+    expect(shortcutSet).not.toHaveBeenCalled()
+    expect(floatSet).not.toHaveBeenCalled()
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-testid="quick-ask-trigger"]')!.click() })
+    const floatToggle = () => document.querySelector<HTMLButtonElement>('[data-testid="quick-ask-float-entry"]')!
+    expect(floatToggle().getAttribute('aria-pressed')).toBe('false')
+    expect(floatToggle().textContent).toContain('开启悬浮入口')
+
+    // Enabling the floating entry leaves the system shortcut untouched and still off.
+    await act(async () => { floatToggle().click() })
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+    expect(floatSet).toHaveBeenCalledExactlyOnceWith(true)
+    expect(shortcutSet).not.toHaveBeenCalled()
+    expect(floatToggle().getAttribute('aria-pressed')).toBe('true')
+    expect(document.querySelector<HTMLButtonElement>('[data-testid="quick-ask-system-shortcut"]')!.getAttribute('aria-pressed')).toBe('false')
+    expect(listeners.size).toBe(1)
+
+    // The float wake uses the single shared listener while the system shortcut is still off.
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-testid="quick-ask-close"]')!.click() })
+    expect(dialog()).toBeNull()
+    await act(async () => { for (const listener of listeners) listener() })
+    expect(dialog()).not.toBeNull()
+    expect(listeners.size).toBe(1)
+
+    // Both opt-ins on still share one listener and one dialog; disabling the float keeps the system wake.
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-testid="quick-ask-system-shortcut"]')!.click() })
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+    expect(shortcutSet).toHaveBeenCalledExactlyOnceWith(true)
+    expect(listeners.size).toBe(1)
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-testid="quick-ask-float-entry"]')!.click() })
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+    expect(floatSet).toHaveBeenLastCalledWith(false)
+    expect(shortcutSet).toHaveBeenCalledTimes(1)
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-testid="quick-ask-close"]')!.click() })
+    await act(async () => { for (const listener of listeners) listener() })
+    expect(dialog()).not.toBeNull()
+    expect(document.querySelectorAll('[data-testid="quick-ask-dialog"]')).toHaveLength(1)
+
+    // Re-enable the float, then switch connections: both owned opt-ins are released, never left on for the next client.
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-testid="quick-ask-float-entry"]')!.click() })
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+    expect(floatSet).toHaveBeenLastCalledWith(true)
+    await act(async () => {
+      root.render(<LoomApp environment={{ client: b, desktop: { quickAskShortcut: shortcutBridge, quickAskFloat: floatBridge } } as unknown as BusinessEnvironment}/>)
+    })
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+    expect(shortcutSet).toHaveBeenLastCalledWith(false)
+    expect(floatSet).toHaveBeenLastCalledWith(false)
+    expect(listeners.size).toBe(1)
+    expect(dialog()).toBeNull()
+
+    await act(async () => { root.unmount() })
+    expect(listeners.size).toBe(0)
+    expect(unsubscribe).toHaveBeenCalledTimes(2)
+    root = createRoot(host)
+  })
+
+  it('does not let a stale floating-entry read or toggle survive a client switch', async () => {
+    const listeners = new Set<() => void>()
+    let finishRead!: (state: { supported: boolean; enabled: boolean }) => void
+    const slowFloat = {
+      get: vi.fn(() => new Promise<{ supported: boolean; enabled: boolean }>(resolve => { finishRead = resolve })),
+      setEnabled: vi.fn(async (enabled: boolean) => ({ supported: true, enabled }))
+    }
+    const shortcutBridge = {
+      get: vi.fn(async () => ({ supported: true, enabled: false, accelerator: 'CommandOrControl+Alt+Shift+J' })),
+      setEnabled: vi.fn(async (enabled: boolean) => ({ supported: true, enabled, accelerator: 'CommandOrControl+Alt+Shift+J' })),
+      onRequested: vi.fn((listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener) } })
+    }
+    const makeClient = () => ({ request: vi.fn(async (method: string) => method === 'mcp.config.get' ? { servers: [], configDigest: '0' } : Promise.reject(new Error('unused'))) })
+    const a = makeClient(), b = makeClient()
+    await act(async () => {
+      root.render(<LoomApp environment={{ client: a, desktop: { quickAskShortcut: shortcutBridge, quickAskFloat: slowFloat } } as unknown as BusinessEnvironment}/>)
+    })
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-testid="quick-ask-trigger"]')!.click() })
+    expect(document.querySelector('[data-testid="quick-ask-float-entry"]')).toBeNull()
+
+    const freshFloat = { get: vi.fn(async () => ({ supported: true, enabled: false })), setEnabled: vi.fn(async (enabled: boolean) => ({ supported: true, enabled })) }
+    await act(async () => {
+      root.render(<LoomApp environment={{ client: b, desktop: { quickAskShortcut: shortcutBridge, quickAskFloat: freshFloat } } as unknown as BusinessEnvironment}/>)
+    })
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+    await act(async () => { finishRead({ supported: true, enabled: true }) })
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-testid="quick-ask-trigger"]')!.click() })
+    const toggle = document.querySelector<HTMLButtonElement>('[data-testid="quick-ask-float-entry"]')!
+    expect(toggle.getAttribute('aria-pressed')).toBe('false')
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-testid="quick-ask-close"]')!.click() })
+    await act(async () => { for (const listener of listeners) listener() })
+    expect(dialog()).toBeNull()
+    expect(freshFloat.setEnabled).not.toHaveBeenCalled()
+  })
+
+  it('hides the floating entry on Web and unsupported desks, and reports a rejected toggle without changing state', async () => {
+    const client = { request: vi.fn(async (method: string) => method === 'mcp.config.get' ? { servers: [], configDigest: '0' } : Promise.reject(new Error('unused'))) }
+    const shortcutBridge = {
+      get: vi.fn(async () => ({ supported: true, enabled: false, accelerator: 'CommandOrControl+Alt+Shift+J' })),
+      setEnabled: vi.fn(async (enabled: boolean) => ({ supported: true, enabled, accelerator: 'CommandOrControl+Alt+Shift+J' })),
+      onRequested: vi.fn(() => () => {})
+    }
+    await act(async () => { root.render(<LoomApp environment={{ client } as unknown as BusinessEnvironment}/>) })
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-testid="quick-ask-trigger"]')!.click() })
+    expect(document.querySelector('[data-testid="quick-ask-float-entry"]')).toBeNull()
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-testid="quick-ask-close"]')!.click() })
+
+    const unsupported = { get: vi.fn(async () => ({ supported: false, enabled: false })), setEnabled: vi.fn(async () => ({ supported: false, enabled: false })) }
+    await act(async () => {
+      root.render(<LoomApp environment={{ client, desktop: { quickAskShortcut: shortcutBridge, quickAskFloat: unsupported } } as unknown as BusinessEnvironment}/>)
+    })
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-testid="quick-ask-trigger"]')!.click() })
+    expect(document.querySelector('[data-testid="quick-ask-float-entry"]')).toBeNull()
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-testid="quick-ask-close"]')!.click() })
+
+    const rejecting = { get: vi.fn(async () => ({ supported: true, enabled: false })), setEnabled: vi.fn(async () => { throw new Error('denied') }) }
+    await act(async () => {
+      root.render(<LoomApp environment={{ client, desktop: { quickAskShortcut: shortcutBridge, quickAskFloat: rejecting } } as unknown as BusinessEnvironment}/>)
+    })
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-testid="quick-ask-trigger"]')!.click() })
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-testid="quick-ask-float-entry"]')!.click() })
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+    const toggle = document.querySelector<HTMLButtonElement>('[data-testid="quick-ask-float-entry"]')!
+    expect(toggle.getAttribute('aria-pressed')).toBe('false')
+    expect(toggle.parentElement?.textContent).toContain('悬浮入口设置未生效')
     expect(document.querySelectorAll('[data-testid="quick-ask-dialog"]')).toHaveLength(1)
   })
 })

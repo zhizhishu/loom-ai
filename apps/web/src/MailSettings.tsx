@@ -94,8 +94,13 @@ function MailForm({ port, initial, onDraftChange }: MailSettingsProps & { initia
 
   const update = (changes: Partial<typeof draft>) => {
     if (managed || !port.saveAdminMailConfig || inFlight.current) return
+    const next: Partial<typeof draft> = { ...changes }
+    // 改目标就丢弃对应的未保存凭据；只改发件人等无关字段时保留输入。
+    const target = 'host' in next || 'port' in next || 'security' in next || 'user' in next || 'transport' in next
+    if (target && !('password' in next)) next.password = ''
+    if (('url' in next || 'transport' in next) && !('key' in next)) next.key = ''
     setError(''); setMessage('')
-    setDraft(previous => ({ ...previous, ...changes }))
+    setDraft(previous => ({ ...previous, ...next }))
   }
   // 保存和测试共用同步锁，不依赖下一次渲染才生效的 disabled。
   const submit = async <T,>(kind: 'save' | 'test', request: () => Promise<T>, accept: (reply: T) => void) => {
@@ -138,7 +143,7 @@ function MailForm({ port, initial, onDraftChange }: MailSettingsProps & { initia
         <div className="ln-admin-tabs ln-admin-wide ln-segment-tabs" role="group" aria-label={t('发信方式')}>
           {(['smtp', 'http', 'auto'] as const).map(mode =>
             <button type="button" key={mode} aria-pressed={draft.transport === mode}
-              onClick={() => { if (mode !== draft.transport) update({ transport: mode, password: '', key: '' }) }}>
+              onClick={() => { if (mode !== draft.transport) update({ transport: mode }) }}>
               {mode === 'smtp' ? t('SMTP 邮箱') : mode === 'http' ? 'HTTP API' : t('自动')}
             </button>)}
         </div>
@@ -150,23 +155,23 @@ function MailForm({ port, initial, onDraftChange }: MailSettingsProps & { initia
         {smtp && <>
           <label className="ln-field ln-admin-wide"><span>{t('SMTP 服务器')}</span>
             <input value={draft.host} placeholder="smtp.example.com" required={!http || !!draft.user || !!draft.password}
-              onChange={e => update({ host: e.target.value, password: '' })}/>
+              onChange={e => update({ host: e.target.value })}/>
           </label>
           <label className="ln-field"><span>{t('加密方式')}</span>
             <select value={draft.security} onChange={e => {
               const security = e.target.value as Security
-              update({ security, port: security === 'ssl' ? '465' : '587', password: '' })
+              update({ security, port: security === 'ssl' ? '465' : '587' })
             }}>
               <option value="starttls">STARTTLS</option><option value="ssl">SSL / TLS</option>
             </select>
           </label>
           <label className="ln-field"><span>{t('端口')}</span>
             <input type="number" min="1" max="65535" required={!!draft.host} value={draft.port}
-              onChange={e => update({ port: e.target.value, password: '' })}/>
+              onChange={e => update({ port: e.target.value })}/>
           </label>
           <label className="ln-field"><span>{t('用户名')}</span>
             <input autoComplete="off" value={draft.user} required={!!draft.password}
-              onChange={e => update({ user: e.target.value, password: '' })}/>
+              onChange={e => update({ user: e.target.value })}/>
           </label>
           <label className="ln-field"><span>{t('密码或授权码')}</span>
             <input type="password" autoComplete="new-password" value={draft.password}
@@ -177,7 +182,7 @@ function MailForm({ port, initial, onDraftChange }: MailSettingsProps & { initia
         {http && <>
           <label className="ln-field ln-admin-wide"><span>{t('API 地址')}</span>
             <input type="url" placeholder="https://api.example.com/emails" value={draft.url} required={!smtp || !draft.host.trim() || !!draft.key}
-              onChange={e => update({ url: e.target.value, key: '' })}/>
+              onChange={e => update({ url: e.target.value })}/>
           </label>
           <label className="ln-field ln-admin-wide"><span>{t('API 密钥')}</span>
             <input type="password" autoComplete="new-password" value={draft.key}

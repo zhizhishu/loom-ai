@@ -108,6 +108,7 @@ type Props = { environment: BusinessEnvironment; remoteConnection?: ReactNode; o
   initialSettingsSection?: SettingsSectionId | null; onSettingsSectionChange?(section: SettingsSectionId | null): void }
 type ArtifactRoute = {
   selection: ArtifactSelection
+  focusQuote?: ArtifactQuote
   client: BusinessEnvironment['client']
   originId: string | null
   source: 'chat' | 'inspector' | 'search' | 'run'
@@ -450,6 +451,9 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
   const quickAskOpener = useRef<HTMLElement | null>(null)
   const [quickAskSystemShortcut, setQuickAskSystemShortcut] = useState<{ supported: boolean; enabled: boolean; busy: boolean; refusal: 'conflict' | 'rejected' | 'unsupported' | null }>({ supported: false, enabled: false, busy: false, refusal: null })
   const quickAskSystemEnabledRef = useRef(false)
+  const [quickAskFloat, setQuickAskFloat] = useState<{ supported: boolean; enabled: boolean; busy: boolean; refusal: 'rejected' | null }>({ supported: false, enabled: false, busy: false, refusal: null })
+  const quickAskFloatEnabledRef = useRef(false)
+  const quickAskFloatBusyRef = useRef(false)
   // A pending creation and its recoverable files belong to one connection only.
   const quickAskHandoff = useMemo(createQuickAskHandoff, [environment.client])
   const handoffOwner = useRef(quickAskHandoff)
@@ -641,11 +645,12 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
     }
   }, [artifactRoute, artifact, environment.client])
   const currentArtifact = useMemo(() => artifact && readerSelection(artifact.selection, data.bundles), [artifact, data.bundles])
-  const openArtifact = (selection: ArtifactSelection, source: ArtifactRoute['source'] = 'chat') => {
+  const openArtifact = (selection: ArtifactSelection, source: ArtifactRoute['source'] = 'chat', focusQuote?: ArtifactQuote) => {
     const opener = source === 'run' ? runSurfaceOpener.current : source === 'search'
       ? document.querySelector('.ln-search-trigger') : document.activeElement
     safeInspectorAction(() => {
       if (currentClient.current !== environment.client) return
+      if (focusQuote && latestSnapshotRef.current?.thread.id !== selection.bundle.mission.threadId) return
       const hasRoom = !compact && !canvasOpen && !automationsOpen && !settingsSection
         && !inspectorNeedsOverlay(frameRef.current?.clientWidth || window.innerWidth, panelWidths, sidebarOpen)
       const docked = canDockArtifact(readerSelection(selection, data.bundles), selectedThreadId, hasRoom)
@@ -654,7 +659,7 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
         // Returning from a document must never implicitly reconnect the remote desktop.
         if (panelFor(inspectorMode, tab) === 'computer') setInspectorMode('assets')
       } else if (readerDocked || capabilityDirty || (inspectorOpen && panelFor(inspectorMode, tab) === 'computer')) closeInspector()
-      setArtifactRoute({ selection, source, docked, client: environment.client, originId: data.selectedId,
+      setArtifactRoute({ selection, source, docked, focusQuote, client: environment.client, originId: data.selectedId,
         opener: opener instanceof HTMLElement && opener !== document.body ? opener : null })
     })
   }
@@ -1149,29 +1154,44 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
   const quickAskActionRef = useRef({ open: quickAskOpen, openQuickAsk })
   quickAskActionRef.current = { open: quickAskOpen, openQuickAsk }
   const quickAskShortcutBridge = environment.desktop?.quickAskShortcut
+  const quickAskFloatBridge = environment.desktop?.quickAskFloat
   const quickAskShortcutEpoch = useRef(0)
   const quickAskSystemBusyRef = useRef(false)
   useEffect(() => {
     const bridge = quickAskShortcutBridge
+    const floatBridge = quickAskFloatBridge
     setQuickAskSystemShortcut({ supported: false, enabled: false, busy: false, refusal: null })
+    setQuickAskFloat({ supported: false, enabled: false, busy: false, refusal: null })
     if (!bridge) return
     const epoch = ++quickAskShortcutEpoch.current
+    // One subscription wakes the existing dialog when either opt-in is live.
     const unsubscribe = bridge.onRequested(() => {
-      if (epoch === quickAskShortcutEpoch.current && quickAskSystemEnabledRef.current) quickAskActionRef.current.openQuickAsk()
+      if (epoch === quickAskShortcutEpoch.current && (quickAskSystemEnabledRef.current || quickAskFloatEnabledRef.current)) quickAskActionRef.current.openQuickAsk()
     })
     void bridge.get().then(state => {
       if (epoch !== quickAskShortcutEpoch.current || quickAskSystemBusyRef.current) return
       quickAskSystemEnabledRef.current = state.enabled
       setQuickAskSystemShortcut({ supported: state.supported, enabled: state.enabled, busy: false, refusal: state.reason ?? null })
     }).catch(() => undefined)
+    if (floatBridge) {
+      void floatBridge.get().then(state => {
+        if (epoch !== quickAskShortcutEpoch.current || quickAskFloatBusyRef.current) return
+        const enabled = state.supported && state.enabled
+        quickAskFloatEnabledRef.current = enabled
+        setQuickAskFloat({ supported: state.supported, enabled, busy: false, refusal: null })
+      }).catch(() => undefined)
+    }
     return () => {
       quickAskShortcutEpoch.current++
       unsubscribe()
       if (quickAskSystemEnabledRef.current || quickAskSystemBusyRef.current) void bridge.setEnabled(false).catch(() => undefined)
       quickAskSystemEnabledRef.current = false
       quickAskSystemBusyRef.current = false
+      if (floatBridge && (quickAskFloatEnabledRef.current || quickAskFloatBusyRef.current)) void floatBridge.setEnabled(false).catch(() => undefined)
+      quickAskFloatEnabledRef.current = false
+      quickAskFloatBusyRef.current = false
     }
-  }, [quickAskShortcutBridge, environment.client])
+  }, [quickAskShortcutBridge, quickAskFloatBridge, environment.client])
   const setQuickAskSystemEnabled = async (enabled: boolean) => {
     const bridge = quickAskShortcutBridge
     if (!bridge || quickAskSystemBusyRef.current) return
@@ -1189,6 +1209,26 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
       setQuickAskSystemShortcut(current => ({ ...current, enabled: false, busy: false, refusal: 'rejected' }))
     } finally {
       if (epoch === quickAskShortcutEpoch.current) quickAskSystemBusyRef.current = false
+    }
+  }
+  const setQuickAskFloatEnabled = async (enabled: boolean) => {
+    const bridge = quickAskFloatBridge
+    if (!bridge || quickAskFloatBusyRef.current || !quickAskFloat.supported) return
+    const epoch = quickAskShortcutEpoch.current
+    quickAskFloatBusyRef.current = true
+    setQuickAskFloat(current => ({ ...current, busy: true, refusal: null }))
+    try {
+      const state = await bridge.setEnabled(enabled)
+      if (epoch !== quickAskShortcutEpoch.current) return
+      const active = state.supported && state.enabled
+      quickAskFloatEnabledRef.current = active
+      setQuickAskFloat({ supported: state.supported, enabled: active, busy: false, refusal: active === enabled ? null : 'rejected' })
+    } catch {
+      if (epoch !== quickAskShortcutEpoch.current) return
+      quickAskFloatEnabledRef.current = false
+      setQuickAskFloat(current => ({ ...current, enabled: false, busy: false, refusal: 'rejected' }))
+    } finally {
+      if (epoch === quickAskShortcutEpoch.current) quickAskFloatBusyRef.current = false
     }
   }
   const closeQuickAsk = () => {
@@ -1355,6 +1395,7 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
     <ArtifactView key={JSON.stringify([artifact.selection.bundle.mission.missionId, artifact.selection.artifact.artifactId,
       artifact.selection.artifact.sha256, artifact.selection.candidate?.candidateId])}
       theme={theme} fallbackFocus={artifact.opener} selection={currentArtifact.selection} contextAvailable={currentArtifact.contextAvailable}
+      focusQuote={currentArtifact.contextAvailable ? artifact.focusQuote : null}
       dock={artifact.docked ? { expanded, onExpand: () => setExpanded(value => !value), onBack: () => closeArtifact(true),
         returnOnEscape: artifact.source === 'inspector' } : undefined}
       onQuote={quote => {
@@ -1446,7 +1487,8 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
           automationsOpen={automationsOpen} onOpenAutomations={openAutomations}/>}{sidebarOpen && <PanelResizeHandle side="sidebar" frame={frameRef} widths={panelWidths} sidebarOpen={sidebarOpen} inspectorOpen={inspectorOpen} onResize={resizePanel}/> }
         {!automationsOpen && <SetupChecklist agents={data.agents} hasWorkspaceDefault={storage !== null && readWorkspaceDefault(storage) !== null} hasMcpConnection={hasMcpConnection} onOpenSettings={openSettings} onCreateAssistant={() => manageAssistant(undefined, true)}/>}
         {automationsOpen ? <Suspense fallback={surfaceLoading}><AutomationWorkspace theme={theme} environment={environment} agents={data.agents} onDirtyChange={setAutomationDirty} onOpenThread={id => openConversationById(id)}/></Suspense> : <>
-        <ConversationView {...startNewTaskProps} reviewExpanded={Boolean(inspectorOpen && detail && !detail.file)} onToggleReview={toggleReview} onBatchApprove={()=>void decidePending('approve')} onBatchReject={()=>void decidePending('reject')} onOpenDelivery={showDetail} client={environment.client} runtimeCatalog={runtimeCatalog?.client === environment.client ? runtimeCatalog.value : null} onModelCatalogRetry={() => setModelCatalogEpoch(value => value + 1)} onRuntimeSaved={onRuntimeSaved} onCapabilitiesChanged={onCapabilitiesChanged} firstRunThreadId={data.firstRunThreadId} item={active} agents={runtimeAgents} snapshot={data.snapshot} bundles={data.bundles} loading={data.loading} sending={sending} draft={draft.text} files={draft.files} quote={draft.quote ?? null} onRemoveQuote={() => patchDraft({ quote: null })} error={composerError?.message ?? piQuestions.error} errorDiagnostic={composerError?.diagnostic ?? null} questions={piQuestions.questions} onAnswerQuestion={piQuestions.answer} onDraft={text => patchDraft({ text })} onFiles={files => patchDraft({ files })} outgoing={visibleOutgoing} pendingConfirmationIds={pendingConfirmationIds} errorRecovery={composerError?.recovery ?? null} onRecoverFailed={recoverBlocked ? undefined : () => updateComposer({ type: 'recover', key: draftKey })} onRetryFailed={() => retryFailed(draftKey)} onSend={(recipients, explicitRetry) => { void send(recipients, explicitRetry) }} onPrompt={sendPrompt} onRetryRun={retryLastRun} onStopRun={run => { void stopRun(run) }} stoppingRunIds={stoppingRunIds} onConfigureRuntime={() => manageAssistant(activeAgent?.agentId)} onOpenRuntimeSetup={() => openSettings('runtime')} onProfile={() => manageAssistant(activeAgent?.agentId)} onWorkspaceManager={() => openSettings('workspace')} theme={theme} onEditAssistant={manageAssistant} onManageMembers={showMembers} onArtifact={openArtifact} onShowSidebar={() => setSidebarOpen(true)} sidebarHidden={!sidebarOpen} onShowWork={() => openWork()} inspectorHidden={!inspectorOpen} onAttachment={(messageId,attachmentId) => { void openAttachment(messageId,attachmentId) }} onPreviewAttachment={previewAttachment} approvalBusy={approvalBusy} onResolveApproval={(approvalId,optionId) => { void resolveApproval(approvalId,optionId) }} onOpenTaskCitation={openTaskCitation} computerAgents={environment.workbench?.computer.agents ?? null}/>
+        <ConversationView {...startNewTaskProps} reviewExpanded={Boolean(inspectorOpen && detail && !detail.file)} onToggleReview={toggleReview} onBatchApprove={()=>void decidePending('approve')} onBatchReject={()=>void decidePending('reject')} onOpenDelivery={showDetail} client={environment.client} runtimeCatalog={runtimeCatalog?.client === environment.client ? runtimeCatalog.value : null} onModelCatalogRetry={() => setModelCatalogEpoch(value => value + 1)} onRuntimeSaved={onRuntimeSaved} onCapabilitiesChanged={onCapabilitiesChanged} firstRunThreadId={data.firstRunThreadId} item={active} agents={runtimeAgents} snapshot={data.snapshot} bundles={data.bundles} loading={data.loading} sending={sending} draft={draft.text} files={draft.files} quote={draft.quote ?? null} onRemoveQuote={() => patchDraft({ quote: null })} error={composerError?.message ?? piQuestions.error} errorDiagnostic={composerError?.diagnostic ?? null} questions={piQuestions.questions} onAnswerQuestion={piQuestions.answer} onDraft={text => patchDraft({ text })} onFiles={files => patchDraft({ files })} outgoing={visibleOutgoing} pendingConfirmationIds={pendingConfirmationIds} errorRecovery={composerError?.recovery ?? null} onRecoverFailed={recoverBlocked ? undefined : () => updateComposer({ type: 'recover', key: draftKey })} onRetryFailed={() => retryFailed(draftKey)} onSend={(recipients, explicitRetry) => { void send(recipients, explicitRetry) }} onPrompt={sendPrompt} onRetryRun={retryLastRun} onStopRun={run => { void stopRun(run) }} stoppingRunIds={stoppingRunIds} onConfigureRuntime={() => manageAssistant(activeAgent?.agentId)} onOpenRuntimeSetup={() => openSettings('runtime')} onProfile={() => manageAssistant(activeAgent?.agentId)} onWorkspaceManager={() => openSettings('workspace')} theme={theme} onEditAssistant={manageAssistant} onManageMembers={showMembers} onArtifact={openArtifact}
+          onSourceQuote={(selection, value) => openArtifact(selection, 'chat', value)} onShowSidebar={() => setSidebarOpen(true)} sidebarHidden={!sidebarOpen} onShowWork={() => openWork()} inspectorHidden={!inspectorOpen} onAttachment={(messageId,attachmentId) => { void openAttachment(messageId,attachmentId) }} onPreviewAttachment={previewAttachment} approvalBusy={approvalBusy} onResolveApproval={(approvalId,optionId) => { void resolveApproval(approvalId,optionId) }} onOpenTaskCitation={openTaskCitation} computerAgents={environment.workbench?.computer.agents ?? null}/>
         {showInspector && <PanelResizeHandle side="inspector" frame={frameRef} widths={panelWidths} sidebarOpen={sidebarOpen} inspectorOpen={inspectorOpen} onResize={resizePanel}/>}
         {showInspector && <Inspector key={capabilityEpoch} detail={detail} reader={readerDocked ? reader : null}
           allowNodeModeChange={Boolean(selectedThreadId && data.snapshot?.members.filter(m => m.membershipStatus === 'active').length === 1 &&
@@ -1541,6 +1583,12 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
         busy: quickAskSystemShortcut.busy,
         refusal: quickAskSystemShortcut.refusal === 'unsupported' ? null : quickAskSystemShortcut.refusal,
         onSetEnabled: enabled => { void setQuickAskSystemEnabled(enabled) }
+      } : undefined}
+      floatingEntry={quickAskShortcutBridge && quickAskFloatBridge && quickAskFloat.supported ? {
+        enabled: quickAskFloat.enabled,
+        busy: quickAskFloat.busy,
+        refusal: quickAskFloat.refusal,
+        onSetEnabled: enabled => { void setQuickAskFloatEnabled(enabled) }
       } : undefined}/>
     {!readerDocked && reader}
     <Dialog.Root open={modal !== null} onOpenChange={open => { if (!open) setModal(null) }}><Dialog.Portal><div className="ln-portal" data-theme={theme}><Dialog.Overlay className="ln-modal-backdrop ln-nested-backdrop"/><Dialog.Content className={`ln-dialog${modal === 'search' ? ' ln-search-dialog' : ''}`} aria-describedby={undefined}

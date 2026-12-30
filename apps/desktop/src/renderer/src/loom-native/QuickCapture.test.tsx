@@ -681,6 +681,254 @@ describe('QuickCapture release on assistant switch, close and pending picker', (
     expect(urls.revoke).toHaveBeenCalledExactlyOnceWith(activeThumbnail)
   })
 
+  it('reviews only confirmed crops manually, keeps at most the marked previous crop, and forgets it on removal', async () => {
+    const { dom, urls } = setupCaptureEnvironment()
+    const onFile = vi.fn()
+    const scopeA = { account: 'a' }
+    const { root, unmount } = await mount(<Harness scope={scopeA} onFile={onFile}/>)
+
+    await startCapture()
+    const previewUrl = urls.previews()[0]!
+    await act(async () => { confirmButton()!.click(); await tick() })
+    const first = onFile.mock.calls[0][0] as File
+    const firstThumb = urls.thumbnails()[0]!
+    expect(document.querySelector('[data-testid="quick-capture-open-review"]')).not.toBeNull()
+    expect(urls.create).toHaveBeenCalledTimes(2)
+    expect(urls.revoke).toHaveBeenCalledWith(previewUrl)
+    expect(first.name).toBe(CAPTURE_FILE_NAME)
+    await startCapture()
+    await act(async () => { confirmButton()!.click(); await tick() })
+    const second = onFile.mock.calls[1][0] as File
+    expect(second).not.toBe(first)
+    const secondThumb = urls.thumbnails().at(-1)!
+    expect(document.querySelector('[data-testid="quick-capture-open-previous"]')).toBeNull()
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-testid="quick-capture-toggle-comparison"]')!.click() })
+    expect(document.querySelector('[data-testid="quick-capture-toggle-comparison"]')?.getAttribute('aria-pressed')).toBe('true')
+    expect(document.querySelector('[data-testid="quick-capture-open-previous"]')).toBeNull()
+    expect(urls.revoke).toHaveBeenCalledWith(firstThumb)
+    expect(urls.revoke).not.toHaveBeenCalledWith(secondThumb)
+    // Re-render the same confirmed file: the explicit mark and thumbnail stay untouched.
+    await act(async () => { root.render(<Harness scope={scopeA} onFile={onFile}/>) })
+    expect(document.querySelector<HTMLButtonElement>('[data-testid="quick-capture-toggle-comparison"]')?.getAttribute('aria-pressed')).toBe('true')
+    expect(urls.revoke).not.toHaveBeenCalledWith(secondThumb)
+    const secondThumbStillActive = urls.thumbnails().at(-1)!
+    expect(secondThumbStillActive).toBe(secondThumb)
+    // The explicitly marked crop was the immediately previous one, so it stays as the
+    // single previous reference after the next confirmation (never the full frame).
+    const secondThumbBeforeThird = urls.thumbnails().at(-1)!
+    await startCapture()
+    await act(async () => { confirmButton()!.click(); await tick() })
+    expect(onFile).toHaveBeenCalledTimes(3)
+    const third = onFile.mock.calls[2][0] as File
+    expect(third).not.toBe(second)
+    const previousButton = document.querySelector<HTMLButtonElement>('[data-testid="quick-capture-open-previous"]')
+    expect(previousButton).not.toBeNull()
+    expect(urls.revoke).toHaveBeenCalledWith(secondThumbBeforeThird)
+    const thirdThumb = urls.thumbnails().at(-1)!
+    expect(urls.revoke).not.toHaveBeenCalledWith(thirdThumb)
+    await act(async () => { previousButton!.click() })
+    const previousReviewUrl = document.querySelector('[data-testid="quick-capture-review-image"]')!.getAttribute('src')!
+    expect(urls.create.mock.calls.at(-1)?.[0]).toBe(second)
+    expect(urls.revoke).not.toHaveBeenCalledWith(thirdThumb)
+    // Opening the current crop's review replaces the dialog URL and revokes the previous one.
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-testid="quick-capture-open-review"]')!.click() })
+    expect(urls.revoke).toHaveBeenCalledWith(previousReviewUrl)
+    expect(urls.create.mock.calls.at(-1)?.[0]).toBe(third)
+    const thirdReviewUrl = document.querySelector('[data-testid="quick-capture-review-image"]')!.getAttribute('src')!
+    // Explicit removal forgets the review dialog, review URL, mark and confirmed thumbnail at once.
+    await act(async () => {
+      document.querySelectorAll<HTMLButtonElement>('[data-testid="quick-capture-confirmed"] button')[0]!.click()
+    })
+    expect(onFile).toHaveBeenLastCalledWith(null)
+    expect(document.querySelector('[data-testid="quick-capture-review-dialog"]')).toBeNull()
+    expect(document.querySelector('[data-testid="quick-capture-open-previous"]')).toBeNull()
+    expect(urls.revoke).toHaveBeenCalledWith(thirdReviewUrl)
+    expect(urls.revoke).toHaveBeenCalledWith(thirdThumb)
+    expect(dom.created.every(element => element.width === 0 && element.height === 0)).toBe(true)
+    await unmount()
+  })
+
+  it('reviews the confirmed crop and keeps one marked previous only while the user selects it', async () => {
+    const { dom, urls } = setupCaptureEnvironment()
+    const onFile = vi.fn()
+    const scopeA = { account: 'a' }
+    const scopeB = { account: 'b' }
+    const { root, unmount } = await mount(<Harness scope={scopeA} onFile={onFile}/>)
+
+    await startCapture()
+    const previewUrl = urls.previews()[0]!
+    await act(async () => { confirmButton()!.click(); await tick() })
+    const first = onFile.mock.calls[0][0] as File
+    const firstThumb = urls.thumbnails()[0]!
+    expect(document.querySelector('[data-testid="quick-capture-open-review"]')).not.toBeNull()
+    expect(urls.create).toHaveBeenCalledTimes(2)
+    expect(urls.revoke).toHaveBeenCalledWith(previewUrl)
+
+    // Manual review opens a dialog over the confirmed File only; closing revokes its URL.
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-testid="quick-capture-open-review"]')!.click() })
+    const review = document.querySelector<HTMLElement>('[data-testid="quick-capture-review-dialog"]')!
+    expect(review.querySelector('.ln-computer-picture img')).not.toBeNull()
+    expect(review.querySelector('.ln-form-actions button.ln-action')).not.toBeNull()
+    const firstReviewUrl = review.querySelector('img')!.getAttribute('src')!
+    expect(firstReviewUrl).not.toBe(previewUrl)
+    expect(firstReviewUrl).not.toBe(firstThumb)
+    expect(urls.revoke).not.toHaveBeenCalledWith(firstThumb)
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-testid="quick-capture-review-close"]')!.click() })
+    expect(document.querySelector('[data-testid="quick-capture-review-dialog"]')).toBeNull()
+    expect(urls.revoke).toHaveBeenCalledWith(firstReviewUrl)
+    expect(urls.revoke).not.toHaveBeenCalledWith(firstThumb)
+
+    // Mark the confirmed crop, then confirm another crop: the marked one survives as previous.
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-testid="quick-capture-toggle-comparison"]')!.click() })
+    expect(document.querySelector('[data-testid="quick-capture-open-previous"]')).toBeNull()
+    await startCapture()
+    const secondPreview = urls.previews().at(-1)!
+    await act(async () => { confirmButton()!.click(); await tick() })
+    const second = onFile.mock.calls[1][0] as File
+    expect(second).not.toBe(first)
+    expect(urls.revoke).toHaveBeenCalledWith(secondPreview)
+    const previousButton = document.querySelector<HTMLButtonElement>('[data-testid="quick-capture-open-previous"]')
+    expect(previousButton).not.toBeNull()
+    // The mark retains only the confirmed File, not the old thumbnail URL.
+    expect(urls.revoke).toHaveBeenCalledWith(firstThumb)
+    await act(async () => { previousButton!.click() })
+    const reviewImg = document.querySelector<HTMLImageElement>('[data-testid="quick-capture-review-image"]')!
+    const previousReviewUrl = reviewImg.getAttribute('src')!
+    expect(previousReviewUrl).not.toBe(firstThumb)
+    expect(previousReviewUrl).not.toBe(secondPreview)
+    expect(urls.create.mock.calls.at(-1)?.[0]).toBe(first)
+    expect(urls.revoke).not.toHaveBeenCalledWith(previousReviewUrl)
+    // Scope change closes the dialog and forgets the marked previous crop.
+    await act(async () => { root.render(<Harness scope={scopeB} onFile={onFile}/>) })
+    expect(document.querySelector('[data-testid="quick-capture-review-dialog"]')).toBeNull()
+    expect(urls.revoke).toHaveBeenCalledWith(previousReviewUrl)
+    expect(onFile).toHaveBeenLastCalledWith(null)
+    expect(document.querySelector('[data-testid="quick-capture-confirmed"]')).toBeNull()
+    expect(document.querySelector('[data-testid="quick-capture-open-previous"]')).toBeNull()
+
+    // A fresh confirmed crop starts without any persisted previous mark; explicit user removal forgets it.
+    await startCapture()
+    await act(async () => { confirmButton()!.click(); await tick() })
+    expect(onFile).toHaveBeenCalledTimes(4)
+    expect(document.querySelector('[data-testid="quick-capture-open-previous"]')).toBeNull()
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-testid="quick-capture-toggle-comparison"]')!.click() })
+    expect(document.querySelector<HTMLButtonElement>('[data-testid="quick-capture-toggle-comparison"]')?.getAttribute('aria-pressed')).toBe('true')
+    const thirdThumb = urls.thumbnails().at(-1)!
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-testid="quick-capture-open-review"]')!.click() })
+    const thirdReviewUrl = document.querySelector('[data-testid="quick-capture-review-image"]')!.getAttribute('src')!
+    await act(async () => {
+      document.querySelectorAll<HTMLButtonElement>('[data-testid="quick-capture-confirmed"] button')[0]!.click()
+    })
+    expect(onFile).toHaveBeenLastCalledWith(null)
+    expect(document.querySelector('[data-testid="quick-capture-review-dialog"]')).toBeNull()
+    expect(document.querySelector('[data-testid="quick-capture-confirmed"]')).toBeNull()
+    expect(urls.revoke).toHaveBeenCalledWith(thirdReviewUrl)
+    expect(urls.revoke).toHaveBeenCalledWith(thirdThumb)
+    expect(document.querySelector('[data-testid="quick-capture-open-review"]')).toBeNull()
+    expect(dom.created.every(element => element.width === 0 && element.height === 0)).toBe(true)
+    expect(urls.previews()).toHaveLength(3)
+    await unmount()
+  })
+
+  it('forgets the marked crop and its review URL without removing the current attachment', async () => {
+    const { urls } = setupCaptureEnvironment()
+    const first = new File(['first'], CAPTURE_FILE_NAME, { type: 'image/png' })
+    const onFile = vi.fn()
+    await mount(<Harness initialFile={first} onFile={onFile}/>)
+    const toggle = document.querySelector<HTMLButtonElement>('[data-testid="quick-capture-toggle-comparison"]')!
+    await act(async () => { toggle.click() })
+    await act(async () => { toggle.click() })
+    expect(toggle.getAttribute('aria-pressed')).toBe('false')
+    await act(async () => { toggle.click() })
+    await startCapture()
+    await act(async () => { confirmButton()!.click(); await tick() })
+    const currentThumbnail = urls.thumbnails().at(-1)!
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-testid="quick-capture-open-previous"]')!.click() })
+    const previousUrl = document.querySelector('[data-testid="quick-capture-review-image"]')!.getAttribute('src')!
+    expect(urls.create.mock.calls.at(-1)?.[0]).toBe(first)
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-testid="quick-capture-forget-previous"]')!.click() })
+    expect(urls.revoke).toHaveBeenCalledWith(previousUrl)
+    expect(urls.revoke).not.toHaveBeenCalledWith(currentThumbnail)
+    expect(document.querySelector('[data-testid="quick-capture-open-previous"]')).toBeNull()
+    expect(document.querySelector('[data-testid="quick-capture-review-dialog"]')).toBeNull()
+    expect(document.querySelector('[data-testid="quick-capture-confirmed"]')).not.toBeNull()
+    expect(onFile).toHaveBeenCalledTimes(1)
+  })
+
+  it('hides an obsolete crop and revokes both URLs even if its owner delays the scope clear', async () => {
+    const urls = stubObjectUrls()
+    const onFile = vi.fn()
+    const file = new File(['old'], CAPTURE_FILE_NAME, { type: 'image/png' })
+    const { root } = await mount(<QuickCapture scope="a" file={file} onFile={onFile}/>)
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-testid="quick-capture-toggle-comparison"]')!.click() })
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-testid="quick-capture-open-review"]')!.click() })
+    expect(urls.thumbnails()).toHaveLength(2)
+    await act(async () => { root.render(<QuickCapture scope="b" file={file} onFile={onFile}/>) })
+    expect(onFile).toHaveBeenCalledExactlyOnceWith(null)
+    expect(document.querySelector('[data-testid="quick-capture-confirmed"]')).toBeNull()
+    expect(document.querySelector('[data-testid="quick-capture-review-controls"]')).toBeNull()
+    expect(document.querySelector('[data-testid="quick-capture-review-dialog"]')).toBeNull()
+    for (const url of urls.thumbnails()) expect(urls.revoke).toHaveBeenCalledWith(url)
+    const next = new File(['new'], CAPTURE_FILE_NAME, { type: 'image/png' })
+    await act(async () => { root.render(<QuickCapture scope="b" file={next} onFile={onFile}/>) })
+    expect(document.querySelector('[data-testid="quick-capture-toggle-comparison"]')?.getAttribute('aria-pressed')).toBe('false')
+    expect(document.querySelector('[data-testid="quick-capture-open-previous"]')).toBeNull()
+  })
+
+  it('closes review when disabled, externally replaced, escaped or unmounted and forgets a replaced crop', async () => {
+    const confirmed = new File(['one'], CAPTURE_FILE_NAME, { type: 'image/png' })
+    const replacement = new File(['two'], CAPTURE_FILE_NAME, { type: 'image/png' })
+    const urls = stubObjectUrls()
+    const onFile = vi.fn()
+    const { root, unmount } = await mount(<QuickCapture file={confirmed} onFile={onFile}/>)
+
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-testid="quick-capture-toggle-comparison"]')!.click() })
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-testid="quick-capture-open-review"]')!.click() })
+    const disabledUrl = document.querySelector('[data-testid="quick-capture-review-image"]')!.getAttribute('src')!
+    await act(async () => { root.render(<QuickCapture file={confirmed} disabled onFile={onFile}/>) })
+    expect(document.querySelector('[data-testid="quick-capture-review-dialog"]')).toBeNull()
+    expect(urls.revoke).toHaveBeenCalledWith(disabledUrl)
+    expect(document.querySelector<HTMLButtonElement>('[data-testid="quick-capture-toggle-comparison"]')?.getAttribute('aria-pressed')).toBe('true')
+    expect(onFile).not.toHaveBeenCalled()
+    await act(async () => { root.render(<QuickCapture file={confirmed} onFile={onFile}/>) })
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-testid="quick-capture-open-review"]')!.click() })
+    const reviewUrl = document.querySelector('[data-testid="quick-capture-review-image"]')!.getAttribute('src')!
+
+    // External replacement/withdrawal clears the confirmed file, its mark and the open review URL.
+    await act(async () => { root.render(<QuickCapture file={replacement} onFile={onFile}/>) })
+    expect(document.querySelector('[data-testid="quick-capture-review-dialog"]')).toBeNull()
+    expect(urls.revoke).toHaveBeenCalledWith(reviewUrl)
+    expect(document.querySelector<HTMLButtonElement>('[data-testid="quick-capture-toggle-comparison"]')?.getAttribute('aria-pressed')).toBe('false')
+    expect(urls.previews()).toHaveLength(0)
+
+    await unmount()
+    // Escape closes the review dialog without reaching a surrounding dialog.
+    const parentKey = vi.fn()
+    const second = new File(['three'], CAPTURE_FILE_NAME, { type: 'image/png' })
+    const { unmount: unmountSecond } = await mount(
+      <div onKeyDown={parentKey}><QuickCapture file={second} onFile={onFile}/></div>
+    )
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-testid="quick-capture-open-review"]')!.click() })
+    const openUrl = document.querySelector('[data-testid="quick-capture-review-image"]')!.getAttribute('src')!
+    await pressKey(document.querySelector('[data-testid="quick-capture-review-dialog"]')!, 'Escape')
+    expect(document.querySelector('[data-testid="quick-capture-review-dialog"]')).toBeNull()
+    expect(parentKey).not.toHaveBeenCalled()
+    expect(urls.revoke).toHaveBeenCalledWith(openUrl)
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-testid="quick-capture-open-review"]')!.click() })
+    const bodyUrl = document.querySelector('[data-testid="quick-capture-review-image"]')!.getAttribute('src')!
+    const outside = document.body.appendChild(document.createElement('button'))
+    expect((await pressKey(outside, 'Escape')).defaultPrevented).toBe(false)
+    expect(urls.revoke).not.toHaveBeenCalledWith(bodyUrl)
+    outside.remove()
+    expect((await pressKey(document.body, 'Escape')).defaultPrevented).toBe(true)
+    expect(document.querySelector('[data-testid="quick-capture-review-dialog"]')).toBeNull()
+    expect(urls.revoke).toHaveBeenCalledWith(bodyUrl)
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-testid="quick-capture-open-review"]')!.click() })
+    const unmountUrl = document.querySelector('[data-testid="quick-capture-review-image"]')!.getAttribute('src')!
+    await unmountSecond()
+    expect(urls.revoke).toHaveBeenCalledWith(unmountUrl)
+  })
+
   it('releases the private preview when disabled or when the confirmed file prop changes (assistant switch)', async () => {
     const { dom, urls } = setupCaptureEnvironment()
     const onFile = vi.fn()

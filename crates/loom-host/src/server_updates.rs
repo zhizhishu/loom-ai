@@ -246,7 +246,22 @@ impl ServerUpdates {
             let digest = checksum(std::str::from_utf8(&checksums)?, &name)?;
             tokio::fs::write(directory.join("SHA256SUMS"), &checksums).await?;
             let url = format!("{base}/{name}");
-            let mut response = client.get(&url).send().await?.error_for_status()?;
+            let mut retried = false;
+            let mut response = match client.get(&url).send().await {
+                Ok(response) => response,
+                Err(error) if transient_download_error(&error, &url) => {
+                    retried = true;
+                    client.get(&url).send().await?
+                }
+                Err(error) => return Err(error.into()),
+            };
+            if !retried
+                && transient_download_status(response.status())
+                && same_download_source(response.url(), &url)
+            {
+                retried = true;
+                response = client.get(&url).send().await?;
+            }
             ensure!(
                 response.status() == reqwest::StatusCode::OK,
                 "unexpected archive status"
@@ -263,7 +278,6 @@ impl ServerUpdates {
             let mut hash = Sha256::new();
             let mut start = Instant::now();
             let mut total = 0u64;
-            let mut retried = false;
             loop {
                 match response.chunk().await {
                     Ok(Some(bytes)) => {
@@ -274,11 +288,9 @@ impl ServerUpdates {
                         self.record_download_progress(total, release.size, start);
                         continue;
                     }
+                    Ok(None) if total == release.size => break,
                     Ok(None) => {}
                     Err(_) => tracing::warn!("Server update transfer interrupted"),
-                }
-                if total == release.size {
-                    break;
                 }
                 ensure!(
                     total > 0 && total < release.size,
@@ -477,6 +489,8 @@ impl UpdateHost for ServerUpdates {
 fn client() -> Result<reqwest::Client> {
     Ok(reqwest::Client::builder()
         .https_only(!cfg!(test))
+        // The archive GET and its possible Range resume share one explicit retry.
+        .retry(reqwest::retry::never())
         .user_agent("LOOM-Server-Updater")
         .connect_timeout(Duration::from_secs(15))
         .timeout(Duration::from_secs(600))
@@ -495,7 +509,27 @@ async fn bounded(client: &reqwest::Client, url: &str, limit: usize) -> Result<Ve
     Ok(bytes)
 }
 fn trusted_transport(url: &reqwest::Url) -> bool {
-    url.scheme() == "https" || cfg!(test)
+    url.scheme() == "https"
+        || (cfg!(test) && url.scheme() == "http" && url.host_str() == Some("127.0.0.1"))
+}
+fn same_download_source(actual: &reqwest::Url, requested: &str) -> bool {
+    trusted_transport(actual) && actual.as_str() == requested
+}
+fn transient_download_status(status: reqwest::StatusCode) -> bool {
+    matches!(
+        status,
+        reqwest::StatusCode::BAD_GATEWAY
+            | reqwest::StatusCode::SERVICE_UNAVAILABLE
+            | reqwest::StatusCode::GATEWAY_TIMEOUT
+    )
+}
+fn transient_download_error(error: &reqwest::Error, url: &str) -> bool {
+    // A peer closing after accept but before response headers is a request error,
+    // not a connect error. A 200 with an empty body never reaches this send-only path.
+    (error.is_connect() || error.is_timeout() || error.is_request())
+        && error
+            .url()
+            .is_some_and(|actual| same_download_source(actual, url))
 }
 struct Validators {
     etag: Option<String>,

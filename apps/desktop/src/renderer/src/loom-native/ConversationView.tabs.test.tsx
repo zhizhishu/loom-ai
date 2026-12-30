@@ -1545,4 +1545,270 @@ describe('foreground quick ask in the expanded progress capsule', () => {
       expect(onDraft).not.toHaveBeenCalled()
     } finally { await screen.unmount() }
   })
+
+  describe('group parallel targets', () => {
+    const openParallel = async (host: HTMLElement) => {
+      const trigger = host.querySelector<HTMLButtonElement>('button[aria-label="并行交给…"]') as HTMLButtonElement
+      expect(trigger).not.toBeNull()
+      await click(trigger)
+    }
+    const option = (host: HTMLElement, agentId: string) =>
+      host.querySelector<HTMLButtonElement>(`[data-slot="parallel-targets"] [data-agent-id="${agentId}"]`) as HTMLButtonElement
+    const confirm = (host: HTMLElement) =>
+      host.querySelector<HTMLButtonElement>('[data-testid="parallel-confirm"]') as HTMLButtonElement
+
+    it('enters the earlier panel, moves focus without selecting and restores the trigger on Escape or cancel', async () => {
+      const { client } = fakeClient()
+      const onSend = vi.fn()
+      const screen = await render(view(client, groupThread(), [], { draft: '保留草稿', onSend }))
+      try {
+        const trigger = screen.host.querySelector<HTMLButtonElement>('button[aria-label="并行交给…"]')!
+        await focus(trigger)
+        await click(trigger)
+        const first = option(screen.host, 'a1'), second = option(screen.host, 'a2')
+        expect(document.activeElement).toBe(first)
+        expect((await press(first, 'Tab')).defaultPrevented).toBe(false)
+        await click(first)
+        await press(first, 'ArrowDown')
+        expect(document.activeElement).toBe(second)
+        expect(second.getAttribute('aria-checked')).toBe('false')
+        await click(second)
+        expect(document.activeElement).toBe(second)
+        expect(confirm(screen.host).disabled).toBe(false)
+        expect((await press(second, 'Escape')).defaultPrevented).toBe(true)
+        expect(document.activeElement).toBe(trigger)
+        expect(confirm(screen.host)).toBeNull()
+        await click(trigger)
+        expect(confirm(screen.host).disabled).toBe(true)
+        await click(screen.host.querySelector<HTMLButtonElement>('[data-testid="parallel-cancel"]')!)
+        expect(document.activeElement).toBe(trigger)
+        expect(confirm(screen.host)).toBeNull()
+        expect(screen.host.querySelectorAll('.ln-composer textarea')).toHaveLength(1)
+        expect(screen.host.querySelector<HTMLTextAreaElement>('.ln-composer textarea')?.value).toBe('保留草稿')
+        expect(onSend).not.toHaveBeenCalled()
+      } finally { await screen.unmount() }
+    })
+
+    it('sends exactly one deduped list on explicit confirm, clears picks, and never resends on second click', async () => {
+      const { client } = fakeClient()
+      const onSend = vi.fn()
+      const screen = await render(view(client, groupThread(), [], { draft: '并行调研两条路线', onSend }))
+      try {
+        await openParallel(screen.host)
+        expect(confirm(screen.host).disabled).toBe(true)
+        await click(option(screen.host, 'a2'))
+        expect(confirm(screen.host).disabled).toBe(true)
+        await click(option(screen.host, 'a1'))
+        expect(confirm(screen.host).disabled).toBe(false)
+        await click(option(screen.host, 'a2'))
+        await click(option(screen.host, 'a2'))
+        expect(confirm(screen.host).disabled).toBe(false)
+        const button = confirm(screen.host)
+        await click(button)
+        expect(onSend).toHaveBeenCalledTimes(1)
+        expect(onSend).toHaveBeenCalledWith({
+          memberAgentIds: ['a1', 'a2'], allMembers: false,
+          mentions: [{ agentId: 'a1', displayName: 'Nova' }, { agentId: 'a2', displayName: 'Iris' }]
+        })
+        expect(screen.host.querySelector('[data-slot="parallel-targets"]')).toBeNull()
+        expect(document.activeElement).toBe(screen.host.querySelector('.ln-composer textarea'))
+        await click(button)
+        expect(onSend).toHaveBeenCalledTimes(1)
+        await openParallel(screen.host)
+        expect(screen.host.querySelectorAll('[data-slot="parallel-targets"] [aria-checked="true"]')).toHaveLength(0)
+        expect(confirm(screen.host).disabled).toBe(true)
+      } finally { await screen.unmount() }
+    })
+
+    it('keeps ordinary Enter as a normal single send even while parallel picks are open', async () => {
+      const { client } = fakeClient()
+      const onSend = vi.fn()
+      const screen = await render(view(client, groupThread(), [], { draft: '普通群消息', onSend }))
+      try {
+        await openParallel(screen.host)
+        await click(option(screen.host, 'a1'))
+        await click(option(screen.host, 'a2'))
+        const textarea = screen.host.querySelector<HTMLTextAreaElement>('.ln-composer textarea') as HTMLTextAreaElement
+        const enter = await press(textarea, 'Enter')
+        expect(enter.defaultPrevented).toBe(true)
+        expect(onSend).toHaveBeenCalledTimes(1)
+        expect(onSend).toHaveBeenCalledWith({ memberAgentIds: [], allMembers: false, mentions: [] })
+        expect(screen.host.querySelector('[data-slot="parallel-targets"]')).toBeNull()
+      } finally { await screen.unmount() }
+    })
+
+    it('clears picks on thread, client, loading and same-thread roster changes', async () => {
+      const first = fakeClient(), second = fakeClient()
+      const screen = await render(view(first.client, groupThread(), [], { draft: '并行调研', onSend: vi.fn() }))
+      try {
+        await openParallel(screen.host)
+        await click(option(screen.host, 'a1'))
+        await click(option(screen.host, 'a2'))
+        expect(confirm(screen.host).disabled).toBe(false)
+        await screen.rerender(view(first.client, groupThread(), [], { draft: '并行调研', loading: true, onSend: vi.fn() }))
+        expect(screen.host.querySelector('[data-slot="parallel-targets"]')).toBeNull()
+        await screen.rerender(view(first.client, groupThread(), [], { draft: '并行调研', onSend: vi.fn() }))
+        await openParallel(screen.host)
+        expect(confirm(screen.host).disabled).toBe(true)
+        await click(option(screen.host, 'a1'))
+        await click(option(screen.host, 'a2'))
+        expect(confirm(screen.host).disabled).toBe(false)
+        const other = { ...groupThread(), thread: { ...groupThread().thread, id: 'th-2' } }
+        await screen.rerender(view(first.client, other, [], { item: item({ id: 'th-2', threadId: 'th-2' }), draft: '并行调研', onSend: vi.fn() }))
+        expect(screen.host.querySelector('[data-slot="parallel-targets"]')).toBeNull()
+        await screen.rerender(view(first.client, groupThread(), [], { draft: '并行调研', onSend: vi.fn() }))
+        await openParallel(screen.host)
+        expect(confirm(screen.host).disabled).toBe(true)
+        await click(option(screen.host, 'a1'))
+        await click(option(screen.host, 'a2'))
+        expect(confirm(screen.host).disabled).toBe(false)
+        await screen.rerender(view(second.client, groupThread(), [], { draft: '并行调研', onSend: vi.fn() }))
+        expect(screen.host.querySelector('[data-slot="parallel-targets"]')).toBeNull()
+        await openParallel(screen.host)
+        expect(confirm(screen.host).disabled).toBe(true)
+        await click(option(screen.host, 'a1'))
+        await click(option(screen.host, 'a2'))
+        const renamed = snapshot('发版群', [member('a1', 'Nova'), member('a2', 'Iris'), { ...member('a4', 'Mira'), membershipStatus: 'active' }])
+        await screen.rerender(view(second.client, renamed, [], { draft: '并行调研', agents: [nova, iris, agent('a4', 'Mira')], onSend: vi.fn() }))
+        expect(screen.host.querySelector('[data-slot="parallel-targets"]')).toBeNull()
+        await openParallel(screen.host)
+        expect(confirm(screen.host).disabled).toBe(true)
+        expect(screen.host.querySelectorAll('[data-slot="parallel-targets"] [aria-checked="true"]')).toHaveLength(0)
+      } finally { await screen.unmount() }
+    })
+
+    it('rejects unsafe drafts and states: @, quote, attachments, IME, active run, pending confirmation, single member, cross-thread, duplicate names', async () => {
+      const { client } = fakeClient()
+      const onSend = vi.fn()
+      const leaving = groupThread()
+      leaving.members[1]!.leaveRequestedAt = '2026-12-01T00:00:00Z'
+      const cases: Array<{ name: string; thread?: ThreadSnapshot; over: Partial<ViewProps> }> = [
+        { name: 'leave requested', thread: leaving, over: {} },
+        { name: '@ mention', over: { draft: '@Nova 并行' } },
+        { name: 'empty draft', over: { draft: '   ' } },
+        { name: 'send error', over: { error: '发送失败' } },
+        { name: 'quote', over: { draft: '并行', quote: { artifactId: 'a1', version: 1, kind: 'text', text: '引用' }, onRemoveQuote: () => {} } },
+        { name: 'attachments', over: { draft: '并行', files: [new File(['x'], 'a.txt')] } },
+        { name: 'active run', thread: snapshot('发版群', [member('a1', 'Nova'), member('a2', 'Iris')], { agentRuns: [run({ status: 'running', endedAt: null, canSteer: true, executionEpoch: 7 })] }), over: { draft: '并行' } },
+        { name: 'sending', over: { draft: '并行', sending: true } },
+        { name: 'pending confirmation', over: { draft: '并行', pendingConfirmationIds: ['out-1'] } },
+        { name: 'single member', thread: snapshot('单聊', [member('a1', 'Nova')]), over: { draft: '并行' } },
+        { name: 'cross-thread', over: { item: item({ id: 'th-2', threadId: 'th-2' }), draft: '并行' } },
+        { name: 'duplicate membership id', thread: snapshot('发版群', [member('a1', 'Nova'), member('a2', 'Iris'), member('a2', 'Mira')]), over: {} },
+        { name: 'ambiguous snapshot only', thread: snapshot('发版群', [member('a1', 'Nova'), member('a2', ' nova ')]), over: {} },
+        { name: 'duplicate names', thread: snapshot('发版群', [member('a1', 'Nova'), member('a2', 'Nova')]), over: { draft: '并行', agents: [nova, agent('a2', 'Nova')] } },
+        { name: 'ambiguous name case', thread: snapshot('发版群', [member('a1', 'Nova'), member('a2', ' nova ')]), over: { draft: '并行', agents: [nova, agent('a2', ' nova ')] } }
+      ]
+      for (const entry of cases) {
+        const screen = await render(view(client, entry.thread ?? groupThread(), [], { draft: '并行', onSend, ...entry.over }))
+        try {
+          const trigger = screen.host.querySelector<HTMLButtonElement>('button[aria-label="并行交给…"]')
+          if (entry.name === 'single member') expect(trigger).toBeNull()
+          else await openParallel(screen.host)
+          if (entry.name === 'attachments' || entry.name === 'sending' || entry.name === 'pending confirmation' || entry.name === 'active run' || entry.name === 'cross-thread') {
+            expect(confirm(screen.host).disabled, entry.name).toBe(true)
+          }
+          // 选够两位后仍须拒绝，不能只测初始的「未勾选」禁用态。
+          if (entry.name !== 'single member') {
+            await click(option(screen.host, 'a1'))
+            await click(option(screen.host, 'a2'))
+            expect(confirm(screen.host).disabled, entry.name).toBe(true)
+            await click(confirm(screen.host))
+            expect(onSend, entry.name).not.toHaveBeenCalled()
+            expect(screen.host.querySelector('[data-slot="parallel-targets"]'), entry.name).not.toBeNull()
+          }
+        } finally { await screen.unmount() }
+      }
+      const imeScreen = await render(view(client, groupThread(), [], { draft: '并行', onSend }))
+      try {
+        await openParallel(imeScreen.host)
+        await click(option(imeScreen.host, 'a1'))
+        await click(option(imeScreen.host, 'a2'))
+        const textarea = imeScreen.host.querySelector<HTMLTextAreaElement>('.ln-composer textarea') as HTMLTextAreaElement
+        await act(async () => { textarea.dispatchEvent(new Event('compositionstart', { bubbles: true })) })
+        expect(confirm(imeScreen.host).disabled).toBe(true)
+        expect((await press(textarea, 'Escape')).defaultPrevented).toBe(false)
+        await click(confirm(imeScreen.host))
+        expect(onSend).not.toHaveBeenCalled()
+        await act(async () => { textarea.dispatchEvent(new Event('compositionend', { bubbles: true })) })
+        expect(confirm(imeScreen.host).disabled).toBe(false)
+      } finally { await imeScreen.unmount() }
+
+      const loadingScreen = await render(view(client, groupThread(), [], { draft: '并行', loading: true, onSend }))
+      try {
+        await openParallel(loadingScreen.host)
+        await click(option(loadingScreen.host, 'a1'))
+        await click(option(loadingScreen.host, 'a2'))
+        expect(confirm(loadingScreen.host).disabled).toBe(true)
+        await click(confirm(loadingScreen.host))
+        expect(onSend).not.toHaveBeenCalled()
+      } finally { await loadingScreen.unmount() }
+    })
+
+    it('never revives old picks when a same-id membership or profile changes and then returns', async () => {
+      const { client } = fakeClient()
+      const thread = groupThread(), props = { draft: '并行调研', onSend: vi.fn() }
+      const changed = (patch: Partial<ThreadSnapshot['members'][number]>) => ({
+        ...thread, members: thread.members.map(row => row.agentId === 'a2' ? { ...row, ...patch } : row)
+      })
+      const updates: Partial<ViewProps>[] = [
+        { snapshot: changed({ leaveRequestedAt: '2026-12-01T00:00:00Z' }) },
+        { snapshot: changed({ profilePresence: 'removed' }) }, { snapshot: changed({ version: 2 }) },
+        { snapshot: { ...thread, thread: { ...thread.thread, membershipGeneration: 2 } } },
+        { agents: [nova, { ...iris, presence: 'removed' }] }, { agents: [nova, { ...iris, version: 2 }] },
+        { agents: [nova, { ...iris, displayName: '新名字' }] }
+      ]
+      const screen = await render(view(client, thread, [], props))
+      try {
+        for (const update of updates) {
+          await openParallel(screen.host)
+          await click(option(screen.host, 'a1'))
+          await click(option(screen.host, 'a2'))
+          expect(confirm(screen.host).disabled).toBe(false)
+          await screen.rerender(view(client, thread, [], { ...props, ...update }))
+          expect(confirm(screen.host)).toBeNull()
+          await screen.rerender(view(client, thread, [], props))
+          expect(confirm(screen.host)).toBeNull()
+          expect(props.onSend).not.toHaveBeenCalled()
+        }
+      } finally { await screen.unmount() }
+    })
+
+    it('rejects the whole send when a picked member is removed instead of dropping them silently', async () => {
+      const { client } = fakeClient()
+      const onSend = vi.fn()
+      const three = snapshot('发版群', [member('a1', 'Nova'), member('a2', 'Iris'), member('a3', 'Mira')])
+      const screen = await render(view(client, three, [], { draft: '并行调研', agents: [nova, iris, agent('a3', 'Mira')], onSend }))
+      try {
+        await openParallel(screen.host)
+        await click(option(screen.host, 'a1'))
+        await click(option(screen.host, 'a2'))
+        await click(option(screen.host, 'a3'))
+        expect(confirm(screen.host).disabled).toBe(false)
+        const narrowed = snapshot('发版群', [member('a1', 'Nova'), member('a2', 'Iris'), { ...member('a3', 'Mira'), membershipStatus: 'removed' }])
+        await screen.rerender(view(client, narrowed, [], { draft: '并行调研', agents: [nova, iris, agent('a3', 'Mira')], onSend }))
+        expect(screen.host.querySelector('[data-slot="parallel-targets"]')).toBeNull()
+        expect(onSend).not.toHaveBeenCalled()
+      } finally { await screen.unmount() }
+    })
+
+    it('renders the trigger only inside the footer icon row', async () => {
+      const { client } = fakeClient()
+      const screen = await render(view(client, groupThread(), [], { draft: '并行调研' }))
+      try {
+        const left = screen.host.querySelector('.ln-composer-left') as HTMLElement
+        const buttons = Array.from(left.querySelectorAll<HTMLButtonElement>('.ln-icon-button'))
+        expect(buttons.map(button => button.getAttribute('aria-label'))).toEqual(expect.arrayContaining(['提及助手', '并行交给…', '添加附件，也可以直接粘贴图片']))
+        expect(left.contains(screen.host.querySelector('.ln-composer textarea'))).toBe(false)
+        expect(screen.host.querySelectorAll('.ln-composer-footer .ln-send-button')).toHaveLength(1)
+        expect(screen.host.querySelectorAll('[data-slot="parallel-targets"]')).toHaveLength(0)
+        const trigger = buttons.find(button => button.getAttribute('aria-label') === '并行交给…') as HTMLButtonElement
+        expect(trigger.getAttribute('data-icon')).toBe('people')
+        expect(trigger.classList.contains('is-active')).toBe(false)
+        await click(trigger)
+        expect(trigger.classList.contains('is-active')).toBe(true)
+        expect(screen.host.querySelector('[data-slot="parallel-targets"]')).not.toBeNull()
+      } finally { await screen.unmount() }
+    })
+  })
 })

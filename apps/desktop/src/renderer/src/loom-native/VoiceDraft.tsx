@@ -22,8 +22,12 @@ import { VoiceSession } from './voice-session'
  * - Reply playback defaults to manual (click). After explicit consent the user
  *   may opt in to auto-continue reading newly arriving answers; this is never
  *   enabled by default, never reads the current answer on opt-in, and never
- *   interrupts dictation. It uses only voices explicitly marked
- *   `localService === true`, and barge-in stops only this component's playback.
+ *   interrupts dictation. Optionally the user may instead opt in to be invited
+ *   when a new public reply arrives: only later replies show accept/decline,
+ *   nothing is spoken until manual acceptance (through the same consent gate),
+ *   and invite mode is mutually exclusive with auto-continue. Both use only
+ *   voices explicitly marked `localService === true`, and barge-in stops only
+ *   this component's playback.
  *   If no local voice exists or the system rejects the voice assignment, read
  *   aloud is disabled with an honest hint instead of falling back to cloud TTS.
  * - `speechSynthesis` is a shared channel: we never cancel it unless clearing
@@ -44,7 +48,7 @@ export interface VoiceDraftProps {
   disabled?: boolean
 }
 
-type PendingVoiceAction = 'dictate' | 'play' | 'auto' | null
+type PendingVoiceAction = 'dictate' | 'play' | 'auto' | 'invite' | null
 type ReadVoiceState = 'ready' | 'no-local' | 'blocked' | 'unsupported'
 
 export function VoiceDraft({ onText, reply, disabled = false }: VoiceDraftProps): React.JSX.Element | null {
@@ -74,6 +78,8 @@ export function VoiceDraft({ onText, reply, disabled = false }: VoiceDraftProps)
   const [speaking, setSpeaking] = useState(false)
   const [consentGranted, setConsentGranted] = useState(false)
   const [autoRead, setAutoRead] = useState(false)
+  const [inviteRead, setInviteRead] = useState(false)
+  const [invitation, setInvitation] = useState<string | null>(null)
   const [pendingAction, setPendingAction] = useState<PendingVoiceAction>(null)
   const [error, setError] = useState<VoiceErrorKind | null>(null)
   const sessionRef = useRef<VoiceSession | null>(null)
@@ -96,6 +102,8 @@ export function VoiceDraft({ onText, reply, disabled = false }: VoiceDraftProps)
         if (kind === 'permission') {
           setConsentGranted(false)
           setAutoRead(false)
+          setInviteRead(false)
+          setInvitation(null)
           setPendingAction(null)
         }
       },
@@ -121,13 +129,17 @@ export function VoiceDraft({ onText, reply, disabled = false }: VoiceDraftProps)
     setListening(false)
     setSpeaking(false)
     setPendingAction(null)
+    setInvitation(null)
     setError(null)
     const host = hostRef.current
     const caps = detectVoiceCapabilities(host)
     setDictation(caps.dictation)
     const nextReadVoice: ReadVoiceState = !caps.readAloud ? 'unsupported' : hasLocalVoice(host, languageTag) ? 'ready' : 'no-local'
     setReadVoice(nextReadVoice)
-    if (nextReadVoice !== 'ready') setAutoRead(false)
+    if (nextReadVoice !== 'ready') {
+      setAutoRead(false)
+      setInviteRead(false)
+    }
     const onVoicesChanged = () => {
       const ready = hasLocalVoice(host, languageTag)
       setReadVoice(current => {
@@ -142,6 +154,9 @@ export function VoiceDraft({ onText, reply, disabled = false }: VoiceDraftProps)
           setSpeaking(false)
         }
         setAutoRead(false)
+        setInviteRead(false)
+        setInvitation(null)
+        setPendingAction(current => current === 'dictate' ? current : null)
       }
     }
     const synth = getSpeechSynthesis(host)
@@ -170,6 +185,7 @@ export function VoiceDraft({ onText, reply, disabled = false }: VoiceDraftProps)
     setListening(false)
     setSpeaking(false)
     setPendingAction(null)
+    setInvitation(null)
   }, [disabled])
 
   const beginDictation = () => {
@@ -178,6 +194,7 @@ export function VoiceDraft({ onText, reply, disabled = false }: VoiceDraftProps)
     if (!session) return
     setError(null)
     setPendingAction(null)
+    setInvitation(null)
     const result = session.startDictation(languageTag)
     if (result === 'started') {
       setListening(session.isDictating)
@@ -187,6 +204,8 @@ export function VoiceDraft({ onText, reply, disabled = false }: VoiceDraftProps)
       setError('local')
       setConsentGranted(false)
       setAutoRead(false)
+      setInviteRead(false)
+      setInvitation(null)
     } else if (result === 'unsupported') {
       setDictation('unsupported')
     } else if (result === 'error') {
@@ -208,18 +227,25 @@ export function VoiceDraft({ onText, reply, disabled = false }: VoiceDraftProps)
     }
     setError(null)
     setPendingAction(null)
+    setInvitation(null)
     const result = session.speakReply(text, languageTag)
     if (result === 'started') {
       setSpeaking(session.isSpeaking)
     } else if (result === 'no-local-voice') {
       setReadVoice('no-local')
       setAutoRead(false)
+      setInviteRead(false)
+      setInvitation(null)
     } else if (result === 'voice-rejected') {
       setReadVoice('blocked')
       setAutoRead(false)
+      setInviteRead(false)
+      setInvitation(null)
     } else if (result === 'unsupported') {
       setReadVoice('unsupported')
       setAutoRead(false)
+      setInviteRead(false)
+      setInvitation(null)
     } else if (result === 'busy') {
       setError('busy')
     } else if (result === 'error') {
@@ -247,6 +273,7 @@ export function VoiceDraft({ onText, reply, disabled = false }: VoiceDraftProps)
     }
     if (!consentGranted) {
       setError(null)
+      setInvitation(null)
       setPendingAction('dictate')
       return
     }
@@ -265,6 +292,7 @@ export function VoiceDraft({ onText, reply, disabled = false }: VoiceDraftProps)
     }
     if (!consentGranted) {
       setError(null)
+      setInvitation(null)
       setPendingAction('play')
       return
     }
@@ -286,24 +314,79 @@ export function VoiceDraft({ onText, reply, disabled = false }: VoiceDraftProps)
     }
     if (!consentGranted) {
       setError(null)
+      setInvitation(null)
       setPendingAction('auto')
       return
     }
     setError(null)
     setPendingAction(null)
+    setInvitation(null)
+    setInviteRead(false)
     setAutoRead(true)
   }
 
-  const allowConsent = () => {
-    if (disabled) return
-    const action = pendingAction
-    setConsentGranted(true)
+  const toggleInviteRead = () => {
+    if (disabled || readVoice !== 'ready') return
+    const session = sessionRef.current
+    if (!session) return
+    if (inviteRead) {
+      setInviteRead(false)
+      setInvitation(null)
+      setError(null)
+      return
+    }
+    if (!consentGranted) {
+      setError(null)
+      setInvitation(null)
+      setPendingAction('invite')
+      return
+    }
+    setError(null)
     setPendingAction(null)
+    setInvitation(null)
+    setInviteRead(true)
+    if (autoRead) {
+      setAutoRead(false)
+      if (session.isSpeaking) {
+        session.stopSpeaking()
+        setSpeaking(false)
+      }
+    }
+  }
+
+  const canInvite = inviteRead && consentGranted && !autoRead && !disabled && readVoice === 'ready' && trimmedReply.length > 0
+  const acceptInvitation = () => {
+    if (!canInvite || !invitation || invitation !== replyRef.current || sessionRef.current?.isSpeaking) return
+    playReply(invitation, true)
+  }
+
+  const declineInvitation = () => {
+    setInvitation(null)
+    setError(null)
+  }
+
+  const allowConsent = () => {
+    if (disabledRef.current || !pendingAction) return
+    const action = pendingAction
+    setPendingAction(null)
+    // A voice can disappear while the consent prompt is open, even before voiceschanged.
+    if (action !== 'dictate' && !hasLocalVoice(hostRef.current, languageTag)) {
+      setReadVoice('no-local')
+      return
+    }
+    setConsentGranted(true)
     if (action === 'dictate') beginDictation()
     else if (action === 'play') beginPlayback()
     else if (action === 'auto') {
       setError(null)
+      setInvitation(null)
+      setInviteRead(false)
       setAutoRead(true)
+    } else if (action === 'invite') {
+      setError(null)
+      setInvitation(null)
+      setAutoRead(false)
+      setInviteRead(true)
     }
   }
 
@@ -319,6 +402,8 @@ export function VoiceDraft({ onText, reply, disabled = false }: VoiceDraftProps)
     setSpeaking(false)
     setPendingAction(null)
     setAutoRead(false)
+    setInviteRead(false)
+    setInvitation(null)
     setError(null)
   }
 
@@ -333,6 +418,7 @@ export function VoiceDraft({ onText, reply, disabled = false }: VoiceDraftProps)
       && trimmedReply.length > 0
       && !session.isDictating
     if (canAutoRead) {
+      setInvitation(null)
       playReply(trimmedReply, false)
       return
     }
@@ -340,12 +426,18 @@ export function VoiceDraft({ onText, reply, disabled = false }: VoiceDraftProps)
       session.stopSpeaking()
       setSpeaking(false)
     }
-  }, [reply])
+    if (canInvite) {
+      setError(null)
+      setInvitation(trimmedReply)
+    } else {
+      setInvitation(null)
+    }
+  }, [trimmedReply])
 
   const hasDictationControl = dictation !== 'unsupported'
   const hasPlayControl = readVoice === 'ready' && trimmedReply.length > 0
   const hasAutoReadControl = readVoice === 'ready'
-  const canHangUp = listening || speaking || autoRead
+  const canHangUp = listening || speaking || autoRead || inviteRead || invitation !== null
   const hasReadHint = trimmedReply.length > 0 && (readVoice === 'no-local' || readVoice === 'blocked')
   if (!hasDictationControl && !hasPlayControl && !hasAutoReadControl && !hasReadHint) return null
 
@@ -370,6 +462,7 @@ export function VoiceDraft({ onText, reply, disabled = false }: VoiceDraftProps)
     else if (dictation === 'checking') status = t('正在确认本机听写能力…')
     else if (dictation === 'unconfirmed') status = t('无法确认本机听写，已禁用听写。')
     else if (autoRead && consentGranted && readVoice === 'ready') status = t('已开启自动续读：新回答到达时用本机声音朗读。')
+    else if (inviteRead && !invitation && readVoice === 'ready') status = t('已开启答复邀请：新答复到达时可选择接听或拒绝。')
   }
 
   return <section className="ln-approval-request" aria-label={uiAttribute('前台语音')} data-voice-draft aria-busy={dictation === 'checking' || askingConsent}>
@@ -383,6 +476,18 @@ export function VoiceDraft({ onText, reply, disabled = false }: VoiceDraftProps)
       </div>
     </> : <>
       {errorText && <p role="alert" className="ln-inline-error">{errorText}</p>}
+      {canInvite && invitation === trimmedReply && <>
+        <strong><Icon name="audio" size={16}/>{t('邀请你听新答复')}</strong>
+        <p className="ln-composer-hint" role="status" aria-live="polite">{t('新答复已到达，邀请你接听本机朗读。')}</p>
+        <div role="group" aria-label={uiAttribute('答复到达邀请')}>
+          <button type="button" disabled={disabled} aria-label={uiAttribute('接听并朗读新答复')} onClick={acceptInvitation}>
+            <Icon name="audio" size={15}/>{t('接听')}
+          </button>
+          <button type="button" disabled={disabled} aria-label={uiAttribute('拒绝本次邀请')} onClick={declineInvitation}>
+            <Icon name="stop" size={14}/>{t('拒绝')}
+          </button>
+        </div>
+      </>}
       {(hasDictationControl || hasPlayControl || hasAutoReadControl) && <div role="group" aria-label={uiAttribute('前台语音控制')}>
         {hasDictationControl && <button
           type="button"
@@ -410,6 +515,15 @@ export function VoiceDraft({ onText, reply, disabled = false }: VoiceDraftProps)
           onClick={toggleAutoRead}
         >
           <Icon name={autoRead ? 'stop' : 'audio'} size={15}/>{autoRead ? t('停止自动续读') : t('自动续读回答')}
+        </button>}
+        {hasAutoReadControl && <button
+          type="button"
+          disabled={disabled}
+          aria-pressed={inviteRead}
+          aria-label={inviteRead ? uiAttribute('停止邀请我听') : uiAttribute('邀请我听答复')}
+          onClick={toggleInviteRead}
+        >
+          <Icon name={inviteRead ? 'stop' : 'audio'} size={15}/>{inviteRead ? t('停止邀请我听') : t('邀请我听答复')}
         </button>}
         {canHangUp && <button
           type="button"

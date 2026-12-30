@@ -231,6 +231,56 @@ describe('多用户管理', () => {
     expect(walk(render(port)).some(item => item.props.title === '管理数据读取失败')).toBe(false)
   })
 
+  it('撤销会话失败只回查一次，核对期间保持互斥，回读的登录策略不代表会话已退出', async () => {
+    shell.reset()
+    let finish!: (value: { allowMemberLogin: boolean }) => void
+    const pending = new Promise<{ allowMemberLogin: boolean }>(resolve => { finish = resolve })
+    const settings = vi.fn(() => pending).mockResolvedValueOnce({ allowMemberLogin: true })
+    const saveSettings = vi.fn(async () => { throw failed('操作未完成', 'session_revocation_failed', 503) })
+    const port: AdminConsolePort = { viewer: owner, settings, saveSettings }
+    render(port); await shell.flush()
+    click(walk(render(port)).find(item => item.props.role === 'switch')!)
+    const dialog = render(port)
+    expect(bodyText(dialog)).not.toContain('所有成员会立即退出')
+    const confirm = button(dialog, '确认')
+    click(confirm); await shell.flush()
+    expect(settings).toHaveBeenCalledTimes(2)
+    expect(button(render(port), '邀请链接').props.disabled).toBe(true)
+    click(confirm)
+    finish({ allowMemberLogin: false }); await shell.flush()
+    const tree = render(port)
+    expect(walk(tree).find(item => item.props.role === 'switch')?.props).toMatchObject({ 'aria-checked': false, disabled: false })
+    expect(bodyText(tree)).toContain('成员会话撤销未完成')
+    expect(bodyText(tree)).not.toContain('session_revocation_failed')
+    expect(diagnostics(tree)).toContain('session_revocation_failed · HTTP 503')
+    expect(saveSettings).toHaveBeenCalledWith({ allowMemberLogin: false })
+    expect(saveSettings).toHaveBeenCalledTimes(1)
+    expect(settings).toHaveBeenCalledTimes(2)
+  })
+
+  it.each([['audit_unavailable', '审计记录未完成'], ['account_unavailable', '保存结果尚未确认']])(
+    '%s 后回查失败不再提供旧开关，手动重新读取也不重发保存', async (code, message) => {
+      shell.reset()
+      const settings = vi.fn(async () => ({ allowMemberLogin: false }))
+        .mockResolvedValueOnce({ allowMemberLogin: true }).mockRejectedValueOnce(new Error('offline'))
+      const saveSettings = vi.fn(async () => { throw failed('操作未完成', code, 503) })
+      const port: AdminConsolePort = { viewer: owner, settings, saveSettings }
+      render(port); await shell.flush()
+      click(walk(render(port)).find(item => item.props.role === 'switch')!)
+      click(button(render(port), '确认')); await shell.flush()
+      const tree = render(port)
+      expect(bodyText(tree)).toContain(message)
+      expect(bodyText(tree)).toContain('当前登录策略尚未确认')
+      expect(walk(tree).some(item => item.props.role === 'switch')).toBe(false)
+      expect(settings).toHaveBeenCalledTimes(2)
+      click(button(tree, '重新读取')); await shell.flush()
+      const reloaded = render(port)
+      expect(bodyText(reloaded)).toContain('仅管理员可以登录')
+      expect(bodyText(reloaded)).toContain(message)
+      expect(settings).toHaveBeenCalledTimes(3)
+      expect(saveSettings).toHaveBeenCalledTimes(1)
+    })
+
   it('只允许撤销待使用的链接；生成链接不带设置页参数，切页清除', async () => {
     shell.reset()
     const invite = { inviteId: 'pending', note: 'design', createdAt: 1, expiresAt: null, usedAt: null, revokedAt: null }

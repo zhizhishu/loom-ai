@@ -26,16 +26,25 @@ struct LoomLiveCountsView: View {
         stale || Date() >= state.expiresAt
     }
 
+    private var statusText: String {
+        if state.pending > 0 { return "Waiting for approval · 等待审批" }
+        if state.active > 0 { return "Running · 运行中" }
+        return "Idle · 空闲"
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: compact ? 2 : 6) {
             Text("LOOM")
                 .font(compact ? .caption2 : .headline)
             if hidesCounts {
-                Text("Expired — open LOOM and refresh.")
+                Text("Expired — open LOOM and refresh. · 需刷新，请打开 LOOM 刷新。")
                     .font(compact ? .caption2 : .subheadline)
                     .fontWeight(compact ? .regular : .semibold)
                     .foregroundStyle(.secondary)
             } else {
+                Text(statusText)
+                    .font(compact ? .caption2 : .subheadline)
+                    .fontWeight(.semibold)
                 Text("Active \(state.active) · Pending \(state.pending)")
                     .font(compact ? .caption : .subheadline)
                     .fontWeight(.semibold)
@@ -48,8 +57,8 @@ struct LoomLiveCountsView: View {
         .accessibilityElement(children: .combine)
         .accessibilityLabel(
             hidesCounts
-                ? "LOOM counts expired. Open LOOM and refresh."
-                : "LOOM: \(state.active) active, \(state.pending) pending approvals."
+                ? "LOOM counts expired. Open LOOM and refresh. · 计数已过期，请打开 LOOM 刷新。"
+                : "LOOM: \(statusText), \(state.active) active, \(state.pending) pending approvals."
         )
     }
 }
@@ -72,6 +81,7 @@ struct LoomLiveCard: Widget {
                         stale: context.isStale
                     )
                     .padding(4)
+                    .widgetURL(LoomWidgetLink.open)
                 }
             } compactLeading: {
                 Text("LOOM")
@@ -80,7 +90,7 @@ struct LoomLiveCard: Widget {
                 if context.isStale || Date() >= context.state.expiresAt {
                     Text("Refresh")
                         .font(.caption2)
-                        .accessibilityLabel("LOOM counts expired. Open LOOM and refresh.")
+                        .accessibilityLabel("LOOM needs refresh. Open LOOM to refresh. · 需刷新，请打开 LOOM 刷新。")
                 } else {
                     Text("\(context.state.active)/\(context.state.pending)")
                         .font(.caption2)
@@ -90,7 +100,7 @@ struct LoomLiveCard: Widget {
                 if context.isStale || Date() >= context.state.expiresAt {
                     Text("Refresh")
                         .font(.caption2)
-                        .accessibilityLabel("LOOM counts expired. Open LOOM and refresh.")
+                        .accessibilityLabel("LOOM needs refresh. Open LOOM to refresh. · 需刷新，请打开 LOOM 刷新。")
                 } else {
                     Text("\(context.state.active)")
                         .font(.caption2)

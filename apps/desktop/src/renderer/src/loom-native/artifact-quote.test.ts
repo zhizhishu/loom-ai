@@ -4,6 +4,8 @@ import {
   QUOTE_TEXT_MAX,
   artifactAnnotationQuote,
   artifactQuoteAnchor,
+  artifactSourceElementSelector,
+  locateArtifactElementQuote,
   artifactQuoteMatchesAnchor,
   isArtifactAnnotationQuote,
   normalizeArtifactPoint,
@@ -173,6 +175,40 @@ describe('HTML source text quotes bind exact original text, version and file', (
     expect(malformed.quote).toEqual({ artifactId: 'a', version: 1, kind: 'text', text: '短', file: 'out/a.html' })
     const element = artifactAnnotationQuote({ artifactId: 'a', version: 1, file: 'out/a.html', text: '留言', anchor: { x: 1, y: 1 } })
     expect(splitQuote(withQuote('正文', element)).quote).toEqual(element)
+  })
+})
+
+describe('HTML element anchors ride on existing source text quotes and fall back safely', () => {
+  const SOURCE = '<main>\n<section id="hero"><p>标题说明</p></section>\n</main>'
+
+  it('attaches #id only when the selection lies inside a unique explicit id element', () => {
+    const start = SOURCE.indexOf('标题说明')
+    const quote = htmlSourceQuote({ artifactId: 'art-1', version: 2, file: 'out/report.html', sourceText: SOURCE, start, end: start + 4, text: '标题说明' })!
+    expect(quote.selector).toBe('#hero')
+    expect(quote.kind).toBe('text')
+    expect(artifactSourceElementSelector(quote)).toBe('#hero')
+    const message = withQuote('请改', quote)
+    expect(message).toContain('selector="#hero"')
+    expect(splitQuote(message).quote).toEqual(quote)
+    const target = { artifactId: 'art-1', version: 2, file: 'out/report.html', sourceText: SOURCE }
+    expect(locateArtifactElementQuote(quote, target)).toMatchObject({ id: 'hero', selector: '#hero' })
+    expect(locateArtifactElementQuote(quote, { ...target, version: 3 })).toBeNull()
+    expect(locateArtifactElementQuote(quote, { ...target, file: 'out/other.html' })).toBeNull()
+  })
+
+  it('omits the element selector for ambiguous ids, comments and script strings', () => {
+    const cases = [
+      '<section id="hero">一</section><section id="hero">二</section>',
+      '<!-- <section id="hero">注释</section> -->',
+      '<script>const x = \'<section id="hero">脚本</section>\'</script>'
+    ]
+    for (const source of cases) {
+      const start = source.indexOf('hero') + 2
+      const quote = htmlSourceQuote({ artifactId: 'art-1', version: 1, file: 'out/a.html', sourceText: source, start, end: start + 2, text: source.slice(start, start + 2) })!
+      expect(quote.selector).toBeUndefined()
+      expect(artifactSourceElementSelector(quote)).toBeNull()
+      expect(locateArtifactElementQuote(quote, { artifactId: 'art-1', version: 1, file: 'out/a.html', sourceText: source })).toBeNull()
+    }
   })
 })
 

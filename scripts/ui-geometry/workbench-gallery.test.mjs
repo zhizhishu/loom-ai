@@ -4,7 +4,7 @@ import { access, readFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { runInNewContext } from 'node:vm'
-import { rememberGalleryEditor } from './workbench-gallery.mjs'
+import { rememberGalleryEditor, rememberGalleryArtifactCard, expectGalleryArtifactFocus } from './workbench-gallery.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const read = name => readFile(resolve(here, name), 'utf8')
@@ -39,6 +39,64 @@ test('gallery keeps the actual composer in the page, never in the CDP reply', as
   assert.equal(window.galleryEditor, textarea)
   current = null
   await assert.rejects(rememberGalleryEditor(browser), /composer missing/)
+})
+
+test('gallery focus return is measured against the original artifact card without page focus calls', async () => {
+  const selector = '.ln-delivered-files .ln-artifact-card'
+  const window = {}
+  const card = {
+    localName: 'button',
+    isConnected: true,
+    matches: value => value === selector,
+    getAttribute: name => name === 'data-testid' ? 'artifact-card' : null,
+    focus() { throw Error('gallery must not focus the card itself') }
+  }
+  card.owner = card // A React-owned DOM node is not JSON data.
+  const other = {
+    localName: 'button',
+    getAttribute: name => name === 'data-testid' ? 'artifact-close' : null,
+    focus() { throw Error('gallery must not focus another control') }
+  }
+  const document = {
+    activeElement: other,
+    querySelector(value) { assert.equal(value, selector); return card }
+  }
+  const replies = []
+  const browser = {
+    async evaluate(expression) {
+      const value = runInNewContext(expression, { window, document })
+      const reply = JSON.parse(JSON.stringify(value))
+      assert.ok(['boolean', 'string'].includes(typeof reply), 'page replies must stay serializable primitives')
+      replies.push(reply)
+      return reply
+    },
+    async wait(expression) {
+      if (!await this.evaluate(expression)) throw Error('Timed out: ' + expression)
+    }
+  }
+
+  await rememberGalleryArtifactCard(browser, selector)
+  assert.equal(window.galleryArtifactCard, card)
+  assert.equal(replies[0], true)
+
+  document.activeElement = card
+  await expectGalleryArtifactFocus(browser, selector, 'desktop-reader-close')
+
+  document.activeElement = other
+  await assert.rejects(expectGalleryArtifactFocus(browser, selector, 'mobile-reader-close'), error => {
+    assert.match(error.message, /mobile-reader-close/)
+    assert.match(error.message, /active=button\[artifact-close\]/)
+    assert.match(error.message, /cardFocused=false/)
+    return true
+  })
+
+  card.isConnected = false
+  await assert.rejects(expectGalleryArtifactFocus(browser, selector, 'mobile-reader-close'), /cardConnected=false/)
+
+  card.isConnected = true
+  const replacement = { ...card, isConnected: true }
+  document.activeElement = replacement
+  await assert.rejects(expectGalleryArtifactFocus(browser, selector, 'mobile-reader-close'), /cardFocused=false/)
 })
 
 test('gallery engine fixtures cannot start a real check or grant a device', async () => {

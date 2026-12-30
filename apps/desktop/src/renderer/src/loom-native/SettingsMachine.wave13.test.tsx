@@ -270,6 +270,21 @@ it('keeps a declined check retryable in the original disclosure and ignores an o
   expect(request.mock.calls.filter(([method]) => method === 'runtime.product.check')).toEqual([['runtime.product.check', { runtimeKind }]])
 })
 
+it('never opens or queries the marketplace without a verified owner and removes it on revocation', async () => {
+  request.mockResolvedValue({ source: 'curated', items: [] })
+  const show = (target: BusinessEnvironment) => act(async () => root.render(<ConnectionsSection {...props} environment={target}/>))
+  await show(environment)
+  await click(button('发现市场'))
+  expect(host.textContent).toContain('只有所有者')
+  expect(request).not.toHaveBeenCalled()
+  await show(owner)
+  expect(request.mock.calls).toEqual([['marketplace.catalog.list', { kind: 'all' }]])
+  expect(host.querySelector('[data-testid="marketplace-search"]')).not.toBeNull()
+  await show(environment)
+  expect(host.querySelector('[data-testid="marketplace-search"]')).toBeNull()
+  expect(request).toHaveBeenCalledOnce()
+})
+
 it('binds HTTP detection to the verified owner and drops it on permission loss', async () => {
   const digest = 'revision-1'
   request.mockResolvedValue({ exists: true, configDigest: digest, permissionIssue: false, servers: [{

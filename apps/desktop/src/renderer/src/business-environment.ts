@@ -60,5 +60,7 @@ export interface BusinessEnvironment {
   /** Native startup, updates, lifecycle and notification integration are absent on Web. */
   desktop?: Pick<LoomApi, 'desktopSession' | 'onboarding' | 'appLifecycle' | 'userAutomation' | 'appUpdates' | 'exportDiagnostics' | 'windowControls' | 'windowClose' | 'hostWeb' | 'remoteHost'> & {
     quickAskShortcut?: import('../../main/quick-ask-shortcut').QuickAskShortcutBridge
+    /** Desktop-only floating entry; absent on Web. */
+    quickAskFloat?: import('../../preload/global').QuickAskFloatBridge
   }
 }

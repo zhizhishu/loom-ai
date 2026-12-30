@@ -9,7 +9,7 @@
 }
 .ln-market-toolbar, .ln-market-status, .ln-market-source, .ln-market-result,
 .ln-market-search, .ln-market-filters, .ln-market-filters > div,
-.ln-market-card > header, .ln-market-meta, .ln-market-meta > span {
+.ln-market-card > header, .ln-market-card > footer, .ln-market-meta, .ln-market-meta > span {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -106,14 +106,15 @@
   font-size: 12px;
   background: var(--ln-soft-fill);
 }
-.ln-market-meta .ln-market-risk { color: #835000; background: #fff1d9; }
-[data-theme="night"] .ln-market-meta .ln-market-risk { color: #ffd28c; background: #493415; }
+.ln-market-meta .ln-market-risk[data-level="medium"] { color: #835000; background: #fff1d9; }
+[data-theme="night"] .ln-market-meta .ln-market-risk[data-level="medium"] { color: #ffd28c; background: #493415; }
 .ln-market-meta .ln-market-risk[data-level="high"] {
   color: var(--ln-danger);
   background: var(--ln-soft-fill);
 }
-.ln-market .ln-market-card > .ln-action {
-  align-self: flex-end;
+.ln-market-card > footer { justify-content: space-between; flex-wrap: wrap; }
+.ln-market .ln-market-card > footer .ln-action {
+  margin-inline-start: auto;
   min-height: 34px;
   max-width: 100%;
   padding-inline: 14px;
@@ -121,7 +122,7 @@
   color: var(--ln-bg);
   background: var(--ln-text);
 }
-.ln-market .ln-market-card[data-installed="true"] > .ln-action {
+.ln-market .ln-market-card[data-installed="true"] > footer .ln-action {
   opacity: 1;
   background: var(--ln-soft-fill);
   color: var(--ln-success);
@@ -175,7 +176,7 @@
   .ln-market-filters > div:last-child { flex: 1.35; }
   .ln-market-filters > div .ln-choice,
   .ln-market-filters > div:last-child .ln-choice { min-width: 0; }
-  .ln-market .ln-action, .ln-market .ln-market-filters .ln-choice, .ln-market .ln-market-card > .ln-action { min-height: 44px; }
+  .ln-market .ln-action, .ln-market .ln-market-filters .ln-choice, .ln-market .ln-market-card > footer button { min-height: 44px; }
 }
 .ln-mcp-connections>.ln-panel-title{flex-wrap:wrap;gap:8px;margin-top:0}
 .ln-mcp-connections>.ln-panel-title>div{margin-right:auto}

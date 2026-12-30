@@ -36,6 +36,13 @@ export type QuickAskProps = {
     refusal?: 'conflict' | 'rejected' | null
     onSetEnabled(enabled: boolean): void
   }
+  /** Independent opt-in floating entry; omitted on Web and unsupported hosts. */
+  floatingEntry?: {
+    enabled: boolean
+    busy?: boolean
+    refusal?: 'rejected' | null
+    onSetEnabled(enabled: boolean): void
+  }
 }
 
 /** Lightweight in-app quick ask. It only creates a new thread and fills its
@@ -56,13 +63,15 @@ export function QuickAsk({
   error = null,
   connection,
   returnFocus = null,
-  systemShortcut
+  systemShortcut,
+  floatingEntry
 }: QuickAskProps) {
   const t = useUiText()
   const available = useMemo(() => quickAskAgents(agents), [agents])
   const [selectedId, setSelectedId] = useState('')
   const [pickerOpen, setPickerOpen] = useState(false)
   const [capture, setCapture] = useState<{ agentId: string; scopeGeneration: number; file: File } | null>(null)
+  const dialogRef = useRef<HTMLDivElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
   const openerRef = useRef<HTMLElement | null>(null)
@@ -122,12 +131,25 @@ export function QuickAsk({
   }
 
   const handleEscapeKeyDown = (event: KeyboardEvent) => {
-    if (composingRef.current || event.isComposing || event.keyCode === 229) {
+    const reviewClose = dialogRef.current?.querySelector<HTMLButtonElement>(
+      '[data-testid="quick-capture-review-dialog"] [data-testid="quick-capture-review-close"]'
+    )
+    // Radix runs on document capture. Don't let QuickCapture also handle this key on bubble.
+    if (reviewClose) event.stopPropagation()
+    if (event.defaultPrevented || event.repeat || composingRef.current || event.isComposing || event.keyCode === 229) {
       event.preventDefault()
       return
     }
+    if (reviewClose) {
+      event.preventDefault()
+      const reviewTrigger = dialogRef.current?.querySelector<HTMLButtonElement>(
+        '[data-testid="quick-capture-open-review"][aria-pressed="true"], [data-testid="quick-capture-open-previous"][aria-pressed="true"]'
+      )
+      reviewClose.click()
+      reviewTrigger?.focus({ preventScroll: true })
+      return
+    }
     if (!pickerOpen) return
-    // Radix listens for Escape on document capture before React; claim it for the picker.
     event.preventDefault()
     setPickerOpen(false)
     triggerRef.current?.focus()
@@ -173,7 +195,7 @@ export function QuickAsk({
     <Dialog.Portal>
       <div className="ln-portal" data-theme={theme}>
         <Dialog.Overlay className="ln-modal-backdrop ln-nested-backdrop"/>
-        <Dialog.Content className="ln-dialog ln-search-dialog" data-slot="dialog" data-testid="quick-ask-dialog"
+        <Dialog.Content ref={dialogRef} className="ln-dialog ln-search-dialog" data-slot="dialog" data-testid="quick-ask-dialog"
           aria-describedby={undefined} aria-busy={busy}
           onOpenAutoFocus={handleOpenAutoFocus} onCloseAutoFocus={handleCloseAutoFocus}
           onEscapeKeyDown={handleEscapeKeyDown}>
@@ -237,6 +259,20 @@ export function QuickAsk({
                   : systemShortcut.enabled
                     ? t('在其他应用中按 Ctrl/Cmd+Alt+Shift+J 唤起快问。')
                     : t('默认关闭；开启后可在应用外唤起快问。')}
+            </span>
+          </div>}
+          {floatingEntry && <div className="ln-computer-target">
+            <button type="button" className="ln-action" data-testid="quick-ask-float-entry"
+              aria-pressed={floatingEntry.enabled} disabled={Boolean(floatingEntry.busy)}
+              onClick={() => floatingEntry.onSetEnabled(!floatingEntry.enabled)}>
+              {floatingEntry.enabled ? t('关闭悬浮入口') : t('开启悬浮入口')}
+            </button>
+            <span className="ln-computer-target-hint">
+              {floatingEntry.refusal === 'rejected'
+                ? t('悬浮入口设置未生效，请重试。')
+                : floatingEntry.enabled
+                  ? t('悬浮入口已开启，点击悬浮入口可唤起快问。')
+                  : t('默认关闭；开启后显示桌面悬浮入口，点击可唤起快问。')}
             </span>
           </div>}
           {error && <FormMessage error>{error}</FormMessage>}

@@ -59,6 +59,24 @@ export function settingsNavEscape(open: boolean, key: string): boolean {
   return open && key === 'Escape'
 }
 
+/**
+ * 搜索框的键盘约定：单结果 Enter 直接选中（仍走 onSelect 的未保存守卫）；
+ * 多结果时 ArrowDown / ArrowUp 把焦点移到第一个 / 最后一个可见分区。
+ * 其它按键一律不抢，IME 组合输入由调用方先挡掉。
+ */
+export function settingsSearchKeyAction(key: string, count: number): 'select' | 'first' | 'last' | null {
+  if (key === 'Enter') return count === 1 ? 'select' : null
+  if (count <= 1) return null
+  if (key === 'ArrowDown') return 'first'
+  if (key === 'ArrowUp') return 'last'
+  return null
+}
+
+/** 分区列表里只有第一个可见分区会把 ArrowUp 还给搜索框；其余方向键留给浏览器。 */
+export function settingsItemUpToSearch(key: string, first: boolean): boolean {
+  return key === 'ArrowUp' && first
+}
+
 /** 搜索后的分组：顺序永远是分区表里的顺序，组标题只在组里还有条目时出现。 */
 function settingsNavGroups(sections: readonly SettingsSectionDef[], query: string, label: (key: string) => string) {
   return SETTINGS_GROUPS.map(group => ({
@@ -96,7 +114,15 @@ function SettingsNavItem({ section, active, onSelect }: {
 }) {
   const t = useUiText()
   return <button type="button" className={`ln-settings-item${active ? ' is-active' : ''}`}
-    data-settings-section={section.id} aria-current={active ? 'page' : undefined} onClick={() => onSelect(section.id)}>
+    data-settings-section={section.id} aria-current={active ? 'page' : undefined} onClick={() => onSelect(section.id)}
+    onKeyDown={event => {
+      if (event.nativeEvent.isComposing || event.keyCode === 229) return
+      const panel = event.currentTarget.closest('.ln-settings-panel')
+      const first = panel?.querySelector<HTMLElement>('.ln-settings-item')
+      if (!settingsItemUpToSearch(event.key, first === event.currentTarget)) return
+      event.preventDefault()
+      panel?.querySelector<HTMLElement>('input')?.focus()
+    }}>
     {section.id === 'about' ? <LoomMark/> : <Icon name={section.icon} size={17}/>}<span>{t(section.title)}</span>
     {section.id === 'about' && <Icon name="right" size={14}/>}
   </button>
@@ -180,8 +206,16 @@ export function SettingsSidebar({ sections, current, query, onQuery, onSelect, t
       <label className="ln-settings-search">
         <Icon name="search" size={14}/>
         <input value={query} onKeyDown={event => {
-          if (event.key !== 'Enter' || event.nativeEvent.isComposing || event.keyCode === 229) return
-          if (matches.length === 1) { event.preventDefault(); onSelect(matches[0].id) }
+          if (event.nativeEvent.isComposing || event.keyCode === 229) return
+          const action = settingsSearchKeyAction(event.key, matches.length)
+          if (!action) return
+          if (action === 'select') { event.preventDefault(); onSelect(matches[0].id); return }
+          const panel = event.currentTarget.closest('.ln-settings-panel')
+          const items = panel ? Array.from(panel.querySelectorAll<HTMLElement>('.ln-settings-item')) : []
+          const target = action === 'first' ? items[0] : items.at(-1)
+          if (!target) return
+          event.preventDefault()
+          target.focus()
         }} aria-label={t('搜索设置')} placeholder={t('搜索设置')} onChange={event => onQuery(event.target.value)}/>
       </label>
       {noMatch && <p className="ln-settings-empty" role="status">{t(SETTINGS_SEARCH_EMPTY)}</p>}

@@ -109,6 +109,11 @@ export type AdminConsoleProps = {
 }
 
 type Attempt<T> = { ok: true; value: T } | { ok: false }
+type PolicyRead = {
+  port: AdminConsolePort; ownerId: string; ticket: number
+  value?: AdminSettings | null // undefined：读取中；null：未能确认当前策略。
+  warning: ErrorNotice | null
+}
 type Confirm =
   | { kind: 'gate' }
   | { kind: 'status'; user: AdminUser }
@@ -136,9 +141,8 @@ function inviteUrl(token: string): string {
 export function AdminConsole({ port, onMailDraftChange, onSwitch }: AdminConsoleProps) {
   const t = useUiText()
   const [tab, setTab] = useState<Tab>('成员')
-  const [settingsFailed, setSettingsFailed] = useState(false)
-  const [retry, setRetry] = useState(0)
-  const [settings, setSettings] = useState<AdminSettings | null>(null)
+  const [policy, setPolicy] = useState<PolicyRead | null>(null)
+  const policyTicket = useRef(0)
   const [invites, setInvites] = useState<AdminInvite[] | null>(null)
   const [users, setUsers] = useState<AdminUser[] | null>(null)
   const [globalAudit, setGlobalAudit] = useState<AdminAuditEntry[] | null>(null)
@@ -160,20 +164,28 @@ export function AdminConsole({ port, onMailDraftChange, onSwitch }: AdminConsole
   const alive = useRef(true)
   // 只有最新一次读取能落回 state；写入成功推进 epoch，把它们之前发出的响应整条作废。
   const ticket = useRef(0)
-  // 写入互斥：一次只发一条 Host 写入，写的时候也不再发新的读取。
+  // 写入互斥：登录策略写入报错时，锁内只回查策略，不重发写入。
   const acting = useRef(false)
 
-  const owner = ownerAdminPort(port) !== undefined
+  const ownerId = ownerAdminPort(port)?.viewer.userId
+  const owner = ownerId !== undefined
+  const currentPolicy = policy?.port === port && policy.ownerId === ownerId ? policy : null
+  const readSettings = useCallback(async (warning: ErrorNotice | null = null) => {
+    if (!ownerId || !port.settings) return
+    const pending = { port, ownerId, ticket: ++policyTicket.current, warning }
+    setPolicy(pending)
+    let value: AdminSettings | null
+    try {
+      const next = await port.settings()
+      value = typeof next?.allowMemberLogin === 'boolean' ? next : null
+    } catch { value = null }
+    if (pending.ticket === policyTicket.current) setPolicy({ ...pending, value })
+  }, [ownerId, port])
 
   useEffect(() => {
-    if (!owner || !port.settings) return
-    let current = true
-    setSettingsFailed(false)
-    void port.settings().then(next => {
-      if (current) setSettings(next)
-    }).catch(() => { if (current) setSettingsFailed(true) })
-    return () => { current = false }
-  }, [owner, port, retry])
+    void readSettings()
+    return () => { policyTicket.current++ }
+  }, [readSettings])
 
   const read = useCallback(async () => {
     if (acting.current || !owner) return
@@ -218,8 +230,8 @@ export function AdminConsole({ port, onMailDraftChange, onSwitch }: AdminConsole
     })
   }
 
-  /** 一次写入：失败只报失败，成功由调用方决定要不要重读。`ok:false` 与“真的返回了 null”可区分。 */
-  const perform = useCallback(async <T,>(label: string, action: () => Promise<T>, fallback: string): Promise<Attempt<T>> => {
+  /** 同步锁覆盖失败后的核对；被锁拦下的操作没有发出请求，也不触发核对。 */
+  const perform = useCallback(async <T,>(label: string, action: () => Promise<T>, failure: string | ((cause: unknown) => Promise<void>)): Promise<Attempt<T>> => {
     if (acting.current) return { ok: false }
     acting.current = true
     setWriting(label); setActionError(null); setActionNotice('')
@@ -228,7 +240,10 @@ export function AdminConsole({ port, onMailDraftChange, onSwitch }: AdminConsole
       if (alive.current) ticket.current++
       return { ok: true, value }
     } catch (cause) {
-      if (alive.current) setActionError(errorNotice(cause, fallback))
+      if (alive.current) {
+        if (typeof failure === 'string') setActionError(errorNotice(cause, failure))
+        else await failure(cause)
+      }
       return { ok: false }
     } finally {
       acting.current = false
@@ -242,6 +257,26 @@ export function AdminConsole({ port, onMailDraftChange, onSwitch }: AdminConsole
     await read()
     return true
   }, [perform, read])
+
+  const savePolicy = async (allowMemberLogin: boolean): Promise<void> => {
+    if (!currentPolicy?.value || !port.settings || !port.saveSettings) return
+    const current = () => alive.current && currentPolicy.ticket === policyTicket.current && ownerAdminPort(port)?.viewer.userId === ownerId
+    if (!current()) return
+    const result = await perform('settings', () => port.saveSettings!({ allowMemberLogin }), async cause => {
+      if (!current()) return
+      // Host 先持久化，再审计和撤销会话。回读只能核对登录策略，不能证明会话已撤销。
+      const code = cause && typeof cause === 'object' && 'code' in cause ? cause.code : undefined
+      let text = '保存结果尚未确认，请核对当前登录策略。'
+      if (code === 'session_revocation_failed') text = '登录策略已保存，但成员会话撤销未完成。'
+      else if (code === 'audit_unavailable') text = allowMemberLogin
+        ? '登录策略已保存，但审计记录未完成。'
+        : '登录策略已保存，但审计记录未完成，成员会话可能仍有效。'
+      await readSettings({ ...errorNotice(cause, text), text })
+    })
+    if (!result.ok || !current()) return
+    setPolicy({ ...currentPolicy, value: result.value, warning: null })
+    void read()
+  }
 
   const copy = async (value: string): Promise<void> => {
     setCopied(await writeClipboardText(value) ? 'done' : 'failed')
@@ -277,22 +312,28 @@ export function AdminConsole({ port, onMailDraftChange, onSwitch }: AdminConsole
   }
 
   if (!owner) return null
-  const enabled = settings?.allowMemberLogin
+  const showError = (notice?: ErrorNotice | null) => notice && <>
+    <FormMessage error>{t(notice.text)}</FormMessage>
+    {notice.diagnostic && <details><summary>{t('诊断详情')}</summary><pre>{notice.diagnostic}</pre></details>}
+  </>
+  const settingsFailed = currentPolicy?.value === null
+  const enabled = currentPolicy?.value?.allowMemberLogin
   const destructive = confirm?.kind === 'delete' || confirm?.kind === 'invite'
     || (confirm?.kind === 'status' && confirm.user.status === 'active') || (confirm?.kind === 'gate' && enabled)
   return <div className="ln-admin">
     <section className="ln-settings-rows ln-settings-inset ln-admin-panel ln-admin-hero">
       <div>
         <h3><i className="ln-admin-dot" data-on={enabled === true}/>{t('允许成员登录')}</h3>
-        <small>{!port.settings ? t('暂时无法查看登录设置') : settingsFailed ? t('无法加载登录设置') : enabled === undefined ? t('正在加载登录设置…')
+        <small>{!port.settings ? t('暂时无法查看登录设置') : settingsFailed ? t('当前登录策略尚未确认，请重新读取。') : enabled === undefined ? t('正在加载登录设置…')
           : enabled ? t('受邀成员可以登录') : t('仅管理员可以登录')}</small>
       </div>
       {settingsFailed
-        ? <button type="button" className="ln-action" onClick={() => setRetry(value => value + 1)}>{t('重新读取')}</button>
+        ? <button type="button" className="ln-action" disabled={writing !== null} onClick={() => { void readSettings(currentPolicy?.warning) }}>{t('重新读取')}</button>
         : <button type="button" role="switch" className="ln-admin-switch ln-toggle" aria-checked={enabled === true}
-          aria-label={t('允许成员登录')} disabled={!port.saveSettings || writing !== null || enabled === undefined}
+          aria-label={t('允许成员登录')} disabled={!port.settings || !port.saveSettings || writing !== null || enabled === undefined}
           onClick={() => { setActionError(null); setConfirm({ kind: 'gate' }) }}><i/></button>}
     </section>
+    {showError(currentPolicy?.warning)}
     <div className="ln-admin-tabs ln-segment-tabs" role="tablist" aria-label={t('多用户管理')}>
       {tabs.map(item => <button type="button" role="tab" key={item} aria-selected={tab === item}
         disabled={writing !== null} onClick={() => select(item)}>{t(item)}</button>)}
@@ -456,13 +497,10 @@ export function AdminConsole({ port, onMailDraftChange, onSwitch }: AdminConsole
             description={<>{formatDeviceTime(entry.at)} · {entry.actorUserId}{entry.detail ? ` · ${entry.detail}` : ''}</>}/>)}
     </SettingsSection>}
     {actionNotice && <FormMessage>{t(actionNotice)}</FormMessage>}
-    {actionError && <>
-      <FormMessage error>{t(actionError.text)}</FormMessage>
-      {actionError.diagnostic && <details><summary>{t('诊断详情')}</summary><pre>{actionError.diagnostic}</pre></details>}
-    </>}
+    {showError(actionError)}
     {confirm && <div className="ln-unsaved-notice" role="alertdialog" aria-label={t('确认管理操作')}>
       <span>{confirm.kind === 'gate'
-        ? enabled ? t('关闭后，所有成员会立即退出，管理员不受影响') : t('开启后，受邀成员就能登录')
+        ? enabled ? t('关闭后，成员将无法登录。系统会尝试撤销现有成员会话，管理员不受影响。') : t('开启后，受邀成员就能登录')
         : confirm.kind === 'status'
           ? confirm.user.status === 'active' ? t('停用后，「{0}」将无法登录。数据会保留，之后可以重新启用。', confirm.user.displayName || confirm.user.account) : t('重新启用「{0}」？', confirm.user.displayName || confirm.user.account)
           : confirm.kind === 'reset'
@@ -486,10 +524,7 @@ export function AdminConsole({ port, onMailDraftChange, onSwitch }: AdminConsole
           const current = confirm
           if (!current) return
           setConfirm(null)
-          if (current.kind === 'gate' && port.saveSettings && enabled !== undefined) {
-            void perform('settings', () => port.saveSettings!({ allowMemberLogin: !enabled }), '登录设置未保存，请重试')
-              .then(result => { if (result.ok && alive.current) { setSettings(result.value); void read() } })
-          }
+          if (current.kind === 'gate' && enabled !== undefined) void savePolicy(!enabled)
           else if (current.kind === 'status' && port.setUserStatus) void mutate('status', () => port.setUserStatus!({ userId: current.user.userId, status: current.user.status === 'active' ? 'disabled' : 'active' }), '成员状态未更新，请重试')
           else if (current.kind === 'reset' && port.resetPassword) {
             const input = { userId: current.user.userId, identifier: typed.trim(), password: newPassword }

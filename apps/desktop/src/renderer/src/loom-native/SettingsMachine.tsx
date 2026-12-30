@@ -735,7 +735,10 @@ export function ConnectionsSection({ environment, theme, threadId, onChanged, on
       </button>)}
     </nav>
     {(tab === 'skill' || tab === 'rule' || tab === 'hook') && <CapabilityHubPanel key={tab} kind={tab} client={client} theme={theme} onChanged={onChanged}/>}
-    {tab === 'market' && <PluginMarketplace client={client} theme={theme} onChanged={onChanged} onOpenMcpTab={() => openTab('mcp')}/>}
+    {tab === 'market' && (canManageConnections
+      ? <PluginMarketplace key={environment.desktop ? 'desktop' : environment.admin?.viewer?.userId} client={client} theme={theme}
+          onChanged={onChanged} onOpenMcpTab={() => openTab('mcp')}/>
+      : <p className="ln-native-help" role="status">{t('只有所有者可以浏览和安装市场插件。')}</p>)}
     {tab === 'mcp' && <section aria-label={t('已连接 MCP')}>
       <McpConnections client={client} theme={theme} onChanged={onChanged} onDirty={setMcpDirty}
         canManage={canManageConnections} canProbe={canManageConnections} canAssign={canManageConnections}/>

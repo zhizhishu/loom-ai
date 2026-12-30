@@ -6,7 +6,7 @@ import {
   useMemo,
   useRef,
   useState,
-  type KeyboardEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent
 } from 'react'
 import { useUiText } from '../interface-language'
@@ -54,15 +54,21 @@ import {
  * file stays available as a reference only while the caller passes it for the current
  * scope, and is cleared through the existing PendingAttachments remove control. Nothing is
  * uploaded, written to disk or sent automatically; no Electron desktopCapturer or IPC bridge
- * is used.
+ * is used. A confirmed crop can be enlarged manually for review and explicitly marked as the
+ * single in-session comparison reference (a confirmed File only, never the full frame). The
+ * marked reference and review URL are dropped with the confirmed file, scope change, removal,
+ * external replacement or unmount; nothing is persisted.
  *
  * Interaction reference: rokbot `packages/web-ui/src/components/workspace/SpotlightShell.tsx`
- * (MIT, see LICENSES.md); LOOM keeps its own dialog, state and draft handoff contract.
+ * (MIT, Copyright (c) 2026 rokbot contributors; see LICENSES.md); LOOM keeps its own dialog,
+ * state and draft handoff contract.
  */
 
 type Translate = (chinese: string, ...values: Array<string | number>) => string
 type Phase = 'idle' | 'requesting' | 'preview' | 'encoding'
 type CaptureNotice = CaptureProblem | null
+type ReviewMode = 'current' | 'previous'
+type ActiveReview = { mode: ReviewMode; url: string }
 
 type CapturePointer = {
   clientX: number
@@ -132,9 +138,10 @@ function previewSize(frame: CaptureFrameSize, availableWidth: number): CaptureFr
   }
 }
 
-export function QuickCapture({ onFile, disabled = false, file, scope }: QuickCaptureProps) {
+export function QuickCapture({ onFile, disabled = false, file: confirmedFile, scope }: QuickCaptureProps) {
   const t = useUiText()
   const instructionsId = useId()
+  const reviewTitleId = useId()
   const captureAvailable = availableDisplayCapture() !== null
 
   const [phase, setPhase] = useState<Phase>('idle')
@@ -143,6 +150,12 @@ export function QuickCapture({ onFile, disabled = false, file, scope }: QuickCap
   const [selection, setSelection] = useState<CaptureRect | null>(null)
   const [notice, setNotice] = useState<CaptureNotice>(null)
   const [stageWidth, setStageWidth] = useState(0)
+  // Explicitly marked confirmed crop for manual comparison (at most one, session only).
+  const [comparison, setComparison] = useState<File | null>(null)
+  const [review, setReview] = useState<ActiveReview | null>(null)
+  // Do not show a removed or out-of-scope crop while the parent is clearing its prop.
+  const [withdrawn, setWithdrawn] = useState(false)
+  const file = withdrawn ? null : confirmedFile
   // PendingAttachments owns thumbnail URLs for the lifetime of the file list.
   const attachments = useMemo(() => file ? [file] : [], [file])
 
@@ -151,7 +164,11 @@ export function QuickCapture({ onFile, disabled = false, file, scope }: QuickCap
   const streamRef = useRef<MediaStream | null>(null)
   const generationRef = useRef(0)
   const scopeRef = useRef(scope)
-  const lastFileRef = useRef(file)
+  const lastFileRef = useRef(confirmedFile)
+  const comparisonRef = useRef<File | null>(null)
+  const pendingConfirmRef = useRef<File | null>(null)
+  const reviewUrlRef = useRef<string | null>(null)
+  const captureRoot = useRef<HTMLDivElement>(null)
   const svgRef = useRef<SVGSVGElement | null>(null)
   const stageRef = useRef<HTMLDivElement | null>(null)
   const dragRef = useRef<DragState | null>(null)
@@ -184,8 +201,37 @@ export function QuickCapture({ onFile, disabled = false, file, scope }: QuickCap
     setSelection(null)
   }, [clearPrivate])
 
-  // Dialog close / unmount releases private pixels and any live stream without setState.
-  useLayoutEffect(() => () => { clearPrivate() }, [clearPrivate])
+  const releaseReviewUrl = useCallback(() => {
+    const heldUrl = reviewUrlRef.current
+    reviewUrlRef.current = null
+    if (heldUrl) {
+      try {
+        URL.revokeObjectURL(heldUrl)
+      } catch {
+        // Ignore an already revoked review URL.
+      }
+    }
+  }, [])
+
+  const closeReview = useCallback(() => {
+    releaseReviewUrl()
+    setReview(null)
+  }, [releaseReviewUrl])
+
+  const forgetReviewMemory = useCallback(() => {
+    pendingConfirmRef.current = null
+    comparisonRef.current = null
+    setComparison(null)
+    closeReview()
+  }, [closeReview])
+
+  // Dialog close / unmount releases private pixels, review URL and any live stream without setState.
+  useLayoutEffect(() => () => {
+    clearPrivate()
+    releaseReviewUrl()
+    comparisonRef.current = null
+    pendingConfirmRef.current = null
+  }, [clearPrivate, releaseReviewUrl])
 
   // Account, assistant or dialog scope change: invalidate in-flight picker/stream/crop results
   // before paint, release the unconfirmed preview, and clear a confirmed file still bound to
@@ -194,25 +240,58 @@ export function QuickCapture({ onFile, disabled = false, file, scope }: QuickCap
     if (Object.is(scopeRef.current, scope)) return
     scopeRef.current = scope
     releasePreview()
+    forgetReviewMemory()
     setPhase('idle')
     setNotice(null)
-    if (file && file === lastFileRef.current) onFile(null)
-  }, [scope, file, onFile, releasePreview])
+    if (file && file === lastFileRef.current) {
+      setWithdrawn(true)
+      onFile(null)
+    }
+  }, [scope, file, onFile, releasePreview, forgetReviewMemory])
 
-  // Disabled (busy/closed) releases only the unconfirmed preview. A confirmed draft stays.
+  // Disabled (busy/closed) releases the unconfirmed preview and closes any review.
+  // A confirmed draft (and its explicit comparison mark) stays.
   useLayoutEffect(() => {
     if (!disabled) return
     releasePreview()
+    closeReview()
     setPhase('idle')
     setNotice(null)
-  }, [disabled, releasePreview])
+  }, [disabled, releasePreview, closeReview])
 
   useLayoutEffect(() => {
-    if (lastFileRef.current === file) return
-    lastFileRef.current = file
+    if (lastFileRef.current === confirmedFile) return
+    const previous = lastFileRef.current
+    lastFileRef.current = confirmedFile
+    setWithdrawn(false)
+    const confirmedByUs = confirmedFile !== null && pendingConfirmRef.current === confirmedFile
+    pendingConfirmRef.current = null
     releasePreview()
+    closeReview()
     setPhase('idle')
-  }, [file, releasePreview])
+    // Keep a mark only when this component just confirmed the next crop and the marked
+    // File was the immediately previous confirmed one (at most one previous reference).
+    // Removal, withdrawal, assistant/file replacement or an external clear forgets it.
+    if (!confirmedByUs || comparisonRef.current !== previous) {
+      comparisonRef.current = null
+      setComparison(null)
+    }
+  }, [confirmedFile, releasePreview, closeReview])
+
+  // Clicking the picture can leave focus on body. Keep Escape local to this review or that fallback.
+  useEffect(() => {
+    if (!review || disabled) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.key !== 'Escape' || event.isComposing || event.keyCode === 229) return
+      const target = event.target
+      if (target !== document && target !== document.body && !(target instanceof Node && captureRoot.current?.contains(target))) return
+      event.preventDefault()
+      event.stopPropagation()
+      closeReview()
+    }
+    document.addEventListener('keydown', onKeyDown, true)
+    return () => document.removeEventListener('keydown', onKeyDown, true)
+  }, [review, disabled, closeReview])
 
   useEffect(() => {
     const stage = stageRef.current
@@ -251,6 +330,7 @@ export function QuickCapture({ onFile, disabled = false, file, scope }: QuickCap
       setNotice('unsupported')
       return
     }
+    closeReview()
     releasePreview()
     setNotice(null)
     setPhase('requesting')
@@ -340,6 +420,7 @@ export function QuickCapture({ onFile, disabled = false, file, scope }: QuickCap
       const nextFile = await cropFrameToFile(currentFrame, selection)
       // Scope/disabled/file changes and unmount bump the generation; a late crop cannot cross.
       if (generation !== generationRef.current) return
+      pendingConfirmRef.current = file && comparisonRef.current === file ? nextFile : null
       releasePreview()
       setPhase('idle')
       onFile(nextFile)
@@ -427,7 +508,7 @@ export function QuickCapture({ onFile, disabled = false, file, scope }: QuickCap
     }
   }
 
-  const handleSelectionKeyDown = (event: KeyboardEvent<SVGSVGElement>) => {
+  const handleSelectionKeyDown = (event: ReactKeyboardEvent<SVGSVGElement>) => {
     if (disabled || phase !== 'preview' || !frame || !selection) return
     const native = event.nativeEvent
     if (native.isComposing || native.keyCode === 229) return
@@ -441,7 +522,36 @@ export function QuickCapture({ onFile, disabled = false, file, scope }: QuickCap
       : current)
   }
 
+  const toggleComparison = () => {
+    if (disabled || !file) return
+    if (comparisonRef.current === file) { forgetReviewMemory(); return }
+    closeReview()
+    comparisonRef.current = file
+    setComparison(file)
+  }
+
+  const openReview = (mode: ReviewMode) => {
+    if (disabled || !file) return
+    const target = mode === 'current' ? file : comparisonRef.current
+    if (!target || (mode === 'previous' && target === file)) return
+    closeReview()
+    if (typeof URL.createObjectURL !== 'function') return
+    let url: string
+    try {
+      url = URL.createObjectURL(target)
+    } catch {
+      return
+    }
+    reviewUrlRef.current = url
+    setReview({ mode, url })
+  }
+
+  const clearComparison = () => {
+    if (!disabled) forgetReviewMemory()
+  }
+
   const noticeView = describeCaptureNotice(notice, t)
+  const reviewTarget = review ? (review.mode === 'current' ? file : comparison) : null
   const display = frame ? previewSize(frame, stageWidth) : null
   const safeSelection = frame && selection ? clampSelection(selection, frame) : null
   const exported = frame && safeSelection ? exportSelection(safeSelection, frame) : null
@@ -483,12 +593,33 @@ export function QuickCapture({ onFile, disabled = false, file, scope }: QuickCap
       ]
     : []
 
-  return <div data-testid="quick-capture">
+  return <div ref={captureRoot} data-testid="quick-capture">
     {file && <div data-testid="quick-capture-confirmed">
       <p className="ln-computer-target-hint" data-testid="quick-capture-keep-hint">
         {t('仅使用这张已确认的截图。移除附件即可清除，交给助手时只加入新对话草稿。')}
       </p>
-      <PendingAttachments files={attachments} onRemove={() => { if (!disabled) onFile(null) }}/>
+      <PendingAttachments files={attachments} onRemove={() => {
+        if (disabled) return
+        setWithdrawn(true)
+        forgetReviewMemory()
+        releasePreview()
+        setPhase('idle')
+        onFile(null)
+      }}/>
+    </div>}
+    {file && phase === 'idle' && <div className="ln-form-actions" data-testid="quick-capture-review-controls">
+      <button type="button" className="ln-action" data-testid="quick-capture-open-review"
+        disabled={disabled} aria-pressed={review?.mode === 'current'} onClick={() => openReview('current')}>{t('看大图复核')}</button>
+      <button type="button" className="ln-action" data-testid="quick-capture-toggle-comparison"
+        disabled={disabled} aria-pressed={comparison === file} onClick={toggleComparison}>
+        {comparison === file ? t('取消对照标记') : t('标记为对照图')}
+      </button>
+      {comparison && comparison !== file && <>
+        <button type="button" className="ln-action" data-testid="quick-capture-open-previous"
+          disabled={disabled} aria-pressed={review?.mode === 'previous'} onClick={() => openReview('previous')}>{t('看上次确认图')}</button>
+        <button type="button" className="ln-action" data-testid="quick-capture-forget-previous"
+          disabled={disabled} onClick={clearComparison}>{t('清除对照图')}</button>
+      </>}
     </div>}
     {frame && previewUrl && safeSelection && display
       ? <section aria-label={t('框选屏幕区域')} data-testid="quick-capture-preview-section">
@@ -563,5 +694,18 @@ export function QuickCapture({ onFile, disabled = false, file, scope }: QuickCap
             </p>
           : null}
     {noticeView && <FormMessage error={noticeView.error}>{noticeView.text}</FormMessage>}
+    {review && reviewTarget && !disabled && <section role="dialog" aria-labelledby={reviewTitleId}
+      data-testid="quick-capture-review-dialog">
+      <div className="ln-computer-picture">
+        <img data-testid="quick-capture-review-image" src={review.url} alt={t('已确认截图：{0}', reviewTarget.name)}/>
+      </div>
+      <p id={reviewTitleId} className="ln-computer-target-hint">{reviewTarget.name}</p>
+      <div className="ln-form-actions">
+        <button type="button" className="ln-action" autoFocus
+          data-testid="quick-capture-review-close" aria-label={t('关闭图片预览')} onClick={closeReview}>
+          <Icon name="close" size={14}/>{t('关闭图片预览')}
+        </button>
+      </div>
+    </section>}
   </div>
 }

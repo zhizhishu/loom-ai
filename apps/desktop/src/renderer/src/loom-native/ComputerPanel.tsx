@@ -101,7 +101,7 @@ export function createComputerFramePump(options: {
  * commit 018a2183). No background-input mode is offered because the Host protocol
  * publishes no such capability; agent input shares the physical gate and is refused
  * while a person holds takeover. */
-export function ComputerPanel({ port, client, agent = null, theme = 'day', scopes, retryDiscovery, openSettings, onAvailabilityChange, allowModeChange }: { allowModeChange?: boolean; port?: ComputerPort; client?: ThreadClient; agent?: AgentProfile | null; theme?: 'day' | 'night'; scopes?: readonly ComputerShareScope[]; retryDiscovery?: () => void | Promise<void>; openSettings?: () => void; onAvailabilityChange?: (ready: boolean) => void }) {
+export function ComputerPanel({ port, client, agent = null, theme = 'day', scopes, retryDiscovery, openSettings, onAvailabilityChange, onSessionActiveChange, allowModeChange }: { allowModeChange?: boolean; port?: ComputerPort; client?: ThreadClient; agent?: AgentProfile | null; theme?: 'day' | 'night'; scopes?: readonly ComputerShareScope[]; retryDiscovery?: () => void | Promise<void>; openSettings?: () => void; onAvailabilityChange?: (ready: boolean) => void; onSessionActiveChange?: (active: boolean) => void }) {
   const [status, setStatus] = useState<ComputerStatus | null>(null)
   const [view, setView] = useState<ComputerView | null>(null)
   const [control, setControl] = useState<ComputerControl | null>(null)
@@ -177,6 +177,10 @@ export function ComputerPanel({ port, client, agent = null, theme = 'day', scope
     return () => { statusRead.current++ }
   }, [refreshStatus])
   useEffect(() => { if (status || statusCheckFailed) onAvailabilityChange?.(!statusCheckFailed && status?.ready === true) }, [status, statusCheckFailed, onAvailabilityChange])
+  // Visibility only: the workspace can warn before a target switch while a view or
+  // takeover lease is live. This never acquires, releases or revokes anything itself.
+  useEffect(() => { onSessionActiveChange?.(!!view || !!control) }, [view, control, onSessionActiveChange])
+  useEffect(() => () => { onSessionActiveChange?.(false) }, [onSessionActiveChange])
   useEffect(() => {
     const leave = () => { if (document.visibilityState === 'hidden') void stop(false) }
     const unload = () => { void stop(false) }

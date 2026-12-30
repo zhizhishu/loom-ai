@@ -33,7 +33,13 @@ const guardedCountsOutside = (cardCode) => {
 
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
-function fakeBridge({ startResult = true, updateResult = true, startGate = null } = {}) {
+function gate() {
+  let release;
+  const wait = new Promise((resolve) => { release = resolve; });
+  return { wait, release };
+}
+
+function fakeBridge({ startResult = true, updateResult = true, startGate = null, updateGate = null } = {}) {
   const calls = [];
   const bridge = {
     async start(active, pending, verifiedAt) {
@@ -43,6 +49,7 @@ function fakeBridge({ startResult = true, updateResult = true, startGate = null 
     },
     async update(active, pending, verifiedAt) {
       calls.push({ op: 'update', active, pending, verifiedAt });
+      if (updateGate) await updateGate;
       return updateResult;
     },
     async stop() {
@@ -107,6 +114,8 @@ test('counts are verified integers only and never carry titles or content', () =
   const badCount = verifiedSummary(1, 0);
   badCount.active[0].activeCount = 1.5;
   assert.equal(verifiedLiveCounts(badCount), null);
+  assert.equal(verifiedLiveCounts({ ...verifiedSummary(1, 1), total: 0 }), null);
+  assert.equal(verifiedLiveCounts({ ...verifiedSummary(1, 1), pending: new Array(1) }), null);
 });
 
 test('off by default, unavailable without a native bridge, and enable never starts unverified', async () => {
@@ -627,6 +636,288 @@ test('native sources: counts-only attributes, no push, no storage, no network', 
     assert.doesNotMatch(source, /pushType: \.token|UIBackgroundModes|BGTask/, name);
     assert.doesNotMatch(source, /threadId|payload|prompt|bearer/i, name);
   }
+});
+
+test('scan start time bounds verification and expired counts are never published', async () => {
+  const h = harness();
+  await h.bind();
+  // A scan that started before the window and finished later is expired, not fresh.
+  h.advance(60_001);
+  h.apply(verifiedSummary(1, 1), { verifiedAt: h.now() - LIVE_STALE_MS - 1 });
+  assert.equal(h.controller.getState().error, 'stale');
+  assert.equal(await h.controller.enable(), false);
+  assert.deepEqual(h.calls, []);
+
+  // A fresh start time inside the window is accepted and forwarded unchanged.
+  const verifiedAt = h.now() - 5_000;
+  h.apply(verifiedSummary(1, 0), { verifiedAt });
+  assert.equal(await h.controller.enable(), true);
+  assert.deepEqual(h.calls.at(-1), { op: 'start', active: 1, pending: 0, verifiedAt });
+
+  // An update whose verification crossed the window stops instead of publishing.
+  h.advance(LIVE_STALE_MS);
+  h.apply(verifiedSummary(2, 0), { verifiedAt: h.now() - LIVE_STALE_MS });
+  await flush();
+  assert.equal(h.controller.getState().enabled, false);
+  assert.equal(h.controller.getState().active, null);
+  assert.equal(h.controller.getState().error, 'stale');
+  assert.equal(h.calls.filter((call) => call.op === 'update').length, 0);
+  assert.equal(h.calls.at(-1).op, 'stop');
+});
+
+test('invalid clocks and disconnected snapshots never become fresh on reconnect', async () => {
+  const h = harness();
+  await h.bind();
+  for (const verifiedAt of [null, 0, -1, NaN, Infinity, '1', h.now() - 0.5, h.now() + 1]) {
+    h.apply(verifiedSummary(1, 0), { verifiedAt });
+    assert.equal(await h.controller.enable(), false);
+  }
+  assert.deepEqual(h.calls, []);
+  await h.controller.setSession(7, false);
+  h.apply(verifiedSummary(1, 1));
+  await h.controller.setSession(7, true);
+  assert.equal(await h.controller.enable(), false);
+  assert.deepEqual(h.calls, [{ op: 'stop' }]);
+});
+
+test('the expiry boundary disarms once on return, even before another scan finishes', async () => {
+  const h = harness();
+  await h.bind();
+  h.apply(verifiedSummary(2, 1));
+  await h.controller.enable();
+  h.advance(LIVE_STALE_MS - 1);
+  assert.equal(h.controller.getState().enabled, true);
+  h.advance(1);
+  h.controller.invalidateSnapshot();
+  assert.equal(h.controller.getState().error, 'stale');
+  assert.equal(h.controller.getState().active, null);
+  assert.equal(h.controller.getState().expiresAt, null);
+  h.apply(verifiedSummary(3, 0));
+  await flush();
+  assert.equal(h.controller.getState().enabled, false);
+  assert.deepEqual(h.calls.map(({ op }) => op), ['start', 'stop']);
+});
+
+test('a start or update completing at its deadline cannot publish expired counts', async () => {
+  for (const operation of ['start', 'update']) {
+    const blocked = gate();
+    const h = harness({ [`${operation}Gate`]: blocked.wait });
+    await h.bind();
+    const published = [];
+    h.controller.subscribe((state) => { if (state.enabled) published.push(state.active); });
+    h.apply(verifiedSummary(1, 0));
+    const started = h.controller.enable();
+    if (operation === 'update') {
+      assert.equal(await started, true);
+      h.advance(1_000);
+      h.apply(verifiedSummary(2, 1));
+    }
+    await flush();
+    assert.equal(h.calls.at(-1).op, operation);
+    h.advance(LIVE_STALE_MS);
+    blocked.release();
+    assert.equal(await started, operation === 'update');
+    await flush();
+    assert.deepEqual(published, operation === 'start' ? [] : [1]);
+    assert.equal(h.controller.getState().error, 'stale');
+    assert.equal(h.controller.getState().enabled, false);
+    assert.equal(h.calls.filter(({ op }) => op === 'stop').length, 1);
+  }
+});
+
+test('a superseded start can publish only after the newer counts are acknowledged', async () => {
+  for (const updateResult of [true, false]) {
+    const start = gate();
+    const update = gate();
+    const h = harness({ startGate: start.wait, updateGate: update.wait, updateResult });
+    await h.bind();
+    const published = [];
+    h.controller.subscribe((state) => { if (state.enabled) published.push(state.active); });
+    h.apply(verifiedSummary(1, 0));
+    const pending = h.controller.enable();
+    await flush();
+    h.advance(10_000);
+    const verifiedAt = h.now();
+    h.apply(verifiedSummary(2, 1));
+    h.advance(LIVE_STALE_MS - 10_000);
+    start.release();
+    await flush();
+    assert.deepEqual(h.calls.at(-1), { op: 'update', active: 2, pending: 1, verifiedAt });
+    assert.equal(h.controller.getState().phase, 'starting');
+    assert.deepEqual(published, []);
+    update.release();
+    assert.equal(await pending, updateResult);
+    await flush();
+    assert.deepEqual(published, updateResult ? [2] : []);
+    assert.deepEqual(h.calls.map(({ op }) => op), updateResult ? ['start', 'update'] : ['start', 'update', 'stop']);
+  }
+});
+
+test('refresh invalidation fences both queued updates and late acknowledgements', async () => {
+  const update = gate();
+  const h = harness({ updateGate: update.wait });
+  await h.bind();
+  h.apply(verifiedSummary(1, 0));
+  await h.controller.enable();
+  h.advance(1_000);
+  h.apply(verifiedSummary(2, 0));
+  await flush();
+  h.apply(verifiedSummary(3, 0));
+  h.controller.invalidateSnapshot();
+  update.release();
+  await flush();
+  assert.equal(h.controller.getState().active, 1);
+  assert.deepEqual(h.calls.map(({ op }) => op), ['start', 'update']);
+  h.advance(1_000);
+  h.apply(verifiedSummary(4, 0));
+  h.apply(verifiedSummary(5, 0), { verifiedAt: h.now() - 1 });
+  await flush();
+  assert.equal(h.controller.getState().active, 4);
+  assert.deepEqual(h.calls.map(({ active }) => active), [1, 2, 4]);
+});
+
+test('a late older snapshot cannot re-arm after disable, invalid, null or expiry', async () => {
+  // Disable drops the snapshot; an older scan still inside the 60s window must not
+  // repopulate the snapshot an explicit enable would start from.
+  const disabled = harness();
+  await disabled.bind();
+  disabled.apply(verifiedSummary(2, 1));
+  const beforeDisable = disabled.now() - 1;
+  await disabled.controller.enable();
+  await disabled.controller.disable();
+  disabled.apply(verifiedSummary(9, 9), { verifiedAt: beforeDisable });
+  assert.equal(await disabled.controller.enable(), false);
+  assert.deepEqual(disabled.calls.map(({ op }) => op), ['start', 'stop']);
+
+  // A newer invalid or null scan clears the snapshot and disarms; a still-fresh scan
+  // from before it must not re-arm the controller.
+  for (const summary of [
+    null,
+    summarizeActivity([{ id: 't1', title: 'x' }], [
+      { threadId: 't1', pendingApprovals: 0, activeRuns: null },
+    ]),
+  ]) {
+    const h = harness();
+    await h.bind();
+    h.apply(verifiedSummary(2, 1));
+    const older = h.now() - 1;
+    await h.controller.enable();
+    h.advance(1_000);
+    h.apply(summary, { verifiedAt: h.now() });
+    await flush();
+    assert.equal(h.controller.getState().enabled, false);
+    h.apply(verifiedSummary(9, 9), { verifiedAt: older });
+    assert.equal(await h.controller.enable(), false);
+    assert.equal(h.controller.getState().enabled, false);
+    assert.equal(h.calls.filter(({ op }) => op === 'start').length, 1);
+  }
+
+  // An invalid/null or expired snapshot is never ignored as an "older" snapshot,
+  // even when its timestamp is earlier than the fresh floor: it must disarm, and a
+  // late older valid snapshot must not re-arm afterwards.
+  for (const mode of ['invalid', 'null', 'expired']) {
+    const h = harness();
+    await h.bind();
+    if (mode === 'expired') h.advance(50_000);
+    h.apply(verifiedSummary(2, 1));
+    await h.controller.enable();
+    h.advance(mode === 'expired' ? 20_000 : 0);
+    const earlier = h.now() - (mode === 'expired' ? 60_000 : 1_000);
+    const summary =
+      mode === 'invalid'
+        ? summarizeActivity([{ id: 't1', title: 'x' }], [
+            { threadId: 't1', pendingApprovals: 0, activeRuns: null },
+          ])
+        : mode === 'null'
+          ? null
+          : verifiedSummary(1, 1);
+    h.apply(summary, { verifiedAt: earlier });
+    await flush();
+    assert.equal(h.controller.getState().enabled, false);
+    assert.equal(h.controller.getState().error, mode === 'expired' ? 'stale' : 'unverified');
+    const late = mode === 'expired' ? h.now() - 30_000 : earlier - 1_000;
+    h.apply(verifiedSummary(9, 9), { verifiedAt: late });
+    assert.equal(await h.controller.enable(), false);
+    assert.equal(h.calls.filter(({ op }) => op === 'start').length, 1);
+  }
+
+  // Expiry retires an on card whose latest verified count was newer; a still-fresh
+  // scan from before that newer count cannot re-arm after the stop.
+  const update = gate();
+  const expired = harness({ updateGate: update.wait });
+  await expired.bind();
+  expired.apply(verifiedSummary(1, 0));
+  await expired.controller.enable();
+  expired.advance(50_000);
+  expired.apply(verifiedSummary(2, 1));
+  await flush();
+  const older = expired.now() - 10_000;
+  expired.advance(10_000);
+  expired.controller.getState();
+  update.release();
+  await flush();
+  expired.apply(verifiedSummary(9, 9), { verifiedAt: older });
+  assert.equal(await expired.controller.enable(), false);
+  assert.equal(expired.controller.getState().enabled, false);
+  assert.equal(expired.calls.at(-1).op, 'stop');
+
+  // A fresh update in the same millisecond as the newest verified count still runs.
+  const sameMs = harness();
+  await sameMs.bind();
+  sameMs.apply(verifiedSummary(1, 0));
+  await sameMs.controller.enable();
+  sameMs.apply(verifiedSummary(2, 1));
+  await flush();
+  assert.deepEqual(sameMs.calls.at(-1), { op: 'update', active: 2, pending: 1, verifiedAt: sameMs.now() });
+  assert.equal(sameMs.controller.getState().active, 2);
+
+  // The timestamp floor is per generation: a new generation may verify an earlier
+  // clock without inheriting the previous generation's newest timestamp.
+  const nextGen = harness();
+  await nextGen.bind(7);
+  nextGen.advance(5_000);
+  nextGen.apply(verifiedSummary(2, 1), { verifiedAt: nextGen.now() });
+  await nextGen.controller.setSession(8, true);
+  nextGen.apply(verifiedSummary(1, 0), { generation: 8, verifiedAt: nextGen.now() - 1_000 });
+  assert.equal(await nextGen.controller.enable(), true);
+  assert.equal(nextGen.controller.getState().active, 1);
+});
+
+test('foreground return reuses the existing refresh, dedupes and cleans up on unmount', () => {
+  const source = read('app/index.tsx');
+  assert.match(source, /AppState\.addEventListener\('change', \(next: AppStateStatus\) => \{/);
+  assert.match(source, /if \(next !== 'active' \|\| wasActive\) return/);
+  assert.match(source, /if \(connectionRef\.current !== 'live' \|\| loadInFlightRef\.current\) return/);
+  assert.match(source, /void loadRef\.current\('refresh'\)/);
+  assert.match(source, /return \(\) => subscription\.remove\(\)/);
+  const scan = source.slice(source.indexOf('const scanActivity = useCallback('), source.indexOf('const load = useCallback('));
+  // The entire list and serial scan share one deadline; an old list cannot be re-stamped.
+  assert.match(source, /const verifiedAt = Date\.now\(\)\s*const raw = await client\.listThreads\(\{\}\)/);
+  assert.match(source, /scanActivity\(read\.value\.threads, \+\+scanTokenRef\.current, verifiedAt\)/);
+  assert.doesNotMatch(scan, /Date\.now\(\)/);
+  assert.match(scan, /summary: s,\s*verifiedAt/);
+  assert.match(source, /if \(!liveState\.available\) return/);
+  assert.match(source, /foregroundPendingRef\.current = true/);
+  assert.match(source, /if \(connection === 'live'\) return\s*linkEpochRef\.current \+= 1/);
+  assert.match(source, /connectionRef\.current === 'live' && linkEpoch === linkEpochRef\.current\) \{\s*void scanActivity/);
+  assert.match(source, /connection === 'live' && foregroundPendingRef\.current && !loadInFlightRef\.current/);
+  assert.match(source, /!startedLive \|\| Date\.now\(\) - verifiedAt >= LIVE_STALE_MS/);
+  assert.match(source, /if \(loadInFlightRef\.current\) liveRef\.current\.invalidateSnapshot\(\)/);
+});
+
+test('live card speaks plain bilingual status and keeps expiry behind the guard', () => {
+  const card = read('ios-widgets/LoomLiveCard.swift');
+  const bridge = read('ios-intents/LoomLiveBridge.swift');
+  assert.match(card, /Waiting for approval · 等待审批/);
+  assert.match(card, /Running · 运行中/);
+  assert.match(card, /Idle · 空闲/);
+  assert.match(card, /Expired — open LOOM and refresh\. · 需刷新/);
+  assert.equal((card.match(/\.widgetURL\(LoomWidgetLink\.open\)/g) ?? []).length, 2);
+  assert.match(bridge, /guard Date\(\) < input\.expiresAt else \{ throw LoomLiveFailure\.input \}/);
+  assert.match(bridge, /guard Date\(\) < input\.expiresAt else \{ return false \}/);
+  assert.match(bridge, /verifiedAt <= now, verifiedAt > now\.addingTimeInterval\(-staleInterval\)/);
+  assert.match(bridge, /await endAll\(\)[\s\S]*?guard Date\(\) < input\.expiresAt[\s\S]*?Activity<LoomCounts>\.request/);
+  assert.match(bridge, /await extra\.end[\s\S]*?guard Date\(\) < input\.expiresAt, ActivityAuthorizationInfo\(\)\.areActivitiesEnabled[\s\S]*?await current\.update/);
 });
 
 test('package and test config are untouched by this optional feature', () => {

@@ -8,7 +8,7 @@ import { BuiltinComputerPanel } from './BuiltinComputerPanel'
 import { ComputerWorkspace } from './ComputerWorkspace'
 import { ThreadClientProvider } from '../camp-client'
 import { uiAttribute } from '../interface-language'
-import type { BuiltinComputerPort, BuiltinComputerStatus, ComputerAgentPort, HostWorkbench } from './host-services'
+import type { BuiltinComputerPort, BuiltinComputerStatus, ComputerAgentPort, ComputerPort, HostWorkbench } from './host-services'
 
 ;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT:boolean }).IS_REACT_ACT_ENVIRONMENT = true
 const stopped: BuiltinComputerStatus = {
@@ -22,7 +22,7 @@ afterEach(()=>{ act(()=>root?.unmount()); element?.remove(); root = undefined; v
 
 function adapter() {
   const socket = { readyState:1, send:vi.fn(), close:vi.fn(), onmessage:null as ((e:{data:ArrayBuffer})=>void)|null }
-  const port = { status:vi.fn(async()=>stopped), start:vi.fn(async()=>running), stop:vi.fn(async()=>stopped),
+  const port = { status:vi.fn(async()=>stopped), start:vi.fn(async():Promise<BuiltinComputerStatus>=>running), stop:vi.fn(async()=>stopped),
     connect:vi.fn(async()=>socket as unknown as WebSocket) } satisfies BuiltinComputerPort
   return { port, socket }
 }
@@ -212,5 +212,278 @@ describe('built-in desktop and inspector',()=>{
     expect(css).toMatch(/\.ln-computer-screen canvas\{[^}]+object-fit:contain/)
     expect(native).toMatch(/\.ln-inspector\{[^}]*overflow:hidden/)
     expect(native).toMatch(/\.ln-inspector-scroll\{[^}]*min-width:0;[^}]*overflow-x:hidden;overflow-y:auto/)
+  })
+})
+
+describe('cloud-only desktop mode',()=>{
+  const onlineNode = { nodeId:'node-a', displayName:'办公室电脑', status:'online', computerProtocolVersions:[1], os:'linux' }
+  const settle = async()=>{ for(let step=0;step<8;step++) await Promise.resolve() }
+  const hostButton = (label:string) => [...element.querySelectorAll<HTMLButtonElement>('button')].find(b=>b.textContent===uiAttribute(label))
+  const docButton = (label:string) => [...document.querySelectorAll<HTMLButtonElement>('button')].find(b=>b.textContent===uiAttribute(label))
+  const trigger = () => element.querySelector<HTMLButtonElement>('[data-testid="computer-target"]')!
+  const openTarget = async()=>{ await act(async()=>{ trigger().dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true})) }) }
+  const radioLabels = () => [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].map(el=>el.textContent??'')
+  const chooseTarget = async(label:string)=>{ const item=[...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(el=>el.textContent?.includes(label)); if(!item) throw new Error('missing target '+label); await act(async()=>{ item.click() }) }
+  const dialogText = () => document.querySelector('[data-slot="dialog"]')?.textContent??''
+  const renderWorkspace = async(workbench: HostWorkbench) => {
+    const r = mount()
+    await act(async()=>{ r.render(<ComputerWorkspace workbench={workbench} agent={null} theme="day"/>) })
+    await act(async()=>{ await settle() })
+    return r
+  }
+  function nodePort() {
+    const bounds = { x:0, y:0, width:800, height:600 }
+    const status = { configured:true, ready:true, reason:null, device:{ deviceId:'screen-node', platform:'linux', bounds }, view:null, control:null, serverTime:Date.now(), limits:{ maxTextCodepoints:2048, minFrameIntervalMs:200, controlTotalSeconds:300, inputIdleSeconds:60 } }
+    const view = { viewId:'v1', deviceId:'screen-node', platform:'linux', bounds, expiresAt:Date.now()+60_000, serverTime:Date.now() }
+    return { status:vi.fn(async()=>status), startView:vi.fn(async()=>view), frame:vi.fn(()=>new Promise(()=>{})), acquire:vi.fn(), heartbeat:vi.fn(), release:vi.fn(), stop:vi.fn(async()=>({stopped:true})), input:vi.fn(),
+      agents:{ list:vi.fn(async()=>({grants:[],limits:{configured:true,runtimes:['pi'],piEnabled:true,maxGrantSeconds:300}})), approvalsList:vi.fn(async()=>({items:[]})) } } as unknown as ComputerPort
+  }
+
+  it('does not offer the cloud-only choice or auto-start when the cloud desktop is unavailable',async()=>{
+    const { port } = adapter()
+    port.status.mockResolvedValue({ ...stopped, available:false, state:'unavailable' })
+    const member = { capabilities:async()=>({canAccessLocalComputer:false}), builtinComputer:port } as unknown as HostWorkbench
+    const first = mount()
+    await act(async()=>{ first.render(<ComputerWorkspace workbench={member} agent={null} theme="day"/>) })
+    await act(async()=>{ await settle() })
+    expect(port.status).not.toHaveBeenCalled()
+    await act(async()=>{ first.unmount() }); element.remove(); root = undefined
+    const owner = { capabilities:async()=>({canAccessLocalComputer:true}), builtinComputer:port } as unknown as HostWorkbench
+    await renderWorkspace(owner)
+    expect(port.status).toHaveBeenCalled()
+    await openTarget()
+    expect(radioLabels().join(' ')).not.toContain(uiAttribute('仅使用隔离云桌面'))
+    expect(element.textContent).not.toContain(uiAttribute('启动内置云电脑'))
+    expect(port.start).not.toHaveBeenCalled(); expect(port.stop).not.toHaveBeenCalled(); expect(port.connect).not.toHaveBeenCalled()
+  })
+
+  it('enters cloud-only mode only by explicit choice and confirmation, warns of boundaries, and leaves on demand',async()=>{
+    const cloud = adapter()
+    const remote = nodePort()
+    const workbench = { capabilities:async()=>({canAccessLocalComputer:true}), builtinComputer:cloud.port, computerNodes:async()=>[onlineNode], remoteComputer:()=>remote } as unknown as HostWorkbench
+    await renderWorkspace(workbench)
+    expect(trigger().textContent).toContain('办公室电脑')
+    const reads = vi.mocked(cloud.port.status).mock.calls.length
+    expect(reads).toBeGreaterThan(0)
+    expect(cloud.port.start).not.toHaveBeenCalled(); expect(cloud.port.stop).not.toHaveBeenCalled(); expect(cloud.port.connect).not.toHaveBeenCalled()
+    await openTarget()
+    expect(radioLabels().join(' ')).toContain(uiAttribute('仅使用隔离云桌面'))
+    await chooseTarget(uiAttribute('仅使用隔离云桌面'))
+    expect(dialogText()).toContain(uiAttribute('仅影响这个页面的显示目标'))
+    expect(dialogText()).toContain(uiAttribute('不会授予后台操作权限'))
+    expect(dialogText()).toContain(uiAttribute('本机旧助手授权可能仍单独生效'))
+    expect(dialogText()).not.toContain(uiAttribute('当前有正在进行的电脑操作'))
+    await act(async()=>{ docButton('取消')!.click() })
+    expect(document.querySelector('[data-slot="dialog"]')).toBeNull()
+    expect(trigger().textContent).toContain('办公室电脑')
+    expect(element.textContent).not.toContain(uiAttribute('仅云桌面模式：只显示内置隔离云桌面'))
+    expect(cloud.port.start).not.toHaveBeenCalled()
+    await act(async()=>{ hostButton('允许本次查看屏幕')!.click() })
+    await act(async()=>{ await settle() })
+    expect(remote.startView).toHaveBeenCalledWith('screen-node')
+    await openTarget()
+    await chooseTarget(uiAttribute('仅使用隔离云桌面'))
+    expect(dialogText()).toContain(uiAttribute('当前有正在进行的电脑操作'))
+    expect(dialogText()).toContain(uiAttribute('需要时请到对应设备单独停止或撤销'))
+    expect(remote.stop).not.toHaveBeenCalled()
+    await act(async()=>{ docButton('确认进入')!.click() })
+    await act(async()=>{ await settle() })
+    expect(document.querySelector('[data-slot="dialog"]')).toBeNull()
+    expect(remote.stop).toHaveBeenCalledWith('v1')
+    expect(trigger().textContent).toContain(uiAttribute('仅使用隔离云桌面'))
+    expect(element.textContent).toContain(uiAttribute('仅云桌面模式：只显示内置隔离云桌面'))
+    expect(element.textContent).toContain(uiAttribute('启动内置云电脑'))
+    // The panel reused the workspace's availability read instead of stacking a second one.
+    expect(vi.mocked(cloud.port.status).mock.calls.length).toBe(reads)
+    expect(cloud.port.start).not.toHaveBeenCalled(); expect(cloud.port.stop).not.toHaveBeenCalled(); expect(cloud.port.connect).not.toHaveBeenCalled()
+    await act(async()=>{ hostButton('退出仅云桌面模式')!.click() })
+    await act(async()=>{ await settle() })
+    expect(trigger().textContent).toContain('办公室电脑')
+    expect(element.textContent).not.toContain(uiAttribute('启动内置云电脑'))
+    expect(cloud.port.start).not.toHaveBeenCalled(); expect(cloud.port.stop).not.toHaveBeenCalled(); expect(cloud.port.connect).not.toHaveBeenCalled()
+  })
+
+  it('never falls back to local or another node when the cloud desktop disappears or the workbench switches',async()=>{
+    const cloud = adapter()
+    const remote = nodePort()
+    const first = { capabilities:async()=>({canAccessLocalComputer:true}), builtinComputer:cloud.port, computerNodes:async()=>[onlineNode], remoteComputer:()=>remote } as unknown as HostWorkbench
+    const r = await renderWorkspace(first)
+    await openTarget()
+    await chooseTarget(uiAttribute('仅使用隔离云桌面'))
+    await act(async()=>{ docButton('确认进入')!.click() })
+    await act(async()=>{ await settle() })
+    expect(element.textContent).toContain(uiAttribute('启动内置云电脑'))
+    const remoteReads = vi.mocked(remote.status).mock.calls.length
+    // The user explicitly asks to start; the cloud answers unavailable (it disappeared).
+    // The mode stays parked on a notice and never picks this computer or another node.
+    vi.mocked(cloud.port.start).mockResolvedValue({ ...stopped, available:false, state:'unavailable' })
+    await act(async()=>{ hostButton('启动内置云电脑')!.click() })
+    await act(async()=>{ await settle() })
+    expect(cloud.port.start).toHaveBeenCalledTimes(1)
+    expect(element.textContent).toContain(uiAttribute('隔离云桌面当前不可用。不会回落到本机或其它设备；可退出此模式后重新选择。'))
+    expect(element.textContent).not.toContain(uiAttribute('启动内置云电脑'))
+    expect(hostButton('退出仅云桌面模式')).toBeTruthy()
+    expect(vi.mocked(remote.status).mock.calls.length).toBe(remoteReads)
+    expect(cloud.port.stop).not.toHaveBeenCalled()
+    const secondCloud = adapter()
+    secondCloud.port.status.mockResolvedValue({ ...stopped, available:false, state:'unavailable' })
+    const switched = { capabilities:async()=>({canAccessLocalComputer:true}), builtinComputer:secondCloud.port, computerNodes:async()=>[onlineNode], remoteComputer:()=>remote } as unknown as HostWorkbench
+    await act(async()=>{ r.render(<ComputerWorkspace workbench={switched} agent={null} theme="day"/>) })
+    await act(async()=>{ await settle() })
+    expect(element.textContent).toContain(uiAttribute('隔离云桌面当前不可用。不会回落到本机或其它设备；可退出此模式后重新选择。'))
+    expect(element.textContent).not.toContain(uiAttribute('启动内置云电脑'))
+    expect(hostButton('退出仅云桌面模式')).toBeTruthy()
+    expect(secondCloud.port.status).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(remote.status).mock.calls.length).toBe(remoteReads)
+    expect(secondCloud.port.start).not.toHaveBeenCalled(); expect(secondCloud.port.stop).not.toHaveBeenCalled()
+    await act(async()=>{ hostButton('退出仅云桌面模式')!.click() })
+    await act(async()=>{ await settle() })
+    expect(trigger().textContent).toContain('办公室电脑')
+    expect(vi.mocked(remote.status).mock.calls.length).toBe(remoteReads+1)
+  })
+
+  it('drops late list, shared and availability answers from a previous connection',async()=>{
+    const deferred = <T,>() => { let resolve!: (value:T)=>void; const promise = new Promise<T>(ok=>{resolve=ok}); return { promise, resolve } }
+    type NodeRow = { nodeId:string;displayName:string;status:string;computerProtocolVersions:number[];os:string }
+    const aNodes = deferred<NodeRow[]>()
+    const aCap = deferred<{canAccessLocalComputer:boolean}>()
+    const aCloud = adapter()
+    const a = { capabilities:()=>aCap.promise, builtinComputer:aCloud.port, computerNodes:()=>aNodes.promise } as unknown as HostWorkbench
+    const r = await renderWorkspace(a)
+    // Same scope shape with a fresh workbench object must still invalidate the old async.
+    const aAgain = { capabilities:()=>aCap.promise, builtinComputer:aCloud.port, computerNodes:()=>aNodes.promise } as unknown as HostWorkbench
+    await act(async()=>{ r.render(<ComputerWorkspace workbench={aAgain} agent={null} theme="day"/>) })
+    await act(async()=>{ await settle() })
+    // Connection B: list is ready, shared list and cloud availability stay pending.
+    const bShared = deferred<Array<{nodeId:string;displayName:string;status:string;ownerTenantId:string;scopes:Array<'computer.view'>;computerProtocolVersions:number[];shared:boolean}>>()
+    const bCloud = adapter()
+    let finishBStatus!: (value: BuiltinComputerStatus)=>void
+    bCloud.port.status.mockReturnValue(new Promise<BuiltinComputerStatus>(resolve=>{finishBStatus=resolve}))
+    const bRemote = nodePort()
+    const b = {
+      capabilities:async()=>({canAccessLocalComputer:true}), builtinComputer:bCloud.port,
+      computerNodes:vi.fn(async()=>[{ nodeId:'node-b', displayName:'B 办公室电脑', status:'online', computerProtocolVersions:[1], os:'linux' }]),
+      sharing:{ sharedNodes:vi.fn(()=>bShared.promise), list:vi.fn(), create:vi.fn(), revoke:vi.fn() },
+      remoteComputer:(nodeId:string)=>nodeId==='node-b'?bRemote:undefined
+    } as unknown as HostWorkbench
+    await act(async()=>{ r.render(<ComputerWorkspace workbench={b} agent={null} theme="day"/>) })
+    await act(async()=>{ await settle() })
+    expect(trigger().textContent).toContain('B 办公室电脑')
+    expect(vi.mocked(bRemote.status)).toHaveBeenCalled()
+    // Late answers from A (list, capability, cloud availability) must not touch B.
+    await act(async()=>{ aNodes.resolve([{ ...onlineNode, displayName:'A 旧办公室电脑' }]); aCap.resolve({ canAccessLocalComputer:true }); await settle() })
+    expect(trigger().textContent).toContain('B 办公室电脑')
+    expect(element.textContent).not.toContain('A 旧办公室电脑')
+    // Connection C: switch away while B's shared list and cloud status are pending.
+    const cCloud = adapter()
+    cCloud.port.status.mockResolvedValue({ ...stopped, available:false, state:'unavailable' })
+    const cRemote = nodePort()
+    const c = {
+      capabilities:async()=>({canAccessLocalComputer:true}), builtinComputer:cCloud.port,
+      computerNodes:async()=>[{ nodeId:'node-c', displayName:'C 办公室电脑', status:'online', computerProtocolVersions:[1], os:'linux' }],
+      remoteComputer:(nodeId:string)=>nodeId==='node-c'?cRemote:undefined
+    } as unknown as HostWorkbench
+    await act(async()=>{ r.render(<ComputerWorkspace workbench={c} agent={null} theme="day"/>) })
+    await act(async()=>{ await settle() })
+    expect(trigger().textContent).toContain('C 办公室电脑')
+    const cRemoteReads = vi.mocked(cRemote.status).mock.calls.length
+    await act(async()=>{
+      bShared.resolve([{ nodeId:'shared-b', displayName:'B 旧共享电脑', status:'online', ownerTenantId:'tenant-b', scopes:['computer.view'], computerProtocolVersions:[1], shared:true }])
+      finishBStatus({ ...stopped, available:true })
+      await settle()
+    })
+    expect(trigger().textContent).toContain('C 办公室电脑')
+    expect(element.textContent).not.toContain('B 旧共享电脑')
+    expect(element.textContent).not.toContain('A 旧办公室电脑')
+    expect(vi.mocked(cRemote.status).mock.calls.length).toBe(cRemoteReads)
+    await openTarget()
+    const labels = radioLabels().join(' ')
+    expect(labels).toContain('C 办公室电脑')
+    expect(labels).not.toContain('B 旧共享电脑')
+    expect(labels).not.toContain('A 旧办公室电脑')
+    // C's cloud is unavailable; B's late 'available' must not revive the cloud-only choice.
+    expect(labels).not.toContain(uiAttribute('仅使用隔离云桌面'))
+    expect(cCloud.port.start).not.toHaveBeenCalled(); expect(cCloud.port.stop).not.toHaveBeenCalled()
+    expect(bCloud.port.start).not.toHaveBeenCalled(); expect(bCloud.port.stop).not.toHaveBeenCalled()
+  })
+
+  it('keeps the cloud-only choice across a switch and ignores a late old cloud result',async()=>{
+    const oldCloud = adapter()
+    oldCloud.port.status.mockResolvedValue({ ...stopped, available:true })
+    let finishOldStart!: (value: BuiltinComputerStatus)=>void
+    oldCloud.port.start.mockReturnValue(new Promise<BuiltinComputerStatus>(resolve=>{finishOldStart=resolve}))
+    const old = { capabilities:async()=>({canAccessLocalComputer:true}), builtinComputer:oldCloud.port, computerNodes:async()=>[onlineNode] } as unknown as HostWorkbench
+    const r = await renderWorkspace(old)
+    await openTarget()
+    await chooseTarget(uiAttribute('仅使用隔离云桌面'))
+    await act(async()=>{ docButton('确认进入')!.click() })
+    await act(async()=>{ await settle() })
+    expect(element.textContent).toContain(uiAttribute('启动内置云电脑'))
+    // The user explicitly starts the old cloud; its answer is still pending on switch.
+    await act(async()=>{ hostButton('启动内置云电脑')!.click() })
+    expect(oldCloud.port.start).toHaveBeenCalledTimes(1)
+    const newCloud = adapter()
+    newCloud.port.status.mockResolvedValue({ ...stopped, available:false, state:'unavailable' })
+    const newRemote = nodePort()
+    const next = { capabilities:async()=>({canAccessLocalComputer:true}), builtinComputer:newCloud.port, computerNodes:async()=>[onlineNode], remoteComputer:()=>newRemote } as unknown as HostWorkbench
+    await act(async()=>{ r.render(<ComputerWorkspace workbench={next} agent={null} theme="day"/>) })
+    await act(async()=>{ await settle() })
+    expect(element.textContent).toContain(uiAttribute('隔离云桌面当前不可用。不会回落到本机或其它设备；可退出此模式后重新选择。'))
+    expect(element.textContent).not.toContain(uiAttribute('启动内置云电脑'))
+    expect(hostButton('退出仅云桌面模式')).toBeTruthy()
+    // The old connection's late 'running' must not unlock or switch the new connection.
+    await act(async()=>{ finishOldStart(running); await settle() })
+    expect(element.textContent).toContain(uiAttribute('隔离云桌面当前不可用。不会回落到本机或其它设备；可退出此模式后重新选择。'))
+    expect(element.textContent).not.toContain(uiAttribute('启动内置云电脑'))
+    expect(hostButton('退出仅云桌面模式')).toBeTruthy()
+    expect(vi.mocked(newRemote.status)).not.toHaveBeenCalled()
+    expect(oldCloud.port.stop).not.toHaveBeenCalled(); expect(oldCloud.port.connect).not.toHaveBeenCalled()
+    expect(newCloud.port.start).not.toHaveBeenCalled(); expect(newCloud.port.stop).not.toHaveBeenCalled(); expect(newCloud.port.connect).not.toHaveBeenCalled()
+  })
+
+  it('requires a fresh decision before showing another cloud, even if the ports are reused', async () => {
+    const cloud = adapter()
+    const remote = nodePort()
+    const make = () => ({ capabilities:async()=>({canAccessLocalComputer:true}), builtinComputer:cloud.port,
+      computerNodes:async()=>[onlineNode], remoteComputer:()=>remote } as unknown as HostWorkbench)
+    const r = await renderWorkspace(make())
+    await openTarget()
+    await chooseTarget(uiAttribute('仅使用隔离云桌面'))
+    await act(async()=>{ docButton('确认进入')!.click() })
+    expect(hostButton('启动内置云电脑')).toBeTruthy()
+    const count = vi.mocked(remote.status).mock.calls.length
+    await act(async()=>{ r.render(<ComputerWorkspace workbench={make()} agent={null} theme="day"/>) })
+    expect(hostButton('确认新连接的云桌面')).toBeTruthy()
+    expect(hostButton('启动内置云电脑')).toBeUndefined()
+    expect(cloud.port.connect).not.toHaveBeenCalled()
+    expect(remote.status).toHaveBeenCalledTimes(count)
+    await act(async()=>{ hostButton('确认新连接的云桌面')!.click() })
+    await act(async()=>{ docButton('确认进入')!.click() })
+    expect(hostButton('启动内置云电脑')).toBeTruthy()
+    expect(cloud.port.start).not.toHaveBeenCalled()
+  })
+
+  it('keeps a remote node named builtin:desktop distinct from the isolated cloud choice',async()=>{
+    const cloud = adapter()
+    const remote = nodePort()
+    const remoteNode = { nodeId:'builtin:desktop', displayName:'远端同名电脑', status:'online', computerProtocolVersions:[1], os:'linux' }
+    const workbench = { capabilities:async()=>({canAccessLocalComputer:true}), builtinComputer:cloud.port, computerNodes:async()=>[remoteNode], remoteComputer:(nodeId:string)=>nodeId==='builtin:desktop'?remote:undefined } as unknown as HostWorkbench
+    await renderWorkspace(workbench)
+    expect(trigger().textContent).toContain('远端同名电脑')
+    expect(remote.status).toHaveBeenCalledTimes(1)
+    expect(cloud.port.status).toHaveBeenCalledTimes(1)
+    expect(element.textContent).not.toContain(uiAttribute('启动内置云电脑'))
+    expect(cloud.port.start).not.toHaveBeenCalled(); expect(cloud.port.connect).not.toHaveBeenCalled()
+    await openTarget()
+    const labels = radioLabels().join(' ')
+    expect(labels).toContain(uiAttribute('仅使用隔离云桌面'))
+    expect(labels).toContain('远端同名电脑')
+    await chooseTarget(uiAttribute('仅使用隔离云桌面'))
+    await act(async()=>{ docButton('确认进入')!.click() })
+    await act(async()=>{ await settle() })
+    expect(element.textContent).toContain(uiAttribute('启动内置云电脑'))
+    // The workspace already read status once and the panel reused it: no stacked read.
+    expect(vi.mocked(cloud.port.status).mock.calls.length).toBe(1)
+    expect(cloud.port.start).not.toHaveBeenCalled(); expect(cloud.port.connect).not.toHaveBeenCalled()
   })
 })

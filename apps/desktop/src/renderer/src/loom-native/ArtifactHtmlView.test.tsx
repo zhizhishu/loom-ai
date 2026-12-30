@@ -111,6 +111,7 @@ afterEach(() => {
 /** 挂一份成果；预览回执由 mock 给出，等效应里的读取落定后才返回。 */
 async function mount(path: string, state: ArtifactPreviewState, artifactId = 'file1', options: {
   onQuote?: (quote: ArtifactQuote) => void
+  focusQuote?: ArtifactQuote | null
   candidate?: LoomCandidate | null
   candidates?: LoomCandidate[]
 } = {}): Promise<{
@@ -129,7 +130,7 @@ async function mount(path: string, state: ArtifactPreviewState, artifactId = 'fi
   const onClose = vi.fn()
   await act(async () => {
     root.render(createElement(ArtifactView, {
-      selection, onClose, onRefresh: async () => {},
+      selection, onClose, onRefresh: async () => {}, focusQuote: options.focusQuote ?? null,
       ...(options.onQuote ? { onQuote: options.onQuote } : {})
     }))
   })
@@ -800,5 +801,132 @@ describe('HTML source view quotes the exact visible selection from its real Rang
     const line = renderToStaticMarkup(createElement(ArtifactQuoteLine, { quote }))
     expect(line).toContain('源码 2:24')
     expect(line).toContain('同一段')
+    // 未传 onOpen 的旧调用方不画回看按钮。
+    expect(line).not.toContain('回看原文')
+    const replay = vi.fn()
+    const openable = renderToStaticMarkup(createElement(ArtifactQuoteLine, { quote, onOpen: replay }))
+    expect(openable).toContain('aria-label="回看原文"')
+    expect(openable).toContain('回看')
+    // 没有源码位置的旧文本引用即使误传 onOpen 也不出现回看入口。
+    const legacy = renderToStaticMarkup(createElement(ArtifactQuoteLine, { quote: { ...quote, sourceRange: undefined }, onOpen: replay }))
+    expect(legacy).not.toContain('回看原文')
+    const container = document.createElement('div')
+    document.body.append(container)
+    const root = createRoot(container)
+    roots.push(root)
+    await act(async () => { root.render(createElement(ArtifactQuoteLine, { quote, onOpen: replay })) })
+    await act(async () => { container.querySelector<HTMLButtonElement>('button[aria-label="回看原文"]')!.click() })
+    expect(replay).toHaveBeenCalledTimes(1)
+  })
+
+  it('quotes a unique explicit id element and replays it to the current source selection on open', async () => {
+    const { htmlSourceQuote, locateArtifactElementQuote } = await import('./artifact-quote')
+    const html = '<main>\n<section id="hero"><p>标题说明</p></section>\n</main>'
+    const start = html.indexOf('标题说明')
+    const c1 = candidateOf('c1', ['file1'])
+    const onQuote = vi.fn()
+    const { root, selection } = await mount('out/report.html', { status: 'ready', text: html }, 'file1', { onQuote, candidate: c1, candidates: [c1] })
+    await act(async () => { sourceButton()!.click() })
+    await selectSource(start, start + 4)
+    await act(async () => { quoteButton()!.click() })
+    expect(onQuote).toHaveBeenCalledTimes(1)
+    const quote = onQuote.mock.calls[0][0] as ArtifactQuote
+    expect(quote).toMatchObject({ kind: 'text', text: '标题说明', selector: '#hero', file: 'out/report.html' })
+    expect(locateArtifactElementQuote(quote, { artifactId: 'file1', version: 1, file: 'out/report.html', sourceText: html })?.id).toBe('hero')
+    // 回看：先回到视觉默认态，再带入同一引用，自动进源码态、选中原文并标记命中的元素锚点。
+    await act(async () => { visualButton()!.click() })
+    expect(frame()).not.toBeNull()
+    await act(async () => {
+      root.render(createElement(ArtifactView, {
+        selection, onClose: () => {}, onRefresh: async () => {}, onQuote, focusQuote: quote
+      }))
+    })
+    await act(async () => {})
+    await act(async () => {})
+    const pre = query<HTMLPreElement>('pre[data-html-view="source"]')
+    expect(frame()).toBeNull()
+    expect(pre?.textContent).toBe(html)
+    expect(pre?.getAttribute('data-html-element-anchor')).toBe('#hero')
+    expect(window.getSelection()?.toString()).toBe('标题说明')
+    expect(window.getSelection()?.getRangeAt(0).startOffset).toBe(start)
+    expect(onQuote).toHaveBeenCalledTimes(1)
+    // 仅仅重新展示并选中原文，不触发任何引用写出或网络请求。
+    expect(hoisted.client.request).not.toHaveBeenCalled()
+    expect(htmlSourceQuote({ artifactId: 'file1', version: 1, file: 'out/report.html', sourceText: html, start, end: start + 4, text: '标题说明' })?.selector).toBe('#hero')
+  })
+
+  it('keeps the user’s selection and view when the dock expands with an equivalent quote', async () => {
+    const { htmlSourceQuote } = await import('./artifact-quote')
+    const html = '<p id="first">同一段</p>\n<p id="second">同一段</p>'
+    const first = html.indexOf('同一段')
+    const second = html.lastIndexOf('同一段')
+    const quote = htmlSourceQuote({ artifactId: 'file1', version: 1, file: 'out/report.html', sourceText: html, start: first, end: first + 3, text: '同一段' })!
+    const entry = artifact('out/report.html')
+    const candidate = candidateOf('c1', ['file1'])
+    const selection = { artifact: entry, candidate, bundle: bundleOf(entry, [candidate]) }
+    const onQuote = vi.fn()
+    const onExpand = vi.fn()
+    const container = document.createElement('div')
+    document.body.append(container)
+    const root = createRoot(container)
+    roots.push(root)
+    hoisted.readArtifactPreview.mockResolvedValue({ status: 'ready', text: html })
+    const renderDock = async (expanded: boolean, focusQuote: ArtifactQuote | null) => {
+      await act(async () => {
+        root.render(<ArtifactView selection={selection} onQuote={onQuote} focusQuote={focusQuote}
+          dock={{ expanded, onExpand, onBack: vi.fn(), returnOnEscape: false }} onClose={vi.fn()} onRefresh={async () => {}}/>)
+      })
+    }
+    await renderDock(false, { ...quote, text: '另一段' })
+    expect(frame()).not.toBeNull()
+    await renderDock(false, quote)
+    expect(window.getSelection()?.getRangeAt(0).startOffset).toBe(first)
+    expect(query('[data-html-element-anchor="#first"]')).not.toBeNull()
+    await selectSource(second, second + 3)
+    expect(query('[data-html-element-anchor]')).toBeNull()
+    await act(async () => { query<HTMLButtonElement>('button[aria-label="展开面板"]')!.click() })
+    expect(onExpand).toHaveBeenCalledTimes(1)
+    await renderDock(true, { ...quote })
+    expect(window.getSelection()?.getRangeAt(0).startOffset).toBe(second)
+    await act(async () => { quoteButton()!.click() })
+    expect(onQuote).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ selector: '#second', sourceRange: expect.objectContaining({ start: second }) }))
+    await act(async () => { visualButton()!.click() })
+    await renderDock(false, { ...quote })
+    expect(frame()).not.toBeNull()
+    await renderDock(false, null)
+    await renderDock(false, quote)
+    expect(window.getSelection()?.getRangeAt(0).startOffset).toBe(first)
+    expect(hoisted.readArtifactPreview).toHaveBeenCalledTimes(1)
+  })
+
+  it('falls back to the original source range when a stored element anchor is ambiguous', async () => {
+    const { htmlSourceQuote } = await import('./artifact-quote')
+    const html = '<main>\n<section id="hero"><p>标题说明</p></section>\n<section id="hero"><p>重复</p></section>\n</main>'
+    const start = html.indexOf('标题说明')
+    const fallback = htmlSourceQuote({ artifactId: 'file1', version: 1, file: 'out/report.html', sourceText: html, start, end: start + 4, text: '标题说明' })!
+    expect(fallback.selector).toBeUndefined()
+    // 模拟旧存档里写死的 selector：当前原文 id 重复时不得使用元素锚点，但仍选中原选文。
+    const stored: ArtifactQuote = { ...fallback, selector: '#hero' }
+    const c1 = candidateOf('c1', ['file1'])
+    await mount('out/report.html', { status: 'ready', text: html }, 'file1', { candidate: c1, focusQuote: stored })
+    const pre = query<HTMLPreElement>('pre[data-html-view="source"]')
+    expect(pre?.textContent).toBe(html)
+    expect(pre?.getAttribute('data-html-element-anchor')).toBeNull()
+    expect(window.getSelection()?.toString()).toBe('标题说明')
+    expect(window.getSelection()?.getRangeAt(0).startOffset).toBe(start)
+  })
+
+  it('does not replay a quote from another version or auto-open source for an ineligible quote', async () => {
+    const { htmlSourceQuote } = await import('./artifact-quote')
+    const html = '<main>\n<section id="hero"><p>标题说明</p></section>\n</main>'
+    const start = html.indexOf('标题说明')
+    const old = htmlSourceQuote({ artifactId: 'file1', version: 1, file: 'out/report.html', sourceText: html, start, end: start + 4, text: '标题说明' })!
+    const c1 = candidateOf('c1', ['file1'], null, '2026-11-13T00:00:00Z')
+    const c2 = candidateOf('c2', ['file1'], 'c1', '2026-11-14T00:00:00Z')
+    await mount('out/report.html', { status: 'ready', text: html }, 'file1', { candidate: c2, candidates: [c1, c2], focusQuote: old })
+    expect(frame()).not.toBeNull()
+    expect(query('pre[data-html-view="source"]')).toBeNull()
+    expect(query('[data-html-element-anchor]')).toBeNull()
+    expect(window.getSelection()?.toString() ?? '').toBe('')
   })
 })

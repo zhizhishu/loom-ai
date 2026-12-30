@@ -305,6 +305,62 @@ describe('RunProgress task capsule', () => {
     expect(openHtml).not.toContain('正在停止')
     expect(openHtml.match(/<button[^>]*aria-label="停止：/gu)).toBeNull()
   })
+
+  it('says parallel only for two distinct running assistants and summarizes queued and approval in expanded details', () => {
+    const parallel = html({
+      runs: [
+        run({ id: 'r1', agentId: 'a' }),
+        run({ id: 'r2', agentId: 'b' }),
+        run({ id: 'r3', agentId: 'c', status: 'queued', waitReason: null, startedAt: null }),
+        run({ id: 'r4', agentId: 'a', status: 'waiting', waitReason: 'approval' })
+      ],
+      waitingRuns: new Set(['r4']), pendingApprovalRunIds: ['r4'], expanded: true
+    })
+    expect(parallel).toContain('data-testid="run-progress-summary"')
+    expect(parallel).toContain('2 位助手正在并行 · 1 项排队中 · 1 项等待审批')
+    expect(parallel.match(/ln-running-status/gu)).toHaveLength(1)
+    expect(parallel.match(/aria-expanded=/gu)).toHaveLength(1)
+    expect(parallel).not.toContain('%')
+    expect(html({ runs: [run({ id: 'r1', agentId: 'a' }), run({ id: 'r2', agentId: 'b' })] }))
+      .not.toContain('data-testid="run-progress-summary"')
+
+    const sameAssistant = html({
+      runs: [
+        run({ id: 'r1', agentId: 'a' }), run({ id: 'r2', agentId: 'a' }),
+        run({ id: 'r3', agentId: 'b', status: 'queued', waitReason: null, startedAt: null })
+      ],
+      expanded: true
+    })
+    expect(sameAssistant).toContain('2 项执行中 · 1 项排队中')
+    expect(sameAssistant).not.toContain('正在并行')
+
+    const notYetRunning = html({
+      runs: [run({ id: 'r1', agentId: 'a' }), run({ id: 'r2', agentId: 'b', status: 'waiting', waitReason: 'approval' })],
+      waitingRuns: new Set(['r2']), pendingApprovalRunIds: ['r2'], expanded: true
+    })
+    expect(notYetRunning).not.toContain('正在并行')
+    expect(notYetRunning).toContain('1 项执行中 · 1 项等待审批')
+  })
+
+  it('tags the single capsule stop with its exact run id and keeps stop for waiting runs without blockers', () => {
+    const single = html({ runs: [run({ id: 'only-1', agentId: 'a' })], onStopRun: () => {}, expanded: true })
+    const stop = single.match(/<button[^>]*data-testid="stop-current-run"[^>]*>/u)?.[0] ?? ''
+    expect(stop).toContain('data-run-id="only-1"')
+    expect(single.match(/data-testid="stop-current-run"/gu)).toHaveLength(1)
+    const waiting = html({ runs: [run({ id: 'w1', agentId: 'a', status: 'waiting', waitReason: null })], onStopRun: () => {}, expanded: true })
+    expect(waiting).toContain('Nova · 等待处理')
+    expect(waiting).toContain('data-testid="stop-current-run"')
+    expect(waiting).toContain('data-run-id="w1"')
+    const withCompleted = html({
+      runs: [
+        run({ id: 'r1', agentId: 'a' }), run({ id: 'r2', agentId: 'b' }),
+        run({ id: 'done', agentId: 'c', status: 'succeeded', endedAt: '2026-11-22T00:00:15.000Z' })
+      ],
+      expanded: true
+    })
+    expect(withCompleted).not.toContain('最先完成')
+    expect(withCompleted).not.toContain('data-run-id="done"')
+  })
 })
 
 describe('RunProgress interaction', () => {

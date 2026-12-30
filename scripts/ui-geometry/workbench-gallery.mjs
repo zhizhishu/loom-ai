@@ -15,6 +15,41 @@ export async function rememberGalleryEditor(browser) {
   if (!found) throw Error('Gallery composer missing before navigation')
 }
 
+// Keep the original card node in the page; only a boolean crosses the CDP boundary.
+export async function rememberGalleryArtifactCard(browser, selector) {
+  const found = await browser.evaluate(`(() => {
+    const card = document.querySelector(${JSON.stringify(selector)})
+    if (!card) return false
+    window.galleryArtifactCard = card
+    return true
+  })()`)
+  if (!found) throw Error('Gallery artifact card missing before selection: ' + selector)
+}
+
+// Measure real focus restoration after the reader closes; page replies stay primitive.
+export async function expectGalleryArtifactFocus(browser, selector, stage) {
+  try {
+    await browser.wait(`(() => {
+      const card = window.galleryArtifactCard
+      return Boolean(card && card.isConnected && card.matches(${JSON.stringify(selector)})
+        && document.activeElement === card)
+    })()`)
+  } catch (error) {
+    const detail = await browser.evaluate(`(() => {
+      const active = document.activeElement
+      const card = window.galleryArtifactCard
+      const activeName = active ? active.localName + (active.getAttribute('data-testid') ? '[' + active.getAttribute('data-testid') + ']' : '') : 'none'
+      const cardMatches = Boolean(card && card.matches(${JSON.stringify(selector)}))
+      return 'active=' + activeName + '; cardConnected=' + Boolean(card && card.isConnected)
+        + '; cardInDeliveredFiles=' + cardMatches + '; cardFocused=' + Boolean(card && document.activeElement === card)
+    })()`).catch(() => 'focus detail unavailable')
+    const reason = String(error?.message ?? error).split('\n')[0].slice(0, 240)
+    const failure = Error('Reader close did not restore focus to the original artifact card at ' + stage + ': ' + detail + ' (' + reason + ')')
+    failure.nextShot = stage
+    throw failure
+  }
+}
+
 /** Opt-in photo evidence from the already-launched acceptance browser and local fixture. */
 export async function captureGallery(browser, origin, out) {
   const q = s => 'document.querySelector(' + JSON.stringify(s) + ')'
@@ -219,6 +254,7 @@ export async function captureGallery(browser, origin, out) {
       await waitPresent(card)
       await insert('.ln-composer textarea', draft)
       await rememberGalleryEditor(browser)
+      await rememberGalleryArtifactCard(browser, card)
       if (await browser.evaluate('!!' + q(reader))) throw Error('An artifact auto-opened before selection')
       await click(card)
       const where = view.key === 'desktop' ? '.ln-inspector > [data-docked="true"]' : '.ln-artifact-dialog'
@@ -249,6 +285,7 @@ export async function captureGallery(browser, origin, out) {
       await click(reader + ' [data-testid="artifact-close"]')
       await browser.wait('!' + q(reader) + ' && window.galleryEditor === ' + q('.ln-composer textarea')
         + ' && window.galleryEditor.value.includes(' + JSON.stringify(draft) + ')')
+      await expectGalleryArtifactFocus(browser, card, view.key + '-reader-close')
       if (browser.errors.length) throw Error(browser.errors.join('\n'))
     }
     const expected = views.flatMap(({ key }) => stages.map(stage => 'gallery-' + key + '-' + stage))
@@ -257,7 +294,7 @@ export async function captureGallery(browser, origin, out) {
     return shots
   } catch (err) {
     // Protocol failures may be plain { code, message } objects, not Error instances.
-    const next = views.flatMap(view => stages.map(stage => view.key + '-' + stage))[shots.length] ?? 'cleanup'
+    const next = err?.nextShot ?? views.flatMap(view => stages.map(stage => view.key + '-' + stage))[shots.length] ?? 'cleanup'
     const reason = err instanceof Error ? err : Error(String(err?.message ?? err))
     reason.gallery = shots
     reason.nextShot = next

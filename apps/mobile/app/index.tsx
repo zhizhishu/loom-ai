@@ -2,13 +2,15 @@ import { useRouter } from 'expo-router'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ActivityIndicator,
+  AppState,
   NativeModules,
   Pressable,
   RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
-  View
+  View,
+  type AppStateStatus
 } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { scanPendingApprovals } from '../src/loom/approval-scan.mjs'
@@ -22,6 +24,7 @@ import { newCommandId } from '../src/loom/client.mjs'
 import {
   createLiveActivityController,
   describeLiveActivityError,
+  LIVE_STALE_MS,
   resolveLiveBridge,
   type LiveActivityController,
   type LiveActivityState
@@ -92,8 +95,11 @@ export default function ThreadListScreen() {
   generationRef.current = generation
   const connectionRef = useRef(connection)
   connectionRef.current = connection
+  const linkEpochRef = useRef(0)
   const scanTokenRef = useRef(0)
   const loadTokenRef = useRef(0)
+  const loadInFlightRef = useRef(false)
+  const foregroundPendingRef = useRef(false)
 
   useEffect(() => {
     mountedRef.current = true
@@ -119,6 +125,7 @@ export default function ThreadListScreen() {
   useEffect(() => {
     loadTokenRef.current += 1
     scanTokenRef.current += 1
+    foregroundPendingRef.current = false
     setRows(null)
     setSummary(null)
     setError(null)
@@ -128,6 +135,7 @@ export default function ThreadListScreen() {
   // Disconnected is not live: drop the summary and retire any scan in flight.
   useEffect(() => {
     if (connection === 'live') return
+    linkEpochRef.current += 1
     scanTokenRef.current += 1
     setSummary(null)
   }, [connection])
@@ -139,7 +147,7 @@ export default function ThreadListScreen() {
    * The same `threads.open` reply supplies both pending approvals and active work.
    */
   const scanActivity = useCallback(
-    async (listed: ThreadRow[], token: number) => {
+    async (listed: ThreadRow[], token: number, verifiedAt: number) => {
       if (client === null || connectionRef.current !== 'live') return
       const startedGeneration = generationRef.current
       const reads = new Map<string, ActivityRead>()
@@ -173,6 +181,8 @@ export default function ThreadListScreen() {
             reads.set(threadId, { threadId, pendingApprovals: null, activeRuns: null })
             // A lost session is reported once, only while this scan still owns the live generation.
             if (isSessionLost(failure) && stillCurrent()) {
+              scanTokenRef.current += 1
+              void liveRef.current.reset()
               reportSessionLost(describeError(failure, 'The session has ended. Sign in again.'))
             }
             return { ok: false as const }
@@ -185,15 +195,21 @@ export default function ThreadListScreen() {
       liveRef.current.applyVerified({
         generation: startedGeneration,
         live: connectionRef.current === 'live',
-        summary: s
+        summary: s,
+        verifiedAt
       })
     },
     [client, reportSessionLost]
   )
 
   const load = useCallback(
-    async (mode: 'initial' | 'refresh') => {
+    async (mode: 'initial' | 'refresh'): Promise<void> => {
       if (client === null) {
+        // Client teardown can precede the generation change. Fence both old reads now.
+        loadTokenRef.current += 1
+        scanTokenRef.current += 1
+        foregroundPendingRef.current = false
+        loadInFlightRef.current = false
         setRows(null)
         setSummary(null)
         setError(null)
@@ -209,22 +225,38 @@ export default function ThreadListScreen() {
         setRefreshing(true)
       }
       const token = ++loadTokenRef.current
+      loadInFlightRef.current = true
       const startedGeneration = generationRef.current
+      const linkEpoch = linkEpochRef.current
+      const startedLive = connectionRef.current === 'live'
+      if (startedLive) foregroundPendingRef.current = false
       // A new load owns the newest list and retires the scan that belonged to the last one.
       scanTokenRef.current += 1
       const current = () =>
         mountedRef.current && token === loadTokenRef.current && startedGeneration === generationRef.current
       try {
+        // The list is part of verification too, even when there are no rows to scan.
+        const verifiedAt = Date.now()
         const raw = await client.listThreads({})
         if (!current()) return
+        if (foregroundPendingRef.current && connectionRef.current === 'live') {
+          // Coalesce with a current load, but never re-stamp a pre-suspension list.
+          if (!startedLive || Date.now() - verifiedAt >= LIVE_STALE_MS || linkEpoch !== linkEpochRef.current) {
+            void loadRef.current('refresh')
+            return
+          }
+          foregroundPendingRef.current = false
+        }
         const read = readNavigationSnapshot(raw)
         if (read.ok) {
           setRows(read.value.threads)
           setError(null)
           // The rows just adopted own the newest scan token, and the old scan's marks go with the old list.
           setSummary(null)
-          if (connectionRef.current === 'live') {
-            void scanActivity(read.value.threads, ++scanTokenRef.current)
+          // A reconnect can keep the same account generation. A pre-disconnect list
+          // must not be the source of counts on the new live connection.
+          if (connectionRef.current === 'live' && linkEpoch === linkEpochRef.current) {
+            void scanActivity(read.value.threads, ++scanTokenRef.current, verifiedAt)
           }
         } else {
           setRows(null)
@@ -236,6 +268,7 @@ export default function ThreadListScreen() {
       } catch (failure) {
         if (!current()) return
         if (isSessionLost(failure)) {
+          foregroundPendingRef.current = false
           liveRef.current.reset()
           reportSessionLost(describeError(failure, 'The session has ended. Sign in again.'))
           return
@@ -244,8 +277,15 @@ export default function ThreadListScreen() {
         setError(describeError(failure, 'The thread list could not be read.'))
         setSummary(null)
         liveRef.current.reset()
+        // A failed pre-suspension read did not satisfy the pending foreground check.
+        if (foregroundPendingRef.current && connectionRef.current === 'live') {
+          void loadRef.current('refresh')
+        }
       } finally {
-        if (current()) setRefreshing(false)
+        if (current()) {
+          setRefreshing(false)
+          loadInFlightRef.current = false
+        }
       }
     },
     [client, scanActivity, reportSessionLost]
@@ -259,13 +299,38 @@ export default function ThreadListScreen() {
     void load('initial')
   }, [load, generation])
 
-  // Only a confirmed Host invalidation (session.revision) re-reads the list.
+  // Host revisions and a return from OS suspension share one list reader.
   // Plain connection-state transitions and route focus never add a second scan.
   useEffect(() => {
     if (revision === revisionRef.current) return
     revisionRef.current = revision
     void loadRef.current('refresh')
   }, [revision])
+
+  // A foreground event may precede the live connection. Only that pending event,
+  // not an ordinary reconnect, may request one compensating refresh.
+  useEffect(() => {
+    if (connection === 'live' && foregroundPendingRef.current && !loadInFlightRef.current) {
+      void loadRef.current('refresh')
+    }
+  }, [connection])
+
+  // Do not add extra network work to builds without the optional native bridge.
+  useEffect(() => {
+    if (!liveState.available) return
+    let previous = AppState.currentState
+    const subscription = AppState.addEventListener('change', (next: AppStateStatus) => {
+      const wasActive = previous === 'active'
+      previous = next
+      if (next !== 'active') foregroundPendingRef.current = false
+      if (next !== 'active' || wasActive) return
+      foregroundPendingRef.current = true
+      if (loadInFlightRef.current) liveRef.current.invalidateSnapshot()
+      if (connectionRef.current !== 'live' || loadInFlightRef.current) return
+      void loadRef.current('refresh')
+    })
+    return () => subscription.remove()
+  }, [liveState.available])
 
   const connectionColor =
     connection === 'live' ? theme.colors.accent : connection === 'offline' ? theme.colors.danger : theme.colors.muted

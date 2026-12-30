@@ -8,15 +8,22 @@ import { RfbViewport } from './RfbViewport'
 
 export const BUILTIN_COMPUTER_DEVICE_ID = 'builtin:desktop'
 
-export function BuiltinComputerPanel({ port, agentPort, client, agent, theme }: {
+export function BuiltinComputerPanel({ port, initialStatus, agentPort, client, agent, theme, onStatusChange }: {
   port: BuiltinComputerPort; agentPort?: ComputerAgentPort; client?: ThreadClient; agent: AgentProfile | null; theme: 'day'|'night'
+  /** A read-only status the workspace already made; when present the panel reuses it
+   *  instead of asking the port a second time on mount. */
+  initialStatus?: BuiltinComputerStatus
+  /** Read-only status observation for the workspace; never starts, stops or grants. */
+  onStatusChange?: (status: BuiltinComputerStatus | null, failed?: boolean) => void
 }) {
-  const [status,setStatus] = useState<BuiltinComputerStatus|null>(null)
-  const [busy,setBusy] = useState(true)
+  const [status,setStatus] = useState<BuiltinComputerStatus|null>(initialStatus ?? null)
+  const [busy,setBusy] = useState(!initialStatus)
   const [error,setError] = useState(false)
   const [stopPending,setStopPending] = useState(false)
   const epoch = useRef(0)
   const flight = useRef(false)
+  const statusListener = useRef(onStatusChange)
+  statusListener.current = onStatusChange
   const run = useCallback(async(op: 'status'|'start'|'stop')=>{
     if (flight.current) return
     flight.current = true
@@ -25,15 +32,16 @@ export function BuiltinComputerPanel({ port, agentPort, client, agent, theme }: 
     if (op === 'stop') setStopPending(true)
     try {
       const next = await port[op]()
-      if (epoch.current === id) { setStatus(next); setStopPending(false) }
+      if (epoch.current === id) { setStatus(next); setStopPending(false); statusListener.current?.(next, false) }
     } catch {
-      if (epoch.current === id) { setError(true); setStatus(null) }
+      if (epoch.current === id) { setError(true); setStatus(null); statusListener.current?.(null, true) }
     } finally { if (epoch.current === id) { flight.current = false; setBusy(false) } }
   },[port])
   useEffect(()=>{
+    if(initialStatus){ setStatus(initialStatus); setBusy(false); return ()=>{ ++epoch.current; flight.current = false } }
     setStatus(null); void run('status')
     return ()=>{ ++epoch.current; flight.current = false }
-  },[run])
+  },[run, port])
   useEffect(()=>{
     if (status?.state !== 'starting' || busy) return
     const timer = setTimeout(()=>{ void run('status') },1500)

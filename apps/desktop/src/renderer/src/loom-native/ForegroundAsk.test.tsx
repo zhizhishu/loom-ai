@@ -3,7 +3,8 @@ import { act, type ReactElement } from 'react'
 import { createRoot } from 'react-dom/client'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ThreadClient } from '../camp-client'
-import { ForegroundAsk, appendDictationText, foregroundAskParams, readForegroundAskAnswer, useForegroundAsk } from './ForegroundAsk'
+import { ForegroundAsk, appendDictationText, foregroundAskParams, readForegroundAskAnswer, readForegroundAskCacheReadTokens, useForegroundAsk } from './ForegroundAsk'
+import { subagentUsageText } from './subagent-usage'
 
 type VoiceProps = { onText(value: string): void; reply?: string; disabled?: boolean }
 const voice = vi.hoisted(() => ({
@@ -264,6 +265,8 @@ describe('ForegroundAsk', () => {
       await act(async () => { askInput(screen.host).dispatchEvent(new Event('compositionstart', { bubbles: true })) })
       await press(askInput(screen.host), 'Enter')
       expect(pending).toHaveLength(1)
+      await click(submitButton(screen.host))
+      expect(pending).toHaveLength(1)
       await act(async () => { askInput(screen.host).dispatchEvent(new Event('compositionend', { bubbles: true })) })
       const form = screen.host.querySelector('form') as HTMLFormElement
       const submitEvent = new Event('submit', { bubbles: true, cancelable: true })
@@ -523,6 +526,87 @@ describe('ForegroundAsk', () => {
       expect(screen.host.textContent).not.toContain('旧连接回答')
       await resolve(second.pending[0]!, { isolated: true, threadId: 'th-2', text: '新连接回答' })
       expect(answerOf(screen.host)?.textContent).toBe('新连接回答')
+    } finally {
+      await screen.unmount()
+    }
+  })
+
+  it('shows real elapsed time and only reported cacheReadTokens for a validated isolated answer', async () => {
+    const { client, pending } = fakeClient()
+    let now = 1000
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
+    const screen = await render(<Harness client={client} threadId="th-1"/>)
+    try {
+      expect(readForegroundAskCacheReadTokens({ isolated: true, threadId: 'th-1', text: '答', cacheReadTokens: 1234 }, 'th-1')).toBe(1234)
+      expect(readForegroundAskCacheReadTokens({ isolated: true, threadId: 'th-1', text: '答', cacheReadTokens: 0 }, 'th-1')).toBe(0)
+      expect(readForegroundAskCacheReadTokens({ isolated: true, threadId: 'th-2', text: '答', cacheReadTokens: 12 }, 'th-1')).toBeNull()
+      expect(readForegroundAskCacheReadTokens({ isolated: true, threadId: 'th-1', text: '答', cacheReadTokens: null }, 'th-1')).toBeNull()
+      expect(readForegroundAskCacheReadTokens({ isolated: true, threadId: 'th-1', text: '答', cacheReadTokens: 1.5 }, 'th-1')).toBeNull()
+      expect(readForegroundAskCacheReadTokens({ isolated: false, threadId: 'th-1', text: '答', cacheReadTokens: 10 }, 'th-1')).toBeNull()
+
+      await typeInto(askInput(screen.host), '耗时与缓存')
+      await click(submitButton(screen.host))
+      expect(screen.host.querySelector('[data-testid="foreground-ask-metrics"]')).toBeNull()
+      now = 1240
+      await resolve(pending[0]!, { isolated: true, threadId: 'th-1', text: '第一答', cacheReadTokens: 1234 })
+      expect(screen.host.querySelector('[data-testid="foreground-ask-duration"]')?.textContent).toBe('实际耗时 240 毫秒')
+      expect(screen.host.querySelector('[data-testid="foreground-ask-cache"]')?.textContent).toBe(subagentUsageText({ cacheReadTokens: 1234 }))
+      expect(screen.host.textContent).not.toContain('%')
+
+      await typeInto(askInput(screen.host), '旧服务无缓存字段')
+      await click(submitButton(screen.host))
+      now = 1300
+      await resolve(pending[1]!, { isolated: true, threadId: 'th-1', text: '旧服务答' })
+      expect(screen.host.querySelector('[data-testid="foreground-ask-duration"]')?.textContent).toBe('实际耗时 60 毫秒')
+      expect(screen.host.querySelector('[data-testid="foreground-ask-cache"]')).toBeNull()
+      expect(screen.host.textContent).not.toContain('缓存读取')
+
+      await typeInto(askInput(screen.host), '错线程与坏缓存')
+      await click(submitButton(screen.host))
+      now = 1350
+      await resolve(pending[2]!, { isolated: true, threadId: 'th-1', text: '坏缓存答', cacheReadTokens: -3 })
+      expect(screen.host.querySelector('[data-testid="foreground-ask-duration"]')?.textContent).toBe('实际耗时 50 毫秒')
+      expect(screen.host.querySelector('[data-testid="foreground-ask-cache"]')).toBeNull()
+      expect(screen.host.textContent).not.toContain('缓存读取')
+
+      await typeInto(askInput(screen.host), '错线程回答')
+      await click(submitButton(screen.host))
+      await resolve(pending[3]!, { isolated: true, threadId: 'th-2', text: '错线程答', cacheReadTokens: 9 })
+      expect(answerOf(screen.host)).toBeNull()
+      expect(screen.host.querySelector('[data-testid="foreground-ask-metrics"]')).toBeNull()
+      expect(screen.host.textContent).not.toContain('错线程答')
+    } finally {
+      clock.mockRestore()
+      await screen.unmount()
+    }
+  })
+
+  it('ignores only the local wait, keeps the question, drops the late answer and never posts a stop or extra request', async () => {
+    const { client, request, pending } = fakeClient()
+    const screen = await render(<Harness client={client} threadId="th-1"/>)
+    try {
+      await typeInto(askInput(screen.host), '手动结束等待')
+      await click(submitButton(screen.host))
+      expect(pending).toHaveLength(1)
+      const ignore = screen.host.querySelector<HTMLButtonElement>('[data-testid="foreground-ask-ignore"]') as HTMLButtonElement
+      expect(ignore.textContent).toBe('仅本地忽略等待')
+      await click(ignore)
+      expect(screen.host.querySelector('[data-testid="foreground-ask-ignore"]')).toBeNull()
+      expect(screen.host.textContent).not.toContain('正在快问…')
+      expect(askInput(screen.host).value).toBe('手动结束等待')
+      expect(voice.props?.disabled).toBe(false)
+      expect(request).toHaveBeenCalledTimes(1)
+      expect(request.mock.calls.map(call => call[0])).not.toContain('chat.muse.fastloop.stop')
+      await resolve(pending[0]!, { isolated: true, threadId: 'th-1', text: '迟到回答', cacheReadTokens: 5 })
+      expect(answerOf(screen.host)).toBeNull()
+      expect(screen.host.querySelector('[data-testid="foreground-ask-metrics"]')).toBeNull()
+      expect(screen.host.textContent).not.toContain('迟到回答')
+
+      await click(submitButton(screen.host))
+      expect(pending).toHaveLength(2)
+      expect(request).toHaveBeenCalledTimes(2)
+      await resolve(pending[1]!, { isolated: true, threadId: 'th-1', text: '新回答' })
+      expect(answerOf(screen.host)?.textContent).toBe('新回答')
     } finally {
       await screen.unmount()
     }

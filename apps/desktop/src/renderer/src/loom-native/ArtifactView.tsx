@@ -13,7 +13,7 @@ import { AgentMarkdown } from './AgentMarkdown'
 import { ArtifactAnnotation } from './ArtifactAnnotation'
 import { ArtifactPdfPreview } from './ArtifactPdfPreview'
 import { ArtifactPptxPreview } from './ArtifactPptxPreview'
-import { htmlSourceQuote, type ArtifactQuote } from './artifact-quote'
+import { artifactSourceQuoteMatches, htmlSourceQuote, locateArtifactElementQuote, type ArtifactQuote } from './artifact-quote'
 import { readArtifactSourceSelection } from './html-annotation'
 import { markdownDiff, remarkDiff } from './artifact-diff'
 import { Icon } from './icons'
@@ -237,10 +237,12 @@ function savedDrafts(client: object): Map<string, ReviewDraftMemory> {
   return drafts
 }
 
-export function ArtifactView({ selection, dock, onClose, onRefresh, fallbackFocus = null, contextAvailable = true, theme: suppliedTheme, onQuote }: {
+export function ArtifactView({ selection, dock, onClose, onRefresh, fallbackFocus = null, contextAvailable = true, theme: suppliedTheme, onQuote, focusQuote = null }: {
   selection: ArtifactSelection
   dock?: { expanded: boolean; onExpand(): void; onBack(): void; returnOnEscape: boolean }
   onQuote?(quote: ArtifactQuote): void
+  /** 历史选文回看只定位同一份归档、版本和文件。 */
+  focusQuote?: ArtifactQuote | null
   fallbackFocus?: HTMLElement | null
   contextAvailable?: boolean
   theme?: 'day' | 'night'
@@ -257,8 +259,9 @@ export function ArtifactView({ selection, dock, onClose, onRefresh, fallbackFocu
   const html = previewKind === 'html'
   // 只有网页成果才谈得上「当前工作区网页预览」；引用不成立时整条入口不渲染。
   const workspaceReference = html ? artifactWorkspaceReference(artifact.relativePath) : null
-  // 网页成果默认进隔离的视觉预览；源码只在用户显式切换后显示，切回就重新挂 iframe。
-  const [htmlView, setHtmlView] = useState<ArtifactHtmlView>('visual')
+  // 网页成果默认进隔离预览；用户切换或回看已核实的源码引用才显示原文。
+  const [chosenView, setHtmlView] = useState<ArtifactHtmlView>('visual')
+  const [openedQuote, setOpenedQuote] = useState<{ key: string; selector?: string } | null>(null)
   const [annotating, setAnnotating] = useState(false)
 
   // 触发浮层的那个元素：关闭后焦点必须回到它，找不到就交给浏览器默认处理。
@@ -272,6 +275,7 @@ export function ArtifactView({ selection, dock, onClose, onRefresh, fallbackFocu
     [bundle, artifact, selection.candidate])
   const documentText = useRef<HTMLDivElement>(null)
   const [textSelection, setTextSelection] = useState<string | null>(null)
+  const [sourceStart, setSourceStart] = useState<number | null>(null)
   const [dialogExpanded, setDialogExpanded] = useState(false)
   const expanded = dock?.expanded ?? dialogExpanded
   const expandButton = useRef<HTMLButtonElement>(null)
@@ -283,7 +287,7 @@ export function ArtifactView({ selection, dock, onClose, onRefresh, fallbackFocu
     else setDialogExpanded(value => !value)
   }
   // selectionchange 监听只订阅一次；源码态与当前预览文本经 ref 读取，始终以最新原文校验真实 Range。
-  const sourceView = useRef<{ html: boolean; mode: ArtifactHtmlView; text: string | null }>({ html, mode: htmlView, text: null })
+  const sourceView = useRef<{ html: boolean; mode: ArtifactHtmlView; text: string | null }>({ html, mode: 'visual', text: null })
   useEffect(() => {
     const readSelection = (): void => {
       const current = window.getSelection()
@@ -304,6 +308,7 @@ export function ArtifactView({ selection, dock, onClose, onRefresh, fallbackFocu
           setTextSelection(null)
           return
         }
+        setSourceStart(located.range.start)
         setTextSelection(located.text)
         return
       }
@@ -335,6 +340,7 @@ export function ArtifactView({ selection, dock, onClose, onRefresh, fallbackFocu
   useEffect(() => {
     setAnnotating(false)
     // 版本/文件/内容切换后旧选文位置不再可信：清掉选区入口，必须按新原文重新选。
+    setOpenedQuote(null)
     setTextSelection(null)
     const current = window.getSelection()
     const root = documentText.current
@@ -355,9 +361,20 @@ export function ArtifactView({ selection, dock, onClose, onRefresh, fallbackFocu
 
   // 预览回执按完整读取范围归属：同 ID 不同 SHA/版本或重试一换，旧回执立即失效。
   const [retry, setRetry] = useState(0)
-  const readScope = useMemo(() => ({}), [client, missionId, artifact.artifactId, artifact.sha256, facts.version, retry])
+  const readScope = useMemo(() => ({}), [client, missionId, artifact.artifactId, artifact.relativePath, artifact.sha256, facts.version, retry])
   const [loaded, setLoaded] = useState<{ scope: object; state: ArtifactPreviewState } | null>(null)
   const preview: ArtifactPreviewState = loaded?.scope === readScope ? loaded.state : { status: 'reading' }
+  const quoteVersion = typeof facts.version === 'number' && Number.isSafeInteger(facts.version) && facts.version >= 1 ? facts.version : null
+  const replay = useMemo(() => {
+    if (!html || preview.status !== 'ready' || !focusQuote?.sourceRange || quoteVersion === null) return null
+    const target = { artifactId: artifact.artifactId, version: quoteVersion, file: artifact.relativePath, sourceText: preview.text }
+    if (!artifactSourceQuoteMatches(focusQuote, target)) return null
+    const { start, end } = focusQuote.sourceRange
+    const key = JSON.stringify([target.artifactId, target.version, target.file, start, end, focusQuote.selector])
+    return { key, start, end, target, quote: focusQuote }
+  }, [html, preview, focusQuote, quoteVersion, artifact.artifactId, artifact.relativePath])
+  // 首次回看直接渲染源码，不先挂载网页；展开或父级重建同一引用都不抢回用户的视图和选区。
+  const htmlView = replay && replay.key !== openedQuote?.key ? 'source' : chosenView
   sourceView.current = { html, mode: htmlView, text: preview.status === 'ready' ? preview.text : null }
   useEffect(() => {
     let live = true
@@ -366,6 +383,33 @@ export function ArtifactView({ selection, dock, onClose, onRefresh, fallbackFocu
     })
     return () => { live = false }
   }, [client, missionId, artifact.artifactId, readScope])
+
+  useEffect(() => {
+    if (!replay) { setOpenedQuote(null); return }
+    if (openedQuote?.key === replay.key) return
+    const pre = documentText.current?.querySelector('pre[data-html-view="source"]')
+    const node = pre?.firstChild
+    const current = window.getSelection()
+    if (!pre || !node || node.nodeType !== Node.TEXT_NODE || node.nextSibling || node.nodeValue !== replay.target.sourceText || !current) return
+    // id 只作附加标记；即使无效或重复，也只能选已核对的原始 UTF-16 区间。
+    const anchor = locateArtifactElementQuote(replay.quote, replay.target)
+    const range = document.createRange()
+    range.setStart(node, replay.start)
+    range.setEnd(node, replay.end)
+    current.removeAllRanges()
+    current.addRange(range)
+    setHtmlView('source')
+    setOpenedQuote({ key: replay.key, selector: anchor?.selector })
+    const located = readArtifactSourceSelection(pre, replay.target.sourceText, current)
+    setSourceStart(located.ok ? located.range.start : null)
+    setTextSelection(located.ok ? located.text : null)
+    // 长源码的中点不等于选区；按实际 Range 在阅读器内定位，不推算行高。
+    const pane = pre.scrollHeight > pre.clientHeight ? pre : pre.closest('.ln-artifact-document')
+    if (pane && typeof range.getBoundingClientRect === 'function') {
+      const rect = range.getBoundingClientRect()
+      if (rect.height > 0) pane.scrollTop += rect.top - pane.getBoundingClientRect().top - (pane.clientHeight - rect.height) / 2
+    }
+  }, [replay, openedQuote])
 
   // Keep unknown writes under their original immutable intent. Reopening the same
   // artifact restores that intent instead of creating another acceptance command.
@@ -501,7 +545,6 @@ export function ArtifactView({ selection, dock, onClose, onRefresh, fallbackFocu
   }
   // 只有真实静态图片进入首批精确区域批注；HTML 不把外框当元素坐标，保持原预览与选文引用。
   const imageReady = preview.status === 'media' && preview.media.kind === 'image' && imageUrl !== null
-  const quoteVersion = typeof facts.version === 'number' && Number.isSafeInteger(facts.version) && facts.version >= 1 ? facts.version : null
   const canAnnotate = typeof onQuote === 'function' && contextAvailable && imageReady && quoteVersion !== null
   useEffect(() => {
     if (!canAnnotate) setAnnotating(false)
@@ -660,7 +703,9 @@ export function ArtifactView({ selection, dock, onClose, onRefresh, fallbackFocu
                     <ArtifactHtmlFrame text={preview.text} fileName={fileName}/>
                     {workspaceReference !== null && <ArtifactWorkspacePreviewEntry threadId={bundle.mission.threadId} reference={workspaceReference} onOpened={closeReader}/>}
                   </>
-              : <pre className="ln-artifact-text" data-html-view={html ? 'source' : undefined}>{preview.text}</pre>
+              : <pre className="ln-artifact-text" data-html-view={html ? 'source' : undefined}
+                  data-html-element-anchor={replay && openedQuote?.key === replay.key && sourceStart === replay.start
+                    && textSelection === replay.quote.text ? openedQuote.selector : undefined}>{preview.text}</pre>
 
   // 可写入口只有一种条件：候选是链头且尚无评审；已有回执则一律锁住。
   const candidate = facts.candidate
@@ -683,6 +728,7 @@ export function ArtifactView({ selection, dock, onClose, onRefresh, fallbackFocu
             <span className="ln-artifact-head-actions">
               {html && preview.status === 'ready' && <ArtifactHtmlViewSwitch mode={htmlView} onChange={next => {
                 setHtmlView(next); setTextSelection(null); setActionNotice(null)
+                if (openedQuote) setOpenedQuote({ key: openedQuote.key })
               }}/>}
               {canAnnotate && <button
                 ref={annotateButton} type="button" className="ln-artifact-download" data-testid="artifact-annotate"

@@ -58,12 +58,11 @@ private enum LoomLiveActivities {
             return nil
         }
         guard active.rounded() == active, pending.rounded() == pending else { return nil }
-        guard verifiedAtMs > 0 else { return nil }
+        guard verifiedAtMs > 0, verifiedAtMs.rounded() == verifiedAtMs else { return nil }
         let verifiedAt = Date(timeIntervalSince1970: verifiedAtMs / 1000)
         let now = Date()
         // Accept only a fresh local verification: not in the future, not already stale.
-        guard verifiedAt <= now.addingTimeInterval(5) else { return nil }
-        guard verifiedAt >= now.addingTimeInterval(-staleInterval) else { return nil }
+        guard verifiedAt <= now, verifiedAt > now.addingTimeInterval(-staleInterval) else { return nil }
         return LoomVerifiedState(
             active: Int(active),
             pending: Int(pending),
@@ -95,8 +94,13 @@ private enum LoomLiveActivities {
     static func start(_ input: LoomVerifiedState) async throws -> Bool {
         guard #available(iOS 16.2, *) else { throw LoomLiveFailure.unavailable }
         guard ActivityAuthorizationInfo().areActivitiesEnabled else { throw LoomLiveFailure.disabled }
+        // A serial queue wait must not create a card whose counts already expired.
+        guard Date() < input.expiresAt else { throw LoomLiveFailure.input }
         // Never stack duplicates: any leftover LOOM activity from an earlier session ends first.
         await endAll()
+        // Ending previous cards can suspend past the deadline or an iOS opt-out.
+        guard Date() < input.expiresAt else { throw LoomLiveFailure.input }
+        guard ActivityAuthorizationInfo().areActivitiesEnabled else { throw LoomLiveFailure.disabled }
         let activityContent = content(input)
         do {
             _ = try Activity<LoomCounts>.request(
@@ -112,15 +116,18 @@ private enum LoomLiveActivities {
 
     static func update(_ input: LoomVerifiedState) async -> Bool {
         guard #available(iOS 16.2, *) else { return false }
+        // Never write counts that expired while this update waited in the serial queue.
+        guard Date() < input.expiresAt else { return false }
         let activities = Activity<LoomCounts>.activities
         // Update existing only. No activity means the user, the system or a prior stop ended it.
         guard let current = activities.first else { return false }
         for extra in activities.dropFirst() {
             await extra.end(nil, dismissalPolicy: .immediate)
         }
+        guard Date() < input.expiresAt, ActivityAuthorizationInfo().areActivitiesEnabled else { return false }
         await current.update(content(input))
         let remaining = Activity<LoomCounts>.activities
-        return remaining.contains { $0.id == current.id }
+        return Date() < input.expiresAt && remaining.contains { $0.id == current.id }
     }
 
     static func stop() async {

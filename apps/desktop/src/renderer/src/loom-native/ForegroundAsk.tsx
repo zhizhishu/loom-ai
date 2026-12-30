@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import type { ThreadClient } from '../camp-client'
 import { useUiText } from '../interface-language'
+import { knownSubagentUsage, subagentUsageText } from './subagent-usage'
 import { VoiceDraft } from './VoiceDraft'
 
 export const FOREGROUND_ASK_TIMEOUT_MS = 30_000
@@ -17,6 +18,10 @@ export type ForegroundAskController = {
   answer: string | null
   status: ForegroundAskStatus
   pending: boolean
+  durationMs?: number | null
+  cacheReadTokens?: number | null
+  /** Drop only this page's wait, not the request or any background work. */
+  cancelWait?(): void
   setText(value: string): void
   ask(text?: string): Promise<void>
 }
@@ -45,6 +50,7 @@ type AskFlight = {
   client: Pick<ThreadClient, 'request'>
   threadId: string
   scope: string
+  startedAt: number
   timer?: ReturnType<typeof setTimeout>
 }
 
@@ -62,6 +68,13 @@ export function readForegroundAskAnswer(raw: unknown, threadId: string): string 
   return row.text
 }
 
+/** Never infer cache usage or display metadata from a rejected answer. */
+export function readForegroundAskCacheReadTokens(raw: unknown, threadId: string): number | null {
+  if (readForegroundAskAnswer(raw, threadId) === null) return null
+  const { cacheReadTokens } = raw as { cacheReadTokens?: unknown }
+  return knownSubagentUsage({ cacheReadTokens })?.cacheReadTokens ?? null
+}
+
 /** Dictation offers append-only final fragments; repeated identical fragments are never swallowed. */
 export function appendDictationText(current: string, value: string): string {
   return current + value
@@ -75,9 +88,14 @@ export function useForegroundAsk({
 }: ForegroundAskOptions): ForegroundAskController {
   const scope = `${clientToken(client)}:${threadId ?? ''}:${scopeKey ?? ''}`
   const [text, setTextState] = useState('')
-  const [view, setView] = useState<{ client: Pick<ThreadClient, 'request'> | null | undefined; scope: string; answer: string | null; status: ForegroundAskStatus }>({
-    client, scope, answer: null, status: 'idle'
-  })
+  const [view, setView] = useState<{
+    client: ForegroundAskOptions['client']
+    scope: string
+    answer: string | null
+    status: ForegroundAskStatus
+    durationMs?: number | null
+    cacheReadTokens?: number | null
+  }>({ client, scope, answer: null, status: 'idle' })
   const textRef = useRef('')
   const currentRef = useRef({ client, threadId, scope })
   currentRef.current = { client, threadId, scope }
@@ -113,7 +131,14 @@ export function useForegroundAsk({
     setTextState(value)
   }, [client, scope, generation])
 
+  const cancelWait = useCallback(() => {
+    if (generationRef.current !== generation || flightRef.current?.scope !== scope) return
+    clearFlight()
+    setView({ client, scope, answer: null, status: 'idle' })
+  }, [clearFlight, client, scope, generation])
+
   const ask = useCallback(async (override?: string) => {
+    if (generationRef.current !== generation) return
     const question = (override !== undefined ? override : textRef.current).trim()
     if (!question) return
     const { client: activeClient, threadId: activeThreadId, scope: activeScope } = currentRef.current
@@ -122,7 +147,7 @@ export function useForegroundAsk({
     // An identical double submit while the same question is in flight never double-posts.
     if (pending && pending.scope === activeScope && pending.question === question) return
     clearFlight()
-    const flight: AskFlight = { question, client: activeClient, threadId: activeThreadId, scope: activeScope }
+    const flight: AskFlight = { question, client: activeClient, threadId: activeThreadId, scope: activeScope, startedAt: performance.now() }
     flightRef.current = flight
     setView({ client: activeClient, scope: activeScope, answer: null, status: 'asking' })
     if (timeoutMs > 0 && Number.isFinite(timeoutMs)) {
@@ -140,9 +165,16 @@ export function useForegroundAsk({
       if (flight.timer !== undefined) clearTimeout(flight.timer)
       flightRef.current = null
       const reply = readForegroundAskAnswer(response, activeThreadId)
-      setView(reply === null
-        ? { client: activeClient, scope: activeScope, answer: null, status: 'failed' }
-        : { client: activeClient, scope: activeScope, answer: reply, status: 'answered' })
+      if (reply === null) {
+        setView({ client: activeClient, scope: activeScope, answer: null, status: 'failed' })
+        return
+      }
+      const elapsed = performance.now() - flight.startedAt
+      setView({
+        client: activeClient, scope: activeScope, answer: reply, status: 'answered',
+        durationMs: Number.isFinite(elapsed) && elapsed >= 0 ? Math.round(elapsed) : null,
+        cacheReadTokens: readForegroundAskCacheReadTokens(response, activeThreadId)
+      })
     } catch {
       if (flightRef.current !== flight) return
       const current = currentRef.current
@@ -151,12 +183,17 @@ export function useForegroundAsk({
       flightRef.current = null
       setView({ client: activeClient, scope: activeScope, answer: null, status: 'failed' })
     }
-  }, [clearFlight, timeoutMs])
+  }, [clearFlight, generation, timeoutMs])
 
   const active = view.client === client && view.scope === scope
   const answer = active ? view.answer : null
   const status: ForegroundAskStatus = active ? view.status : 'idle'
-  return { scope, text: active ? text : '', answer, status, pending: status === 'asking', setText, ask }
+  return {
+    scope, text: active ? text : '', answer, status, pending: status === 'asking',
+    durationMs: active ? view.durationMs ?? null : null,
+    cacheReadTokens: active ? view.cacheReadTokens ?? null : null,
+    cancelWait, setText, ask
+  }
 }
 
 export type ForegroundAskMode = 'ask' | 'supplement' | 'new-task'
@@ -226,6 +263,10 @@ export function ForegroundAsk({ controller, onClose, draft, plainText, canSupple
     void controller.ask()
   }
   const reply = controller.status === 'answered' && controller.answer !== null ? controller.answer : undefined
+  const { durationMs, cacheReadTokens } = controller
+  const durationText = typeof durationMs === 'number' && Number.isSafeInteger(durationMs) && durationMs >= 0
+    ? t('实际耗时 {0} 毫秒', durationMs) : null
+  const cacheText = typeof cacheReadTokens === 'number' ? subagentUsageText({ cacheReadTokens }) : null
   return <section className="ln-composer" data-testid="foreground-ask"
     aria-label={t('前台快问')} aria-busy={controller.pending || undefined}
     onKeyDown={event => {
@@ -262,16 +303,27 @@ export function ForegroundAsk({ controller, onClose, draft, plainText, canSupple
         {canImport && <button type="button" className="ln-action" data-testid="foreground-ask-import"
           onClick={() => setText(draft)}>{t('带入当前输入')}</button>}
         <button type="button" className="ln-action is-primary" data-testid="foreground-ask-submit"
-          disabled={!controller.text.trim()} onClick={() => { void controller.ask() }}>{t('快问')}</button>
+          disabled={!controller.text.trim()} onClick={() => { if (!composing.current) void controller.ask() }}>{t('快问')}</button>
       </div>
     </form>}
     {activeMode === 'ask' && <details className="ln-system-records">
       <summary>{t('语音')}</summary>
       <VoiceDraft key={controller.scope} onText={appendDictation(controller.scope)} reply={reply} disabled={controller.pending}/>
     </details>}
-    {activeMode === 'ask' && controller.status === 'asking' && <p className="ln-run-meta" role="status">{t('正在快问…')}</p>}
-    {activeMode === 'ask' && controller.status === 'answered' && controller.answer !== null && <p className="ln-run-meta"
-      data-testid="foreground-ask-answer" role="status" aria-live="polite">{controller.answer}</p>}
+    {activeMode === 'ask' && controller.status === 'asking' && <div className="ln-run-meta" role="status">
+      <span>{t('正在快问…')}</span>
+      {controller.cancelWait && <button type="button" className="ln-action" data-testid="foreground-ask-ignore"
+        title={t('只在本页忽略这次等待，不会停止后台任务或取消已发出的请求。')}
+        onClick={controller.cancelWait}>{t('仅本地忽略等待')}</button>}
+    </div>}
+    {activeMode === 'ask' && reply !== undefined && <>
+      <p className="ln-run-meta" data-testid="foreground-ask-answer" role="status" aria-live="polite">{reply}</p>
+      {(durationText !== null || cacheText !== null) && <p className="ln-run-meta" data-testid="foreground-ask-metrics">
+        {durationText !== null && <span data-testid="foreground-ask-duration">{durationText}</span>}
+        {durationText !== null && cacheText !== null && ' · '}
+        {cacheText !== null && <span data-testid="foreground-ask-cache">{cacheText}</span>}
+      </p>}
+    </>}
     {activeMode === 'ask' && controller.status === 'failed' && <p className="ln-run-meta" role="status">{t('前台快问暂时没有回答，请稍后再试。')}</p>}
     {activeMode === 'ask' && controller.status === 'expired' && <p className="ln-run-meta" role="status">{t('这次问答已过期，请重新提问。')}</p>}
   </section>

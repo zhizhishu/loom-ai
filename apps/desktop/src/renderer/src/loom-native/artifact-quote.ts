@@ -31,6 +31,12 @@ import {
   sourceRangeAt,
   type ArtifactSourceRange
 } from './html-annotation'
+import {
+  htmlElementAnchorMatches,
+  parseHtmlElementAnchorSelector,
+  readHtmlElementAnchor,
+  type HtmlElementAnchor
+} from './html-element-anchor'
 
 export interface ArtifactQuote {
   artifactId: string
@@ -182,9 +188,35 @@ export function htmlSourceQuote(input: {
   if (typeof input.text !== 'string' || input.text.trim() === '' || input.text.length > QUOTE_TEXT_MAX) return null
   const located = sourceRangeAt(input.sourceText, input.start, input.end)
   if (located === null || input.sourceText.slice(located.start, located.end) !== input.text) return null
+  // 只有选区确实落在唯一显式 id 元素里时才附元素 selector；有歧义/注释/脚本内一律退回纯选文。
+  // readHtmlElementAnchor 已一次校验唯一性、完整闭合、长度与精确 offset，不再二次扫描。
+  const anchor = readHtmlElementAnchor(input.sourceText, { start: located.start, end: located.end })
   return {
-    artifactId, version: input.version, kind: 'text', text: input.text, file, sourceRange: located
+    artifactId, version: input.version, kind: 'text', text: input.text, file, sourceRange: located,
+    ...(anchor ? { selector: anchor.selector } : {})
   }
+}
+
+/** 从源码引用里读回元素 selector（仅 `#id` 形式）；普通文本引用返回 null。 */
+export function artifactSourceElementSelector(quote: ArtifactQuote): string | null {
+  if (!isArtifactSourceQuote(quote)) return null
+  const id = parseHtmlElementAnchorSelector(quote.selector)
+  return id === null ? null : `#${id}`
+}
+
+/**
+ * 当前版本回跳定位：引用必须仍绑定同一成果/版本/文件、原选文偏移与正文一致，
+ * 且 `#id` 在当前原文里仍唯一、引用区间仍落在该元素内。否则返回 null 退回原选文。
+ */
+export function locateArtifactElementQuote(
+  quote: ArtifactQuote,
+  target: { artifactId: string; version: number; file: string; sourceText: string }
+): HtmlElementAnchor | null {
+  if (!artifactSourceQuoteMatches(quote, target)) return null
+  if (!isArtifactSourceRange(quote.sourceRange)) return null
+  const selector = artifactSourceElementSelector(quote)
+  if (selector === null) return null
+  return htmlElementAnchorMatches(target.sourceText, selector, quote.sourceRange, quote.text)
 }
 
 /** 校验源码文本引用仍指向当前成果、版本、文件，且位置切出的原文与引用正文一致。 */

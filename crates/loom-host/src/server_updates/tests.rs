@@ -356,6 +356,29 @@ async fn wait_status(updates: &ServerUpdates, expected: &str) {
 }
 
 #[test]
+fn transient_retries_require_the_original_archive_source_and_a_gateway_failure() {
+    let source = reqwest::Url::parse("https://github.com/owner/release/archive").unwrap();
+    assert!(same_download_source(&source, source.as_str()));
+    for changed in [
+        "https://other.invalid/owner/release/archive",
+        "https://github.com/owner/release/other",
+        "http://github.com/owner/release/archive",
+    ] {
+        let actual = reqwest::Url::parse(changed).unwrap();
+        assert!(!same_download_source(&actual, source.as_str()));
+    }
+    assert!(!trusted_transport(
+        &reqwest::Url::parse("http://other.invalid/").unwrap()
+    ));
+    for status in [200, 206, 302, 403, 404, 416, 429, 500, 502, 503, 504] {
+        assert_eq!(
+            transient_download_status(reqwest::StatusCode::from_u16(status).unwrap()),
+            matches!(status, 502..=504)
+        );
+    }
+}
+
+#[test]
 fn content_range_and_object_validators_fail_closed() {
     assert_eq!(parse_content_range("bytes 10-19/20"), Some((10, 19, 20)));
     for invalid in [
@@ -500,6 +523,12 @@ enum AssetReply {
     NoValidatorsFullOnRetry,
     NoValidatorsUnexpectedPartial,
     ZeroByteFirstPacket,
+    ConnectionDroppedOnce,
+    ConnectionDroppedThenUnavailable,
+    TransientUnavailableOnce,
+    TransientUnavailableAlways,
+    TransientThenInterrupted,
+    TransientThenTampered,
 }
 
 #[cfg(unix)]
@@ -597,6 +626,28 @@ async fn spawn_fake_update_server(
                 asset_requests += 1;
                 recorded.lock().unwrap().push(range.clone());
                 if asset_requests == 1 {
+                    if matches!(
+                        reply,
+                        AssetReply::ConnectionDroppedOnce
+                            | AssetReply::ConnectionDroppedThenUnavailable
+                    ) {
+                        drop(socket);
+                        continue;
+                    }
+                    if matches!(
+                        reply,
+                        AssetReply::TransientUnavailableOnce
+                            | AssetReply::TransientUnavailableAlways
+                            | AssetReply::TransientThenInterrupted
+                            | AssetReply::TransientThenTampered
+                    ) {
+                        let body = b"service unavailable";
+                        let head = test_response_head("503 Service Unavailable", body.len(), "");
+                        socket.write_all(head.as_bytes()).await.unwrap();
+                        socket.write_all(body).await.unwrap();
+                        let _ = socket.flush().await;
+                        continue;
+                    }
                     let head = match reply {
                         AssetReply::EofShortNoLength => {
                             format!(
@@ -610,7 +661,16 @@ async fn spawn_fake_update_server(
                     let _ = socket.flush().await;
                     continue;
                 }
-                let expected = if no_validators {
+                let transient = matches!(
+                    reply,
+                    AssetReply::ConnectionDroppedOnce
+                        | AssetReply::ConnectionDroppedThenUnavailable
+                        | AssetReply::TransientUnavailableOnce
+                        | AssetReply::TransientUnavailableAlways
+                        | AssetReply::TransientThenInterrupted
+                        | AssetReply::TransientThenTampered
+                );
+                let expected = if no_validators || transient {
                     None
                 } else {
                     Some(format!("bytes={break_at}-{}", bytes.len() - 1))
@@ -717,6 +777,28 @@ async fn spawn_fake_update_server(
                         ),
                         rest.to_vec(),
                     ),
+                    AssetReply::ConnectionDroppedOnce | AssetReply::TransientUnavailableOnce => (
+                        test_response_head("200 OK", bytes.len(), VALIDATORS),
+                        bytes.clone(),
+                    ),
+                    AssetReply::ConnectionDroppedThenUnavailable
+                    | AssetReply::TransientUnavailableAlways => (
+                        test_response_head(
+                            "503 Service Unavailable",
+                            b"service unavailable".len(),
+                            "",
+                        ),
+                        b"service unavailable".to_vec(),
+                    ),
+                    AssetReply::TransientThenInterrupted => (
+                        test_response_head("200 OK", bytes.len(), VALIDATORS),
+                        bytes[..break_at].to_vec(),
+                    ),
+                    AssetReply::TransientThenTampered => {
+                        let mut body = bytes.clone();
+                        body[0] ^= 0xff;
+                        (test_response_head("200 OK", body.len(), VALIDATORS), body)
+                    }
                 };
                 socket.write_all(head.as_bytes()).await.unwrap();
                 socket.write_all(&body).await.unwrap();
@@ -862,6 +944,117 @@ async fn range_unavailable_200_rewinds_from_zero_once() {
             fixture.bytes
         );
         assert_eq!(updates.snapshot()["downloadPercent"], 100.0);
+        server.task.abort();
+        drop(updates);
+        fs::remove_dir_all(&fixture.fixture).unwrap();
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn transient_archive_failures_recover_once_from_same_source_and_fail_closed() {
+    for (label, reply, should_succeed) in [
+        (
+            "dropped first connection",
+            AssetReply::ConnectionDroppedOnce,
+            true,
+        ),
+        (
+            "a drop and then 503 exhaust the same retry budget",
+            AssetReply::ConnectionDroppedThenUnavailable,
+            false,
+        ),
+        (
+            "503 then full archive",
+            AssetReply::TransientUnavailableOnce,
+            true,
+        ),
+        (
+            "503 twice is bounded",
+            AssetReply::TransientUnavailableAlways,
+            false,
+        ),
+        (
+            "recovery interruption uses remaining budget",
+            AssetReply::TransientThenInterrupted,
+            false,
+        ),
+        (
+            "503 then tampered retry is not retried again",
+            AssetReply::TransientThenTampered,
+            false,
+        ),
+    ] {
+        let version = "999.0.0";
+        let fixture = make_resume_fixture(version);
+        let break_at = (fixture.bytes.len() / 2).max(1);
+        let server = spawn_fake_update_server(&fixture, break_at, reply).await;
+        let mut updates = ServerUpdates::new(&fixture.data, vec![]).unwrap();
+        attach_update_server(&mut updates, &fixture, &server.origin);
+        updates.call(UpdateRequest::Check {}).await.unwrap();
+        wait_status(&updates, "available").await;
+        updates
+            .call(UpdateRequest::Download {
+                version: version.into(),
+            })
+            .await
+            .unwrap();
+        if should_succeed {
+            wait_status(&updates, "ready_to_install").await;
+            let requests = server.ranges.lock().unwrap().clone();
+            assert_eq!(requests, vec![None, None], "{label}: one same-source retry");
+            let staged: Vec<_> = fs::read_dir(fixture.data.join("updates"))
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .collect();
+            assert_eq!(staged.len(), 1);
+            assert_eq!(
+                fs::read(staged[0].join(&fixture.asset)).unwrap(),
+                fixture.bytes
+            );
+            assert_eq!(updates.snapshot()["downloadPercent"], 100.0);
+        } else {
+            wait_status(&updates, "download_failed").await;
+            let requests = server.ranges.lock().unwrap().clone();
+            assert_eq!(requests, vec![None, None], "{label}: retry hard cap");
+            let snapshot = updates.snapshot();
+            assert_eq!(snapshot["failureReason"], "download_failed", "{label}");
+            assert!(
+                updates.0.state.lock().unwrap().prepared.is_none(),
+                "{label}"
+            );
+            assert_eq!(
+                fs::read_to_string(fixture.root.join("package-info")).unwrap(),
+                fixture.old_info,
+                "{label}: installed program unchanged"
+            );
+            assert_eq!(
+                fs::read_to_string(fixture.root.join("loom-server")).unwrap(),
+                "old",
+                "{label}"
+            );
+            assert_eq!(
+                fs::read_to_string(fixture.data.join("sentinel")).unwrap(),
+                "retained data",
+                "{label}"
+            );
+            assert!(
+                updates
+                    .call(UpdateRequest::Install {
+                        version: version.into(),
+                    })
+                    .await
+                    .is_err(),
+                "{label}: install stays fenced"
+            );
+            assert!(
+                fs::read_dir(fixture.data.join("updates"))
+                    .unwrap()
+                    .next()
+                    .is_none(),
+                "{label}: staged archive rolled back"
+            );
+        }
         server.task.abort();
         drop(updates);
         fs::remove_dir_all(&fixture.fixture).unwrap();

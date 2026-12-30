@@ -34,19 +34,16 @@ function isCount(value) {
  */
 export function verifiedLiveCounts(summary) {
   if (!isRecord(summary)) return null;
-  const { active, pending, unknownActive, unknownPending } = summary;
+  const { active, pending, unknownActive, unknownPending, total } = summary;
   if (!Array.isArray(active) || !Array.isArray(pending)) return null;
+  if (!isCount(total) || active.length > total || pending.length > total) return null;
   if (!Array.isArray(unknownActive) || !Array.isArray(unknownPending)) return null;
   if (unknownActive.length > 0 || unknownPending.length > 0) return null;
-  if (!active.every((entry) => isRecord(entry) && isCount(entry.activeCount) && entry.activeCount > 0)) {
-    return null;
+  for (const entry of active) {
+    if (!isRecord(entry) || !isCount(entry.activeCount) || entry.activeCount === 0) return null;
   }
-  if (
-    !pending.every(
-      (entry) => isRecord(entry) && isCount(entry.pendingApprovals) && entry.pendingApprovals > 0,
-    )
-  ) {
-    return null;
+  for (const entry of pending) {
+    if (!isRecord(entry) || !isCount(entry.pendingApprovals) || entry.pendingApprovals === 0) return null;
   }
   return { active: active.length, pending: pending.length };
 }
@@ -97,7 +94,7 @@ export function createLiveActivityController(options = {}) {
   const now = typeof options.now === 'function' ? options.now : () => Date.now();
   const staleMs =
     typeof options.staleMs === 'number' && Number.isFinite(options.staleMs) && options.staleMs > 0
-      ? options.staleMs
+      ? Math.min(options.staleMs, LIVE_STALE_MS)
       : LIVE_STALE_MS;
   const usable = Boolean(
     bridge &&
@@ -121,6 +118,11 @@ export function createLiveActivityController(options = {}) {
   let live = false;
   /** Last fully verified snapshot for the current generation: `{ counts, verifiedAt }`. */
   let latest = null;
+  /**
+   * Newest legitimate verification time seen for the current generation. It survives
+   * invalidation, disable and expiry so a late older scan cannot re-arm the snapshot.
+   */
+  let newestVerifiedAt = null;
   /** Bumped on every disarm/disable/reset; an older start/update result is discarded. */
   let token = 0;
   let disposed = false;
@@ -179,6 +181,7 @@ export function createLiveActivityController(options = {}) {
   }
 
   function getState() {
+    expireIfDue();
     return state;
   }
 
@@ -191,6 +194,7 @@ export function createLiveActivityController(options = {}) {
     const connected = nextLive === true;
     if (nextGeneration === generation && connected === live) return Promise.resolve(true);
     if (nextGeneration !== generation || !connected) {
+      if (nextGeneration !== generation) newestVerifiedAt = null;
       generation = nextGeneration;
       live = connected;
       // Also runs on first bind, so any activity left by a previous launch ends.
@@ -200,12 +204,18 @@ export function createLiveActivityController(options = {}) {
     return Promise.resolve(true);
   }
 
-  /** Stop and clear everything, including any leftover native activity on launch. */
-  function reset() {
+  function retire(error) {
     token += 1;
     latest = null;
-    if (usable) setState(clearPublished({ error: null }));
-    return stopNative();
+    // Queue cleanup before notifying subscribers that a new start is possible.
+    const stopped = stopNative();
+    if (usable) setState(clearPublished({ error }));
+    return stopped;
+  }
+
+  /** Stop and clear everything, including any leftover native activity on launch. */
+  function reset() {
+    return retire(null);
   }
 
   /**
@@ -218,56 +228,107 @@ export function createLiveActivityController(options = {}) {
     const { generation: readGeneration, live: readLive, summary } = input;
     // A late snapshot from a retired generation or a non-live link is ignored here;
     // `setSession` already ended anything that belonged to it.
-    if (readGeneration !== generation || readLive !== true) return;
+    if (!live || generation === null || readGeneration !== generation || readLive !== true) return;
+    const verifiedAt = input.verifiedAt === undefined ? now() : input.verifiedAt;
     const counts = verifiedLiveCounts(summary);
-    if (counts === null) {
+    const fresh = isFresh(verifiedAt);
+    // Only a legitimate, fresh, strictly older snapshot may be ignored. Invalid or
+    // expired inputs still clear/retire below and never lower the timestamp floor;
+    // equal timestamps stay allowed so a fresh same-millisecond update still runs.
+    const timestamp =
+      isCount(verifiedAt) && verifiedAt > 0 && verifiedAt <= now() ? verifiedAt : null;
+    if (
+      counts !== null &&
+      fresh &&
+      timestamp !== null &&
+      newestVerifiedAt !== null &&
+      timestamp < newestVerifiedAt
+    ) {
+      return;
+    }
+    if (timestamp !== null && (newestVerifiedAt === null || timestamp > newestVerifiedAt)) {
+      newestVerifiedAt = timestamp;
+    }
+    if (counts === null || !fresh) {
       latest = null;
       if (state.enabled || state.phase === 'starting') {
-        token += 1;
-        setState(clearPublished({ error: 'unverified' }));
-        void stopNative();
+        void retire(counts === null ? 'unverified' : 'stale');
+      } else if (counts !== null && state.error === null) {
+        setState({ error: 'stale' });
       }
       return;
     }
-    const readAt = input.verifiedAt;
-    const verifiedAt =
-      typeof readAt === 'number' && Number.isFinite(readAt) && readAt > 0 ? readAt : now();
-    const snapshot = { counts, verifiedAt };
-    latest = snapshot;
-    if (state.phase === 'on') void pushUpdate(snapshot);
+    expireIfDue();
+    latest = { counts, verifiedAt };
+    if (state.phase === 'on') void publish(latest, false);
     else if (state.error !== null) setState({ error: null });
   }
 
-  function pushUpdate(snapshot) {
-    const updateToken = token;
+  function isFresh(verifiedAt) {
+    if (!isCount(verifiedAt) || verifiedAt === 0) return false;
+    const age = now() - verifiedAt;
+    return age >= 0 && age < staleMs;
+  }
+
+  // ActivityKit owns the deadline during suspension. Reconcile it before reusing
+  // the published state in JS, even when no new scan has finished yet.
+  function expireIfDue() {
+    if (state.phase !== 'on' || isFresh(state.verifiedAt)) return false;
+    void retire('stale');
+    return true;
+  }
+
+  function publish(snapshot, starting) {
+    const writeToken = token;
     return enqueue(async () => {
-      if (!usable || disposed || state.phase !== 'on' || token !== updateToken || !live) return false;
-      let ok = false;
-      try {
-        ok =
-          (await bridge.update(
-            snapshot.counts.active,
-            snapshot.counts.pending,
-            snapshot.verifiedAt,
-          )) === true;
-      } catch {
-        ok = false;
+      if (disposed || token !== writeToken || !live || latest === null) return false;
+      // Updates already have a successor queued. During start we own the only write.
+      if (!starting && latest !== snapshot) return false;
+      let create = starting;
+      for (;;) {
+        const target = latest;
+        if (!isFresh(target.verifiedAt)) {
+          void retire('stale');
+          return false;
+        }
+        let ok = false;
+        try {
+          const { active, pending } = target.counts;
+          ok = (create
+            ? await bridge.start(active, pending, target.verifiedAt)
+            : await bridge.update(active, pending, target.verifiedAt)) === true;
+        } catch {
+          ok = false;
+        }
+        // Retiring already queued a stop. Never queue another behind a newer start.
+        if (token !== writeToken || latest === null) return false;
+        if (!starting && latest !== target) return false;
+        if (!ok) {
+          const failure = create ? 'rejected' : 'update-failed';
+          void retire(isFresh(target.verifiedAt) ? failure : 'stale');
+          return false;
+        }
+        if (latest !== target) {
+          // A scan superseded an in-flight start. Do not claim its counts until
+          // the existing card has actually acknowledged that fresh update.
+          create = false;
+          continue;
+        }
+        if (!isFresh(target.verifiedAt)) {
+          void retire('stale');
+          return false;
+        }
+        setState({
+          phase: 'on',
+          enabled: true,
+          active: target.counts.active,
+          pending: target.counts.pending,
+          verifiedAt: target.verifiedAt,
+          expiresAt: target.verifiedAt + staleMs,
+          error: null,
+        });
+        return true;
       }
-      if (token !== updateToken || state.phase !== 'on') return false;
-      if (!ok) {
-        token += 1;
-        setState(clearPublished({ error: 'update-failed' }));
-        void stopNative();
-        return false;
-      }
-      setState({
-        active: snapshot.counts.active,
-        pending: snapshot.counts.pending,
-        verifiedAt: snapshot.verifiedAt,
-        expiresAt: snapshot.verifiedAt + staleMs,
-        error: null,
-      });
-      return true;
     });
   }
 
@@ -280,90 +341,39 @@ export function createLiveActivityController(options = {}) {
   function invalidateSnapshot() {
     // A pending start still owns the old counts. Retire it exactly once.
     if (state.phase === 'starting') void reset();
-    else latest = null;
+    else if (!expireIfDue()) latest = null;
   }
 
   /** Explicit user opt-in: create the activity only from a fresh verified snapshot. */
   function enable() {
-    if (!usable || disposed) return Promise.resolve(false);
+    if (!usable || disposed || expireIfDue()) return Promise.resolve(false);
     if (state.phase === 'on') return Promise.resolve(true);
     if (state.phase === 'starting') return Promise.resolve(false);
     if (!live || latest === null || generation === null) {
       setState(clearPublished({ error: 'unverified' }));
       return Promise.resolve(false);
     }
-    const age = now() - latest.verifiedAt;
-    if (age > staleMs || age < -staleMs) {
+    if (!isFresh(latest.verifiedAt)) {
+      latest = null;
       setState(clearPublished({ error: 'stale' }));
       return Promise.resolve(false);
     }
-    const startToken = ++token;
-    const snapshot = latest;
+    token += 1;
+    const started = publish(latest, true);
     setState({ phase: 'starting', enabled: false, error: null });
-    return enqueue(async () => {
-      if (!usable || disposed || token !== startToken) return false;
-      let ok = false;
-      try {
-        ok =
-          (await bridge.start(
-            snapshot.counts.active,
-            snapshot.counts.pending,
-            snapshot.verifiedAt,
-          )) === true;
-      } catch {
-        ok = false;
-      }
-      if (token !== startToken || disposed) {
-        // Retired while starting: every retire path (reset, disable, dispose,
-        // unknown counts) already queued one stop after this start in the serial
-        // chain. Queueing another here would land after a newer generation's
-        // start and stop its activity.
-        return false;
-      }
-      if (!ok) {
-        setState(clearPublished({ error: 'rejected' }));
-        void stopNative();
-        return false;
-      }
-      setState({
-        phase: 'on',
-        enabled: true,
-        active: snapshot.counts.active,
-        pending: snapshot.counts.pending,
-        verifiedAt: snapshot.verifiedAt,
-        expiresAt: snapshot.verifiedAt + staleMs,
-        error: null,
-      });
-      const newer = latest;
-      if (
-        newer !== null &&
-        token === startToken &&
-        (newer.counts.active !== snapshot.counts.active ||
-          newer.counts.pending !== snapshot.counts.pending ||
-          newer.verifiedAt !== snapshot.verifiedAt)
-      ) {
-        void pushUpdate(newer);
-      }
-      return true;
-    });
+    return started;
   }
 
   /** Explicit user opt-out (or cleanup): retire in-flight work and end immediately. */
   function disable() {
-    token += 1;
     // Turning off drops the snapshot too: turning on again needs a fresh verification.
-    latest = null;
-    if (usable) setState(clearPublished({ error: null }));
-    return stopNative();
+    return reset();
   }
 
   /** Permanently retire this controller (app teardown). */
   function dispose() {
     disposed = true;
-    token += 1;
-    latest = null;
-    if (usable) setState(clearPublished({ error: null }));
-    return stopNative();
+    return reset();
   }
 
   return {

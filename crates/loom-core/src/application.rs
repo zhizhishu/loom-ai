@@ -14392,11 +14392,15 @@ impl Core {
                     )
                     .await
                     .map_err(anyhow::Error::msg)?;
-                    return Ok(json!({
+                    let mut result = json!({
                         "threadId": thread.as_str(),
                         "text": reply.text,
                         "isolated": true
-                    }));
+                    });
+                    if let Some(cache_read_tokens) = reply.cache_read_tokens {
+                        result["cacheReadTokens"] = json!(cache_read_tokens);
+                    }
+                    return Ok(result);
                 }
                 let prompt = p
                     .get("text")
@@ -44293,11 +44297,45 @@ for line in sys.stdin:
                         gate.release.notified().await;
                     }
                     let answer = format!("<think>private-reasoning</think>answer:{prompt}");
-                    let body = format!(
-                        "data: {}\n\ndata: {}\n\ndata: [DONE]\n\n",
-                        json!({"choices":[{"delta":{"content":answer}}]}),
-                        json!({"choices":[{"delta":{},"finish_reason":"stop"}]}),
-                    );
+                    let usage = match prompt.as_str() {
+                        "cache-zero" => Some(json!({"prompt_tokens_details":{"cached_tokens":0}})),
+                        "cache-hit" => Some(json!({"prompt_cache_hit_tokens":13})),
+                        "cache-conflict" => Some(json!({
+                            "prompt_tokens_details":{"cached_tokens":9},
+                            "prompt_cache_hit_tokens":7
+                        })),
+                        "cache-invalid" => Some(json!({
+                            "prompt_tokens_details":{"cached_tokens":-3}
+                        })),
+                        "cache-mixed" => Some(json!({
+                            "prompt_tokens_details":{"cached_tokens":4},
+                            "prompt_cache_hit_tokens":"4"
+                        })),
+                        "cache-impossible" => {
+                            Some(json!({"prompt_tokens":3,"prompt_cache_hit_tokens":4}))
+                        }
+                        "cache-plain" => Some(json!({"prompt_tokens":12})),
+                        _ => prompt
+                            .strip_prefix("cache-num:")
+                            .and_then(|n| n.parse::<u64>().ok())
+                            .map(|n| json!({"prompt_tokens_details":{"cached_tokens":n}})),
+                    };
+                    let mut frames = if prompt == "length-empty" {
+                        vec![json!({"choices":[{"delta":{},"finish_reason":"length"}]})]
+                    } else {
+                        vec![
+                            json!({"choices":[{"delta":{"content":answer}}]}),
+                            json!({"choices":[{"delta":{},"finish_reason":"stop"}]}),
+                        ]
+                    };
+                    if let Some(usage) = usage {
+                        frames.push(json!({"choices":[],"usage":usage}));
+                    }
+                    let mut body = frames
+                        .iter()
+                        .map(|frame| format!("data: {frame}\n\n"))
+                        .collect::<String>();
+                    body.push_str("data: [DONE]\n\n");
                     let reply = format!(
                         "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
                         body.len(),
@@ -44456,6 +44494,164 @@ for line in sys.stdin:
                 "{excluded} leaked into isolated wire"
             );
         }
+        drop(requests);
+        server.abort();
+        drop(core);
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[tokio::test]
+    async fn muse_fastloop_isolated_cache_read_tokens_are_explicit_and_isolated() {
+        use loom_core::draft_client::DraftClient;
+        let (core, root, _endpoint, seen, server, mut output_rx, _gate) = fastloop_fixture().await;
+        let tid = ThreadId::new().to_string();
+        let isolated = |question: &str| Request {
+            client: DraftClient::default(),
+            is_owner: false,
+            id: json!(1),
+            method: "chat.muse.fastloop".into(),
+            params: json!({
+                "threadId": tid,
+                "question": question,
+                "effort": "off",
+                "isolate": true
+            }),
+        };
+        let zero_request = isolated("cache-zero");
+        let reply = response_for_request(&core, &zero_request, Instant::now()).await;
+        let result = reply.result.unwrap();
+        assert_eq!(
+            result,
+            json!({
+                "threadId": tid,
+                "text": "answer:cache-zero",
+                "isolated": true,
+                "cacheReadTokens": 0
+            })
+        );
+        let cases = [
+            ("cache-num:42", Some(42u64)),
+            ("cache-num:9007199254740991", Some(9_007_199_254_740_991)),
+            ("cache-num:9007199254740992", None),
+            ("cache-hit", Some(13u64)),
+            ("cache-conflict", None),
+            ("cache-invalid", None),
+            ("cache-mixed", None),
+            ("cache-impossible", None),
+            ("cache-plain", None),
+            ("plain-no-usage", None),
+        ];
+        for (question, expected) in cases {
+            let request = isolated(question);
+            let reply = response_for_request(&core, &request, Instant::now()).await;
+            let result = reply.result.unwrap();
+            assert_eq!(
+                result["text"],
+                json!(format!("answer:{question}")),
+                "{question}"
+            );
+            assert_eq!(result["cacheReadTokens"].as_u64(), expected, "{question}");
+            assert_eq!(
+                result.as_object().unwrap().len(),
+                if expected.is_some() { 4 } else { 3 },
+                "{question}"
+            );
+        }
+        let first_request = isolated("cache-num:11");
+        let second_request = isolated("cache-num:22");
+        let (first, second) = tokio::join!(
+            response_for_request(&core, &first_request, Instant::now()),
+            response_for_request(&core, &second_request, Instant::now()),
+        );
+        let first = first.result.unwrap();
+        let second = second.result.unwrap();
+        assert_eq!(first["text"], "answer:cache-num:11");
+        assert_eq!(second["text"], "answer:cache-num:22");
+        assert_eq!(first["cacheReadTokens"].as_u64(), Some(11));
+        assert_eq!(second["cacheReadTokens"].as_u64(), Some(22));
+        assert_eq!(first.as_object().unwrap().len(), 4);
+        assert_eq!(second.as_object().unwrap().len(), 4);
+        assert!(output_rx.try_recv().is_err());
+        let non_isolated = Request {
+            client: DraftClient::default(),
+            is_owner: false,
+            id: json!(1),
+            method: "chat.muse.fastloop".into(),
+            params: json!({"threadId": tid, "text": "cache-num:99", "effort": "off"}),
+        };
+        let reply = response_for_request(&core, &non_isolated, Instant::now()).await;
+        let result = reply.result.unwrap();
+        assert_eq!(result["text"], "answer:cache-num:99");
+        assert!(result.get("cacheReadTokens").is_none());
+        assert_eq!(result.as_object().unwrap().len(), 4);
+        let requests = seen.lock().await;
+        // Zero, each case, two concurrent asks and one legacy turn: no probe or retry.
+        assert_eq!(requests.len(), cases.len() + 4);
+        for request in requests.iter() {
+            assert_eq!(request["stream"], true);
+            assert!(request.get("stream_options").is_none());
+            assert!(request.get("cacheReadTokens").is_none());
+            assert_eq!(
+                request["messages"][0],
+                json!({
+                    "role": "system",
+                    "content": loom_core::muse_fastloop::ISOLATED_SYSTEM_PREFIX
+                })
+            );
+            assert_eq!(request["messages"][1]["role"], "user");
+        }
+        drop(requests);
+        server.abort();
+        drop(core);
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[tokio::test]
+    async fn muse_fastloop_isolated_length_empty_does_not_retry_or_bill_twice() {
+        use loom_core::draft_client::DraftClient;
+        let (core, root, _endpoint, seen, server, mut output_rx, _gate) = fastloop_fixture().await;
+        let tid = ThreadId::new().to_string();
+        let isolated = Request {
+            client: DraftClient::default(),
+            is_owner: false,
+            id: json!(1),
+            method: "chat.muse.fastloop".into(),
+            params: json!({
+                "threadId": tid,
+                "question": "length-empty",
+                "effort": "off",
+                "isolate": true
+            }),
+        };
+        let reply = response_for_request(&core, &isolated, Instant::now()).await;
+        let result = reply.result.unwrap();
+        assert_eq!(
+            result,
+            json!({"threadId": tid, "text": "", "isolated": true})
+        );
+        assert!(result.get("cacheReadTokens").is_none());
+        assert!(output_rx.try_recv().is_err());
+        {
+            let requests = seen.lock().await;
+            assert_eq!(requests.len(), 1);
+            assert_eq!(requests[0]["max_tokens"], 4096);
+        }
+        let non_isolated = Request {
+            client: DraftClient::default(),
+            is_owner: false,
+            id: json!(2),
+            method: "chat.muse.fastloop".into(),
+            params: json!({"threadId": tid, "text": "length-empty", "effort": "off"}),
+        };
+        let reply = response_for_request(&core, &non_isolated, Instant::now()).await;
+        let result = reply.result.unwrap();
+        assert_eq!(result["text"], "");
+        assert_eq!(result["finishReason"], "length");
+        assert_eq!(result.as_object().unwrap().len(), 4);
+        let requests = seen.lock().await;
+        assert_eq!(requests.len(), 3);
+        assert_eq!(requests[1]["max_tokens"], 4096);
+        assert_eq!(requests[2]["max_tokens"], 8192);
         drop(requests);
         server.abort();
         drop(core);

@@ -6,6 +6,7 @@ import type { BusinessEnvironment } from '../business-environment'
 import { ThreadClientProvider } from '../camp-client'
 import { LoomApp } from './LoomApp'
 import type { WorkBundle } from './types'
+import { htmlSourceQuote, withQuote } from './artifact-quote'
 
 ;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -36,14 +37,15 @@ const data = {
   selectedId: 'here', loading: false, error: null, firstRunThreadId: null,
   snapshot: {
     thread: { id: 'here', title: 'here', defaultLeadAgentId: null, projectPath: '/repo', projectBindingKind: 'directory', version: 1 },
-    throughGlobalSequence: 1, members: [], messages: [], messageDeliveries: [], turns: [], agentRuns: [], executionEvidence: [],
+    throughGlobalSequence: 1, members: [], messages: [] as Array<{ id: string; sequence: number; body: string; authorType: 'user'; authorId: string; createdAt: string; withdrawn: boolean; attachments: never[] }>, messageDeliveries: [], turns: [], agentRuns: [], executionEvidence: [],
     membershipReconciliations: [], memberCreations: [], tasks: [], tasksEnabled: false, approvals: [], agentRunImages: [],
     agentRunFileChanges: [], contextManifests: [], actions: [], timeline: []
   },
   send: vi.fn(), select: vi.fn(async (_thread: { threadId: string }) => {}), refresh: vi.fn(async () => {}), openConversation: vi.fn(async () => {})
 }
-function connection() {
+function connection(html?: string) {
   const request = vi.fn(async (method: string, input?: { artifactId: string }) => {
+    if (method === 'loom.artifact.preview' && html) return { relativePath: 'here.html', text: html }
     if (method === 'loom.artifact.preview') return { relativePath: 'report.txt', text: `archive: ${input?.artifactId}` }
     if (method === 'action.grants.list') return { grants: [] }
     if (method === 'preferences.tasks.get') return { enabled: false, headsUpAfterSequence: 0, observedThroughChangeSequence: 0 }
@@ -83,6 +85,7 @@ async function mount({ environment }: ReturnType<typeof connection>, width = 144
 }
 beforeEach(() => {
   sessionStorage.clear(); localStorage.clear(); vi.clearAllMocks()
+  data.snapshot.messages = []
   data.selectedId = 'here'; data.snapshot.thread.id = 'here'; data.bundles = [bundle('here'), bundle('other')]
   root = createRoot(document.body.appendChild(document.createElement('div')))
 })
@@ -153,6 +156,26 @@ describe('opening a specific archived result in the shell', () => {
     expect(data.send).not.toHaveBeenCalled()
     expect(data.select).not.toHaveBeenCalled()
     expect(data.openConversation).not.toHaveBeenCalled()
+  })
+
+  it('opens a saved source quote on demand in one reader without sending or switching threads', async () => {
+    const source = '<p id="entry">原文</p>'
+    const start = source.indexOf('原文')
+    const quote = htmlSourceQuote({ artifactId: 'file-here', version: 1, file: 'here.html', sourceText: source, start, end: start + 2, text: '原文' })!
+    const current = bundle('here')
+    data.bundles = [{ ...current, artifacts: [{ ...current.artifacts[0], relativePath: 'here.html' }] }]
+    data.snapshot.messages = [{ id: 'msg', sequence: 1, authorId: 'local_user', authorType: 'user', withdrawn: false,
+      createdAt: '2026-11-27T10:00:30Z', body: withQuote('这里改一下', quote), attachments: [] }]
+    const port = connection(source)
+    await mount(port)
+    expect(port.reads()).toHaveLength(0)
+    await click('[data-slot="artifact-quote"] button[aria-label="回看原文"]')
+    expect(document.querySelectorAll('.ln-artifact-reader')).toHaveLength(1)
+    expect(find('.ln-inspector pre[data-html-view="source"]')?.textContent).toBe(source)
+    expect(window.getSelection()?.toString()).toBe('原文')
+    expect(port.reads()).toEqual([{ missionId: 'mission-here', artifactId: 'file-here' }])
+    expect(data.send).not.toHaveBeenCalled()
+    expect(data.select).not.toHaveBeenCalled()
   })
 
   it('opens ordinary work separately, returns to assets, and drops the reader before switching hosts', async () => {
