@@ -111,23 +111,11 @@ Desktop and standalone Server share the Host implementation. Each instance has i
 
 | You want to… | Read |
 | --- | --- |
-| Learn to use LOOM | [English documentation](./docs/README.md) · [中文文档](./docs/README.md) |
-| Configure your tools | [Agents](./docs/development/runtime-integration-checklist.md) · [Skills](./docs/contracts/skills-rebuild-v1.md) · [MCP](./docs/architecture/builtin-tool-runtime.md) |
-| Connect another device | [Desktop Web](./docs/guides/server-access.md) · [Server installation](./docs/guides/installation.md) · [Connection options](./docs/guides/server-access.md) |
-| Build from source or contribute | [Developer guide](https://github.com/zhizhishu/loom-ai/blob/main/docs/development/README.md) · [Architecture](https://github.com/zhizhishu/loom-ai/blob/main/docs/architecture/README.md) · [Compatibility evidence](https://github.com/zhizhishu/loom-ai/blob/main/docs/runtime-compatibility.md) |
-
-**Project documents**
-
-| Document | What it covers |
-| --- | --- |
-| [PRODUCT.md](./PRODUCT.md) | What LOOM is for, who it serves, and what it does not claim |
-| [DESIGN.md](./DESIGN.md) | Visual system and interaction principles |
-| [CONTEXT.md](./CONTEXT.md) | Domain glossary and stable product terminology |
-| [LOOM-IMPLEMENTATION.md](./LOOM-IMPLEMENTATION.md) | Implementation progress, failures, and acceptance evidence |
-| [docs/decisions/CURRENT.md](./docs/decisions/CURRENT.md) | Current product decisions and their authority |
-| [docs/loom/LOOM-ARCHITECTURE.md](./docs/loom/LOOM-ARCHITECTURE.md) | Architecture and the reuse source for each layer |
-| [SECURITY.md](./SECURITY.md) | Report a vulnerability privately |
-| [CONTRIBUTING.md](./CONTRIBUTING.md) | Contribution rules and the documentation map |
+| Get started | [User guide](./docs/guides/README.md) · [First task](./docs/guides/operations.md#建议的第一次任务) |
+| Configure your team | [Agents and models](./docs/guides/operations.md#2-选择-runtime-与模型) · [Skills](./docs/guides/operations.md#7-skill-支持) · [MCP](./docs/guides/operations.md#8-mcp-支持) |
+| Run a server | [Container guide](./docker/README.md#run) · [Linux installation and remote access](./docs/guides/server-access.md) |
+| Build or contribute | [Developer guide](./docs/development/README.md) · [Contributing](./CONTRIBUTING.md) · [Report a vulnerability](./SECURITY.md) |
+| Find a specification or check progress | [Documentation index (中文)](./docs/README.md) · [Decisions](./docs/decisions/CURRENT.md) · [Implementation evidence](./LOOM-IMPLEMENTATION.md) |
 
 The engineering guides are primarily in Chinese. Start with the developer guide for environment setup and isolated development data, then:
 

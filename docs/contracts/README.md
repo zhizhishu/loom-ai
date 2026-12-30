@@ -1,17 +1,14 @@
 ---
 document_type: contracts-index
 authority: protocol-contract-routing
-last_updated: 2026-11-05
+last_updated: 2026-12-30
 ---
 
 # 长期接口合同
 
 User 的主称呼、结构化提及及冻结恢复见 [User Naming v1](user-naming-v1.md)。
 
-公开命名与历史合同的关系见 [Thread Naming v1](thread-naming-v1.md)；当前模型与 CLI 版本见 [ContextManifest v34](context-manifest-evidence-v34.md)、[Built-in Tool Transport v46](builtin-tool-transport-v46.md)。
-
-本目录保存跨版本、字段级且可由测试直接验证的接口合同。[Version Decisions](../decisions/README.md)解释为什么选择某个边界，
-Architecture 解释组件如何组成，Version 概览记录交付范围；它们都不复制本目录的完整 wire shape。
+公开命名见 [Thread Naming v1](thread-naming-v1.md)。按[当前规范主题导航](../decisions/CURRENT.md#当前规范主题导航)找对应合同；下文保留各版字段、继承关系和历史变更。组件职责见[架构](../architecture/README.md)，交付结果见[实施记录](../../LOOM-IMPLEMENTATION.md)。
 
 ## 跨主机执行
 

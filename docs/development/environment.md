@@ -1,7 +1,7 @@
 ---
 document_type: development-guide
 authority: development-environment
-last_updated: 2026-10-10
+last_updated: 2026-12-30
 ---
 
 # 开发环境与依赖
@@ -11,7 +11,7 @@ last_updated: 2026-10-10
 | 项目 | 仓库声明 | 真源 |
 | --- | --- | --- |
 | Node.js | `>=24` | `package.json#engines.node` |
-| 包管理器 | 使用 pnpm；尚未声明最低版本或 `packageManager` pin | `pnpm-lock.yaml`、`package.json#scripts` |
+| 包管理器 | pnpm 11.20.0 | [`package.json`](../../package.json) 的 `packageManager` |
 | Rust | Cargo workspace 使用 edition 2024；尚未声明 `rust-version` 或固定 toolchain | `Cargo.toml` |
 | macOS App | 最低 macOS 14.0，当前打包命令目标为 arm64 | `package.json#build.mac`、`package:mac`、`dist:mac` |
 

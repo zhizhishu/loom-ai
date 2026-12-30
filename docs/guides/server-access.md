@@ -1,16 +1,15 @@
 ---
 document_type: user-guide
 authority: server-access-guide
-last_updated: 2026-10-18
+last_updated: 2026-12-30
 ---
 
 # LOOM Server 部署与远程访问指南
 
 在 Linux 主机上运行服务，通过手机、平板或电脑浏览器访问。项目文件和执行进程保留在服务器上。
 
-> LOOM 为测试版：Server 与 Desktop 使用同一发布通道，当前版本以 `build/release-metadata.json` 为准；只支持全新安装，不升级旧安装、不迁移旧数据。完整中英文教程见[部署与访问总览](./server-access.md)。本页保留 Linux 运维配方；桌面入口见[Desktop Web](./server-access.md)。
->
-> **历史发布记录：** 2026 年的早期 macOS arm64 包曾出现命令快捷链接找不到 WebUI、缺少首次执行所需内置 Skill 的问题，随后一个桥接发布补齐；这只是历史记录，不构成当前安装或升级承诺，安装包通过也不等于每个 Runtime 都通过验收，详情见[安装指南](./installation.md)。
+- **原生安装**：下文说明 [Linux 预编译包](#安装公开预编译包)的安装、网络和后台运行。桌面端另见[安装指南](installation.md)。
+- **容器部署**：用[预构建镜像](../../docker/README.md#run)和全新空卷。需要临时 HTTPS 隧道时，按 [Compose 配置](../../docker-compose.yml)设置 `LOOM_IMAGE` 和 `PUBLIC_ORIGIN`；该配置通过 `cloudflared` 出站连接，不发布宿主端口。
 
 ## 访问方式
 
@@ -30,7 +29,7 @@ last_updated: 2026-10-18
 
 ### 安装公开预编译包
 
-LOOM 为测试版：请按全新安装使用。安装包与安装脚本发布在 [GitHub Releases](https://github.com/zhizhishu/loom-ai/releases)，每个 Release 附 `SHA256SUMS`。Unix 安装示例（版本以该 Release 页面实际资产为准）：
+在 [GitHub Releases](https://github.com/zhizhishu/loom-ai/releases) 选择包含对应平台归档、`install-server.sh` 和 `SHA256SUMS` 的版本。将下面的 `<tag>` 和 `<版本>` 替换为该 Release 的标签和版本号：
 
 ```sh
 curl -fL https://github.com/zhizhishu/loom-ai/releases/download/<tag>/install-server.sh -o install-server.sh
@@ -39,9 +38,7 @@ sh install-server.sh --version <版本>
 
 安装器校验归档并管理程序目录，不安装系统服务、不迁移 Desktop 数据。全新安装不会升级旧安装、不导入旧数据库或旧浏览器会话、不自动清理旧目录；首次登录需要重新获取 Token 并重新配对客户端。Windows 安装、首次登录、macOS 启动路径与发布包限制见[安装教程](./installation.md)。源码构建另见[原生 Server 开发验收](../development/server-preview.md#构建与包内容)。
 
-当前安装器与程序读取 `scripts/server-release-tag.txt` 指向的同一发布通道；历史版本号只作为发布记录，不再提供旧包下载指引。
-
-Linux 发布目标为 **GNU x86_64、glibc 2.35，Ubuntu 22.04+ / Debian 12+**，暂不包含 Alpine/musl 和 Linux ARM64。平台与 Runtime 支持状态分别记录：Runtime 状态见 [Runtime 兼容性清单](../runtime-compatibility.md)，当前入口见[当前决定导航](../decisions/CURRENT.md)；原版本索引已退役，版本实施与资格证据只能从 Git 历史取得。
+未指定版本时，[安装器](../../scripts/install-server.sh)读取[发布通道](../../scripts/server-release-tag.txt)。Linux 原生包目标为 **GNU x86_64、glibc 2.35，Ubuntu 22.04+ / Debian 12+**，不含 Alpine/musl 和 Linux ARM64。各 Agent 的支持情况见 [Runtime 兼容性清单](../runtime-compatibility.md)。
 
 ### 运行账号与数据目录
 

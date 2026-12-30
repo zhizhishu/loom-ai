@@ -13,8 +13,9 @@ sh Start-Loom.sh
 
 ```sh
 sh Install-Loom.sh
-~/.local/share/loom-personal/Start-Loom.sh
 ```
 
+Run the `Start-Loom.sh` path printed by the installer. It installs under
+`$XDG_DATA_HOME/loom-personal` or, if unset or empty, `~/.local/share/loom-personal`.
 Open the printed loopback URL. The bundled helper runtime uses the system
 `python3` available in Ubuntu/WSL; supported Pillow wheels are bundled.

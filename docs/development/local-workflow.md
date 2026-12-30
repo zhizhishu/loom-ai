@@ -1,7 +1,7 @@
 ---
 document_type: development-guide
 authority: local-development-workflow
-last_updated: 2026-09-27
+last_updated: 2026-12-30
 ---
 
 # 本地开发与 App 隔离流程
@@ -45,23 +45,18 @@ Windows 的 `--user-data-dir=<root>` 是隔离 data-root 开关，不直接等�
 正式 root 准备失败仍用已准入的壳层显示原因、不启动 Core；重试会保留原参数重启 Desktop，不能 ready 后重绑 sessionData。
 壳层 profile 不含 Core data path，也不是验收数据库后备目录。Windows 真机 UI/ACL 验收与其他平台的控制流模拟必须分开报告。
 
-## AI 必读规则
+## 启动与授权边界
 
-任何 AI Agent 在启动 Electron、Core 或真实 Runtime 前必须完成以下判断：
+1. 保留当前任务之外的并行改动。
+2. 走上表对应的启动入口，不直接执行 `electron-vite dev` 或打开 `dist/` 中的 App。
+3. 开发、Smoke 和验收前，确认 `userData` 和 Skill Library 的绝对路径均独立于日常实例。
+4. 日常数据默认只读。诊断不授权启动第二个 Core、写 SQLite、取消 Run、Retry 或发送消息。
+5. 测试结束后只清理本次创建且路径已确认的临时目录。
 
-1. 先读取根目录 `CONTEXT.md`、[开发者指南](README.md)和本文；
-2. 执行 `git status --short`，保留不属于当前任务的并行改动；
-3. 明确本次属于“开发版”“打包产物”还是“自动验收”，并在更新中写出目标通道；
-4. 在命令执行前解析精确、绝对的 `userData` 和隔离 Skill Library；没有两者的独立目录证据时不得
-   启动开发、Smoke 或验收 App/Core；Core 的启动参数门和独占锁是最终防线，不替代通道选择；
-5. 真实日常数据默认只读。诊断不授权启动第二个 Core、写 SQLite、取消 Run、Retry 或发送消息；
 6. 当前会话宿主保护：默认保持承载当前 AI/Camp 会话的日常 App 运行。一般性的“安装”“升级”或
    “打包到 Applications”不构成退出、终止或重启该宿主的授权；用户已经明确要求安装或升级时，优先按
    [非终止安装交接](#当前会话中的非终止安装交接)保留当前进程并替换磁盘上的日常安装版。前置条件不满足时
    停在安装边界，交由用户手动处理，或先取得针对本次退出的明确即时授权；
-7. 不得为了方便直接调用 `electron-vite dev`、直接打开 `dist/.../LOOM.app`，或让
-   `loom-core --data-dir` 指向日常目录；
-8. 测试结束后只清理本次命令创建且路径已经确认的临时目录，不推测或递归删除日常目录。
 
 ## 代码 Push 流程
 
@@ -71,11 +66,10 @@ Windows 的 `--user-data-dir=<root>` 是隔离 data-root 开关，不直接等�
 
 1. 从已同步的 `origin/main` 创建 `loom/<task>` 任务分支。需要隔离目录时，按
    [Git Worktree 生命周期与清理](worktrees.md)创建并记录分支、基线和绝对路径；
-2. 在任务分支实施、提交并完成与改动风险相称的本地门禁；
-3. 使用 `git push -u origin <任务分支>` 推送任务分支，然后创建以 `main` 为 base 的 PR，并向用户提供
-   PR 链接；
-4. 等待仓库要求的 Review 与 CI 通过后合并 PR；
-5. 合并后执行 `git fetch origin main`，确认任务提交已进入 `origin/main`，再同步本地主 checkout；
+2. 在任务分支完成改动、[相应验证](#最小验证矩阵)和提交；
+3. 在本次授权范围内推送任务分支、向 `main` 提交 PR 并返回链接；
+4. 仓库要求的 Review 与 CI 通过后，由有权限的维护者合入；
+5. 按合入结果核对 `main` 上的提交与产物。镜像发布与生产部署的区别见[验证与发布](../decisions/CURRENT.md#decided-products)；
 6. 使用 worktree 时，确认远端已合入且工作目录干净后，再移除 worktree 与本地任务分支。
 
 若 PR 创建或合并受阻，保留已推送的任务分支并报告原因。
@@ -131,9 +125,7 @@ LOOM_DEV_USER_DATA_DIR="$(mktemp -d)/user-data" pnpm dev
 明确撤销后重连、Cookie CAS 保存，以及私聊/群聊的 queue/execution carrier recall；普通网络异常不得清空 Session。没有独立生产 OAuth Client 已不构成阻塞，
 但 Owner/Core/群聊/卡片等关键链路证据不完整时仍保持 NO-GO。
 
-登录呈现改动运行 `pnpm test:dingtalk-login` 与 `pnpm test:desktop-bridge`。前者在全新临时 userData/Skill Library
-使用生产 Renderer/preload/native view、仅本机 HTTP fixture 验证 UI 和 IPC，不启动 Core，不扫码或创建应用。
-`LOOM_KEEP_DINGTALK_LOGIN_FIXTURE=1` 可保留测试生成的截图；原生页面截图与 Renderer 截图分开，不把占位图当作已绘制的远端页。
+登录呈现改动中的 IPC 边界用 `pnpm test:desktop-bridge` 验证。原生页面与 Renderer 截图分开，不把占位图当作已绘制的远端页。
 真实扫码后的组织选择与安全挑战仍需在隔离实例单独验收，不能用本地模拟页面替代。
 当前接口调查、匿名初始化 Probe 与未实测分支见[钉钉登录协议调查](../research/dingtalk-login-protocol.md)。
 
@@ -246,4 +238,4 @@ successor Run、人工恢复或只保留诊断证据。
 | 普通 TypeScript / Renderer | `pnpm typecheck`、相关测试 |
 | Rust Core | 按[测试与 Smoke Test](testing.md)选择定向或完整 Rust 验证 |
 | 打包或 Electron Main | `pnpm build:desktop`；需要运行 App 时继续做隔离验收 |
-| 文档路由 | `pnpm docs:test`、`pnpm docs:check`、ADR 通用治理检查 |
+| 文档路由 | [文档检查与 CI 命令](../decisions/README.md#自动治理) |

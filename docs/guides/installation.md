@@ -1,14 +1,12 @@
 ---
 document_type: user-guide
 authority: installation-guide
-last_updated: 2026-10-25
+last_updated: 2026-12-30
 ---
 
 # 安装指南
 
-LOOM 可以通过桌面安装包使用，也可以从源码启动开发版本。
-
-普通用户建议使用桌面安装包；准备参与开发、调试或验证最新代码时，再选择从源码运行。
+在本机使用，选[桌面安装包](#桌面安装包)。在自己的服务器上运行，选 [Linux 原生包](server-access.md#安装公开预编译包)或[预构建容器](../../docker/README.md#run)。开发调试见[从源码运行](#从源码运行)。
 
 LOOM 当前为测试版，只提供全新安装：不升级旧安装、不迁移旧数据库或旧浏览器会话、不自动清理旧目录；安装后需重新登录并重新配对客户端。
 
@@ -82,41 +80,7 @@ Windows x64 安装包当前未签名，SmartScreen 可能显示“未知发布�
 当前已记录和验证的开发环境包括 macOS 14 及以上的 Apple Silicon，以及 Windows 10 Pro 22H2 native x64。
 Windows 11、Windows ARM64 和 x86 不在当前实机资格结论内。
 
-### 环境要求
-
-- Node.js 24 或更高版本；
-- pnpm；
-- Rust 与 Cargo；
-- Git；
-- 至少一个已经安装并完成认证的 Agent Runtime（仅在实际运行 Agent 任务时需要）。
-
-检查基础工具：
-
-```bash
-node --version
-pnpm --version
-rustc --version
-cargo --version
-git --version
-```
-
-### 启动开发版本
-
-```bash
-git clone https://github.com/zhizhishu/loom-ai.git
-cd loom-ai
-
-pnpm install --frozen-lockfile
-pnpm dev
-```
-
-`pnpm dev` 会构建 Debug 版 LOOM Core 和 bundled `loom` CLI，并使用隔离的数据目录启动桌面应用。
-
-更完整的开发准备和隔离规则见：
-
-- [开发环境与依赖](../development/environment.md)
-- [本地开发与 App 隔离流程](../development/local-workflow.md)
-- [开发者指南](../development/README.md)
+按[开发环境与依赖](../development/environment.md)准备工具，再按[开发者指南](../development/README.md#快速开始)启动开发版。开发和验收使用[隔离的数据目录](../development/local-workflow.md#四个运行通道)，不共享日常数据。
 
 ## 常见问题
 

@@ -1,7 +1,7 @@
 ---
 document_type: decision-authority-coverage
 authority: current-topic-authority-coverage
-last_updated: 2026-12-05
+last_updated: 2026-12-30
 ---
 
 # 当前主题覆盖
@@ -46,12 +46,12 @@ last_updated: 2026-12-05
 | Scheduled Automation | Architecture | [Scheduled Automation](../architecture/foundational-invariants.md#scheduled-automation) | 原子领取与派发。 |
 | User Automation Trial | Architecture | [User Automation Trial](../architecture/foundational-invariants.md#user-automation-trial) | 诊断试用与 CLI 边界。 |
 | Desktop 权威准入 | Architecture | [Desktop 权威准入](../architecture/foundational-invariants.md#desktop-authority-admission) | data-dir lease 与 generation fencing。 |
-| 原位升级与 migration switch | Architecture | [Availability-first Runtime](../architecture/availability-first-runtime.md#migration-switch) | 升级、回退与 recovery。 |
+| 数据库准入与旧库拒绝 | Architecture | [数据库准入状态机](../architecture/availability-first-runtime.md#database-authority-state-machine) | 当前契约、全新初始化与阻断条件。 |
 | 统一 Host 命令与事件 | Architecture | [统一 Rust Host](../architecture/unified-rust-host.md#命令事件与兼容性) | 命令、事件与兼容性边界。 |
 | DeepSeek Harness ACP | Architecture | [DSH ACP](../architecture/runtime-catalog-boundaries.md#deepseek-harness-acp) | 平台准入与增量边界。 |
 | Cline 实施边界 | Architecture | [Cline 实施边界](../architecture/runtime-catalog-boundaries.md#cline-实施边界) | 唯一官方 ACP 与限制。 |
 | Command Code macOS 准入 | Contract | [Runtime 平台准入](../contracts/runtime-platform-admission-v2.md#8-command-code-macos-preview) | macOS Preview 的准入条件。 |
-| Desktop Runtime 迁移与恢复 | Contract | [Desktop Runtime Availability v2](../contracts/desktop-runtime-availability-v2.md#7-authority-ready-and-optional-subsystem-gates) | 准入与可选子系统门禁。 |
+| Desktop 可选子系统 | Architecture | [可选子系统启动边界](../architecture/availability-first-runtime.md#optional-startup-boundary) | 权威就绪后的独立初始化与重试。 |
 | Built-in Send 文件引用 | Contract | [Camp Message Send v27](../contracts/camp-message-send-v27.md#agent-文件引用与发送教学) | Agent 文件引用与发送教学。 |
 | Windows Web 凭据可用性 | Contract | [Host Web v4](../contracts/host-web-v4.md#windows-web-凭据可用性) | Windows 私有存储例外。 |
 | Runtime 文件变化读取兼容 | Contract | [Runtime File Change v3](../contracts/runtime-file-change-observation-v3.md#canonical-与读取兼容) | 规范读取与旧格式兼容。 |

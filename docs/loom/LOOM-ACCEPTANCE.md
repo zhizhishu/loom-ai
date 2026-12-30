@@ -2,11 +2,9 @@
 
 > **现行文档。** 本页定义“什么算过”；“现在过了没有”只记在根 [LOOM-IMPLEMENTATION.md](../../LOOM-IMPLEMENTATION.md)。架构看 [LOOM-ARCHITECTURE.md](LOOM-ARCHITECTURE.md)，施工规则看 [LOOM-HANDOFF.md](LOOM-HANDOFF.md)。旧验收书与阶段回执在 [archive/plans-2026-11-18](archive/plans-2026-11-18/README.md)。
 
-## 1. 三条铁律
+## 1. 如何判断通过
 
-1. **测试脚本存在 ≠ 测试跑过；运行端回应 ≠ 成果已验收；截图 ≠ 长任务能恢复。**
-2. **只认原始回执。** 工兵自报、`ok=true`、CI 绿灯、包存在、环境变量存在，都不算功能通过。Root 独立复跑才算。
-3. **夹具、模拟 Provider、模拟 Owner Review、真实模型、用户亲自签收分开记账。** 回执里写明 `mockProvider`、`humanClickedUI` 等真假标记。
+按下表核对原始回执，由 Root 独立复跑。CI 通过只说明对应检查成功；运行端响应不证明成果可用，截图不证明断线后能恢复。夹具、模拟 Provider、模拟 Owner Review、真实模型和用户签收分开记录，写明 `mockProvider`、`humanClickedUI` 等标记。
 
 ## 2. 门禁 E0–E7
 
@@ -17,13 +15,13 @@
 | E2 | 单测 | 命令 + 退出码 + 通过/跳过/失败数 |
 | E3 | 集成 | 真进程/真 Core/隔离数据目录，原始日志 |
 | E4 | 真运行端 + 真模型 | 真 Provider、真 Prompt/工具调用回执、真成果 |
-| E5 | 真跨设备 | 先在 DE-BERO 用 Core 容器 + 独立 Node 容器配对与回执；之后另一台物理设备 |
+| E5 | 真跨设备 | 先在隔离环境配对 Core 容器与独立 Node 容器，再用另一台物理设备验证；两次均保留回执 |
 | E6 | 故障恢复 | 真断线/重启/旧租约拒绝，未知副作用不重放 |
-| E7 | 发布 | 安装/升级/迁移演练/回滚 + Owner 亲自验收 |
+| E7 | 发布 | 全新安装、旧数据契约拒绝且原数据不变、回滚演练与 Owner 亲自验收，见 [D2、D4](../decisions/CURRENT.md#decided-products) |
 
-只有签过的门才能说完成；`ACTIVE`、会话数、工单已派都不等于完成。
+只报告已签收的级别。
 
-## 3. 复用验收（新增，对应“开源要直接用”）
+## 3. 复用验收
 
 每个阶段交付必须附**上游对照表**，Root 逐条核：
 
@@ -46,9 +44,9 @@
 | T19 | 群聊路由 | @ 某 Bot 与不 @ 时能解释选择；只被选中者回复/派工 | Mikka group-routing |
 | T20 | Assignment DAG | 一个 Goal 两个工兵、冻结上下文、依赖与租约；一个崩溃时另一个不被错误接管 | Mikka factory + ACCP 规则 |
 | T21 | 迟到回复 | 过期租约、旧配置、旧 Grant 的结果不影响现行 Goal | Mikka lease / ACCP fence |
-| T22 | 能力跨运行端 | 同一组四能力在 Pi/DSH/Codex 分别显示 native/adapted/unsupported，有正反例加载与调用证据；Claude Code 显示“已禁用” | PiBot capabilities |
+| T22 | 能力跨运行端 | 对 Pi、DSH、Codex、Claude Code 按[平台准入](../../crates/loom-core/src/runtime_platform_admission.rs)核对同一组四能力的 native/adapted/unsupported 状态，保留加载与调用正反例。Claude Code 默认启用 | PiBot capabilities |
 | T22c | 派活走 cospan | Codex、DSH 各一次 Run 经 cospan worker：observe ≤8 KiB 有进度，result 回收，continue 续同一会话，cancel 能停；改动文件差异写进 Core 证据，Core 记录与设备一致 | cospan job 协议 |
-| T22b | Claude 禁用 | 选 Claude Code 派工被拒且不启动任何 Claude 进程；全部测试回执中 Claude CLI 调用次数为 0 | — |
+| T22b | 显式关闭 Claude Code | 按 [D1](../decisions/CURRENT.md#decided-products) 关闭后，派工被拒并返回 `runtime_disabled_by_policy`；此负例不启动 Claude 进程，CLI 调用次数为 0 | — |
 | T23–T25 | 人格导入、提示词模式、记忆隔离 | 来源/版本可查；Off/Append/Replace 的实际 hash 可审计；W1/W2 记忆不串 | PiBot soul/learning + agent-purge 解析 |
 | T26–T27 | 守卫与安全实验 | 恶意插件、提示注入、换人格后审批/Grant/沙箱仍拒绝；实验室假凭据到期清理 | — |
 | T28 | 上下文恢复 | Checkpoint 后恢复真实 Goal 与来源引用 | Mikka wake-recovery |
@@ -64,4 +62,4 @@
 
 ## 6. 回执落盘
 
-默认验收地点是 DE-BERO 沙箱容器；Windows 包由 GitHub Actions 构建后在用户电脑做安装冒烟。每次验收写：commit/源文件 SHA、执行位置（DE-BERO 容器 / GitHub Actions / 用户电脑）、命令、退出码、原始证据路径、模型真伪、门禁级别、下一阻塞。证据放 `_artifacts/<批次>/`，结论只写进 `LOOM-IMPLEMENTATION.md`。
+执行环境按 [D5](../decisions/CURRENT.md#decided-products) 选择。Windows 包由 GitHub Actions 构建，安装冒烟单独记录。每次注明提交或源文件 SHA、实际执行位置、命令、退出码、原始证据路径、模型真伪、验收级别和剩余阻塞。证据放 `_artifacts/<批次>/`，结论写进[实施记录](../../LOOM-IMPLEMENTATION.md)。

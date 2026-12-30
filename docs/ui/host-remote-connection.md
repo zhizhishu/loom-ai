@@ -3,23 +3,16 @@ document_type: ui-interaction-draft
 authority: host-remote-connection-settings-review
 status: implemented
 target_version: v1.59
-last_updated: 2026-11-01
+last_updated: 2026-12-30
 ---
 
 # 设置 · 远程连接交互稿
 
-用户要求在拉取 main 后，以当前设置风格为基准新增“远程连接”菜单设计稿。本稿针对现有 Desktop
-浏览器访问入口与 Web 当前连接状态；不是更换 Host 的客户端、服务发现平台或新的 WebUI。菜单已接入正式 Desktop/Web；下方离线稿使用同一生产组件。模拟数据与当前 Host 能力分开说明；阶段 1–3 的范围仍见[宽屏对照](host-web-parity.md)。
+这是 v1.59 的 Desktop 浏览器访问入口和 Web 连接状态交互稿。对应的 Renderer 夹具已于 `bb49b56d` 退役，不再提供构建或测试该稿的 pnpm 命令。阶段 1–3 的范围见[宽屏对照](host-web-parity.md)。
 
-## 可直接查看的稿件
+## 历史离线稿
 
-运行 `pnpm review:remote-connection`，打开输出的
-`out/review-delivery/remote-connection/remote-connection-review.html`。它是可离线打开的单文件交互稿，
-外层工具栏提供 Desktop/Web、日夜主题、状态与三种宽屏尺寸。工具栏属于评审器，不进入产品。
-菜单中的“通用”“外观”直接挂载当前生产页面，便于同视口对照。
-
-Renderer 入口（`scripts/fixtures/remote-connection/renderer.tsx`，已于 bb49b56d 退役）和
-[构建脚本](../../scripts/review-remote-connection.mjs)沿用现有 Vite/React fixture 方式。
+评审工具栏用于切换 Desktop/Web、日夜主题、状态和三种宽屏尺寸，不进入产品。
 开启、关闭、登录只修改该稿的内存。地址、路径、会话数、令牌均为固定示例；
 不连接 Host、不打开监听端口、不读写工作区、不启动 Runtime。复制动作只复制稿中示例。
 
@@ -103,7 +96,7 @@ Server 根地址（`http(s)://host[:port]`）：地址由 Main 校验并规范�
 Renderer 只能按 id 操作：Main 侧 `ipcMain.handle('loom:remote-hosts')` 要求发送方是主窗口主框架，
 renderer 无法让 App 加载任意 URL。渲染端能力白名单是 `business-environment.ts` 的 `remoteHost`；
 Web 与独立 Server 不提供该 API，因此桌面侧栏和移动端设置索引只在 API 存在时列出并显示“远端主机”，
-不会出现空面板。「节点」紧接在它后面，Desktop、Web 和独立 Server 都显示。节点属于当前这份 Core，没有自己的库。隔离夹具断言见 `pnpm test:settings-workspace`。
+不会出现空面板。「节点」紧接在它后面，Desktop、Web 和独立 Server 都显示。节点属于当前这份 Core，没有自己的库。
 
 ## 生产组件与验收
 
@@ -113,12 +106,10 @@ Web 与独立 Server 不提供该 API，因此桌面侧栏和移动端设置索�
 - `SettingsSidebarNavigation`、`SettingsPageHeader`、General/Appearance：原生产导航和对照基准。
 - `HostWorkspacePicker`：浏览器文件系统适配，不复制 Core 的工作区业务规则。
 
-`pnpm test:remote-connection-review` 在隔离 Chrome profile 验证双主题、几何、键盘错误定位、
+旧稿在隔离 Chrome profile 中的验证范围包括双主题、几何、键盘错误定位、
 图标复制反馈与恢复、令牌显隐、一键开启、直接关闭、端口延迟应用与切页保留、关闭后令牌仍可用、页面返回后读取令牌、地址切换不改令牌、两类地址的二维码解码结果与地址一致、
 空地址禁用复制和二维码、窄宽屏及减少动效。
-该稿使用模拟 API，不能替代实际网络验收。真实 `pnpm test:host-web` 证明无预授权目录的 HTTP 项目操作、
-令牌重复读取不撤销登录，以及已有草稿/上传/回执/撤销/关闭边界。真实 Desktop/Web 页面验收由
-`pnpm test:host-web-live` 拥有；结果与剩余缺口见 V1.59 实施计划（历史）。
+该稿使用模拟 API，不能替代实际网络验收。现有 Host Web 测试入口为 `pnpm test:host-web`，具体范围见 [package.json](../../package.json)。
 
 历史外观证据为日间、夜间与复制反馈截图（随版本证据退役，只能从 Git 历史取得）；
 交互/产物哈希记录明确标记模拟 API。

@@ -1,7 +1,7 @@
 ---
 document_type: development-guide
 authority: test-policy-and-command-routing
-last_updated: 2026-10-26
+last_updated: 2026-12-30
 ---
 
 # 测试与 Smoke Test
@@ -238,11 +238,11 @@ Rust owner 分成四个可执行层级；feature gating 只改变日常路由，
 | 默认快速层 | `pnpm test:rust:pr` | PR/日常反馈；当前 macOS workspace 基线为 400 项 |
 | 扩展层 | `pnpm test:rust:extended` | 大型模块矩阵、SQLite fixture、子进程与并发 owner |
 | 慢速层 | `pnpm test:rust:slow` | 显式 `slow_tests` owner；`slow-tests` 会同时启用 `extended-tests` |
-| 完整层 | `pnpm test:rust:full` | `--all-features`，包含扩展、慢速和历史 Migration owner |
+| 完整层 | `pnpm test:rust:full` | `cargo test --workspace --all-features`，包含扩展和慢速测试 |
 
 400 是默认快速层的反馈预算，不是全仓测试总数或质量配额。新增纯 parser/serde、确定性 policy、常量和
 最小原子 regression 可以进入默认层；需要完整数据库、进程、重启、广泛 Runtime 矩阵或并发时序的 owner
-进入 `extended-tests`。历史 Migration 继续由 `legacy-migration-tests` 拥有。
+进入 `extended-tests`。可用 feature 见 [Core 清单](../../crates/loom-core/Cargo.toml)。
 
 修改 feature-gated owner 时，定向命令必须显式加 `--features extended-tests`；若 owner 同时标为
 `slow-tests`，则使用 `--features slow-tests`。过滤命令显示 `0 tests` 不构成验证证据，提交前先用
@@ -839,8 +839,6 @@ cargo test -p loom-core --features extended-tests --lib health::claude_catalog_t
 
 ```bash
 pnpm typecheck
-pnpm skills:test
-pnpm skills:check
 pnpm test
 cargo test -p loom-core --lib runtime_discovery::
 ```
@@ -849,20 +847,7 @@ Rust 示例对应 `runtime_discovery.rs`。局部修改直接用 Cargo 名称过
 扩大范围。同一轮集成只由一个执行者运行完整回归，不在每个 worktree 重复执行。名称过滤减少执行项，
 但同一个 library 测试目标仍需编译；要降低长期编译与进程开销，应合并等价 owner，而不是扩展路径解析器。
 
-`pnpm test` 首先显式执行 `pnpm docs:test`、`pnpm docs:check`、`pnpm skills:test` 和
-`pnpm skills:check`。`docs:test` 覆盖 Manifest 和历史正文篡改、迁移目标缺失/重复、
-当前权威覆盖、数字 ADR 禁止、版本内 ID 与稳定锚点；`docs:check` 验证当前版本唯一性、
-Version Decisions、Architecture 索引与全仓 Markdown 链接。Skill 检查覆盖通用 authoring fixture、
-frontmatter、界面元数据和 bundle 内相对链接，不用自然语言逐字断言代替协作场景验收。文档治理改动至少单独运行：
-
-```bash
-pnpm docs:test
-pnpm docs:check
-DOCS_BASE_REF=<目标分支 base SHA> pnpm docs:check:ci
-```
-
-`docs:check:ci` 缺少 base SHA 或无法读取 base object 时必须失败，不能退回本地 `origin/main`。
-这些命令不替代其余代码测试。
+`pnpm test` 已包含 `docs:test`、`docs:check`、`skills:test` 和 `skills:check`。仅改文档见[文档检查](../decisions/README.md#自动治理)。Skill 检查覆盖编写夹具、frontmatter、界面元数据和包内相对链接，不能替代协作场景验收。
 
 #### 兼容 Staged Rust 路由
 
@@ -884,19 +869,7 @@ Main 专属模块由 staged `src/main.rs` 声明、但未由 staged `src/lib.rs`
 到全量测试，不会静默跳过。该入口为既有调用方保留，不再作为日常默认：普通 Library 文件最终仍会
 运行整个 Library，无法替代上面的模块级 Cargo 过滤，也不继续扩展源码解析规则。
 
-`test:rust:workspace-default` 与 `test:rust:pr` 都运行 400 项 default-feature workspace；后者是 PR
-集成入口。`test:rust:extended` 启用扩展 owner，`test:rust:full` 运行 all-features workspace，包含
-`extended-tests`、`slow-tests` 与 `legacy-migration-tests`。显式范围为：
-
-```bash
-pnpm test:rust:workspace-default
-pnpm test:rust:extended
-pnpm test:rust:slow
-pnpm test:rust:pr
-pnpm test:rust:full
-```
-
-`test:rust:slow` 只用于定向诊断 slow owner，不再作为 `test:rust:pr` 的组成部分。
+`test:rust:workspace-default` 与 `test:rust:pr` 都运行 `cargo test --workspace`。扩展、慢速和全特性测试按[Rust 执行层级](#rust-执行层级与默认预算)选择。
 
 ### PR 快速门禁与手动完整验证
 
@@ -905,17 +878,9 @@ cargo fmt --all --check
 pnpm test:rust:pr
 ```
 
-`.github/workflows/ci.yml` 在 pull request 时只启动一个 Ubuntu `gate` job。Rust 源码、Cargo 文件和
-Rust 构建配置改动在自动门禁中执行：
+[CI / gate](../../.github/workflows/ci.yml) 在 PR、推送到 `main` 或手动触发时按范围执行。命中 Rust 时，除格式和 workspace 编译检查，还运行 `loom-core` 的 `--lib loom` 测试与 `loom-node` 的 `b1_outbound` 至 `b6_files` 六组验收；不等同于完整 workspace 回归。
 
-```bash
-cargo fmt --all --check
-cargo check --workspace
-```
-
-自动 PR gate 不编译测试 target。默认 400 项由提交前的 `pnpm test:rust:pr` 承担；测试 target、
-All-features Clippy、测试与 Windows x64 原生编译/验证只在手动
-`.github/workflows/full-check.yml` 中执行；Linux 深度命令为：
+手动 [Full check](../../.github/workflows/full-check.yml) 的 Linux 深度命令为：
 
 ```bash
 cargo fmt --all --check
@@ -930,23 +895,7 @@ Windows Runtime 改动可用 `Full check` 的 `windows-runtime` scope 单独执�
 `ActiveProcesses` 归零时直接放行；完成端口通知、累计计数与后代句柄不再是必需条件。
 Fleet receipt owner 继续验证精确 Run/epoch 的持久化回执与跨 Core 恢复边界。
 
-默认 fast suite 保留纯 parser/serde、确定性 policy、常量和最小原子 regression，并以 400 项作为当前
-反馈预算。`extended-tests` 承担大型模块矩阵、SQLite、子进程、并发与跨边界 owner；`slow-tests`
-承担需要完整 SQLite/Camp/Runtime fixture 的显式慢速场景，并隐式启用扩展层。每个数据库测试仍使用
-独立 clone，不共享可写状态。
-
-`legacy-migration-tests` 会隐式启用 `slow-tests`，只在手动 `Full check` 的全特性门禁中运行：
-
-```bash
-cargo fmt --all --check
-cargo clippy --workspace --all-targets --all-features -- -D warnings
-cargo test --workspace --all-features
-```
-
-所有 feature-gated 测试因此都会在手动完整验证中编译并执行；`--all-features` 已包含 slow tests，
-Full Check 不再用 `slow_tests::` 过滤器重复运行同一批数据库测试。历史兼容覆盖只是移出 PR 关键路径，
-未被永久禁用。自动与手动 workflow 都使用 Cargo 缓存缩短重复构建，但测试是否通过不依赖缓存命中，
-也不在 job 间传递可写 `target` 目录制造顺序依赖。需要验证桌面构建时另行运行：
+`--all-features` 已包含慢速测试。每个数据库测试使用独立副本，不共享可写状态；不同 job 不传递可写 `target` 目录。需要验证桌面构建时另行运行：
 
 ```bash
 pnpm build:desktop
