@@ -68,8 +68,8 @@ Windows 以已准入数据目录的操作系统权限为信任基础，凭据文
 平台适配器只为该文件提供保留路径/身份检查的读取与原子保存，额外 DACL 加固尽力完成；其他私有存储规则不变。
 具体读写与失败语义见 [Host Web v4](../contracts/host-web-v4.md#windows-web-凭据可用性)。
 Host 保存 Bearer 的带类型摘要、编辑 ID、绝对到期时间和最近认证时间，认证使用恒定时间比较。
-Session 上限保持 32；容量满时回收最久未使用且没有在途请求或 SSE 的记录，保护在线标签页与派生请求的父 Session。
-回收与新建原子持久化，具体准入与失败边界由 [Host Web v2](../contracts/host-web-v2.md#bounded-session-admission) 拥有。
+登录设备和 Session 均不设数量上限。新增设备不会挤掉已撤销或离线的设备记录；登录和派生 Session 时，
+只清理过期 Session 并替换同一 `clientId` 的旧 Session，不再按数量回收空闲 Session 或拒绝新登录。
 续期、撤销、重置和显式关闭在同一锁下先原子落盘再发布；损坏或写入失败不会静默重置。凭据不进入状态、日志或公开网络投影。
 过期、撤销、轮换和关闭 Web 撤销已有订阅。登录限流，Host/Origin 封闭校验，请求/上传/并发/订阅有界；
 实际网络接口自动展示并按同一 authority/origin 校验；外部代理 origin 可以显式补充。默认 loopback；LAN 明文必须显式开启并说明风险，不可信网络用
