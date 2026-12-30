@@ -9,11 +9,23 @@ import type { SettingsSectionId } from './settings-sections'
  *  旧的分区名（notification / shortcut）并进偏好设置后仍然能找到原来那一页。 */
 export const SETTINGS_SECTION_KEYWORDS: Partial<Record<SettingsSectionId, readonly string[]>> = {
   users: ['member', 'invite', 'permission', 'admin', 'role', 'audit', 'mail', 'login'],
-  preferences: ['notification', 'notify', 'shortcut', 'keyboard', 'language', 'theme'],
+  preferences: ['notification', 'notify', 'shortcut', 'keyboard', 'language', 'theme', 'enter', 'send', '回车发送'],
   connections: ['mcp', 'skill', 'tool', 'hook', 'rule', 'import'],
   runtime: ['claude', 'codex', 'dsh', 'pi', 'model'],
   devices: ['node', 'pair', 'device'],
   workspace: ['project', 'directory', 'root', 'folder']
+}
+
+/** Navigate to an existing control without opening its menu or committing a change. */
+export function preferenceAnchor(query: string): string | null {
+  const term = query.trim().toLowerCase()
+  if (!term) return null
+  if (/通知|提醒|notif/.test(term)) return '#settings-notifications'
+  if (/快捷键|键盘|组合键|shortcut|keyboard/.test(term)) return '#settings-shortcuts'
+  if (/语言|中文|english|language/.test(term)) return '#settings-language'
+  if (/外观|主题|浅色|深色|theme/.test(term)) return '#settings-appearance'
+  if (/回车|发送|enter|send/.test(term)) return '[data-slot="composer-send-preference"]'
+  return null
 }
 
 /** 一次判定需要的字段：全部由调用方从分区表里取，这里不自己读表。 */

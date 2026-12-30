@@ -322,11 +322,12 @@ describe('chat tool rows reuse the existing paged execution API', () => {
     mounted.unmount()
   })
 
-  it('运行中自动展开，run 收尾后自动收起成一行（读者没动过这一行）', async () => {
+  it('运行中只显示摘要，run 收尾后保持折叠（读者没动过这一行）', async () => {
     const { client } = fakeClient()
     const mounted = await render(view(client, snapshot({ agentRuns: [run()], messages: [reply()] })))
     const toggle = mounted.host.querySelector<HTMLButtonElement>('button.ln-chat-tools-toggle')
-    expect(toggle?.getAttribute('aria-expanded')).toBe('true')
+    expect(toggle?.getAttribute('aria-expanded')).toBe('false')
+    expect(document.getElementById(toggle!.getAttribute('aria-controls')!)?.hidden).toBe(true)
     expect(mounted.host.querySelector('.tool-activity-group')).not.toBeNull()
 
     await mounted.rerender(view(client, snapshot({
@@ -343,8 +344,8 @@ describe('chat tool rows reuse the existing paged execution API', () => {
     const { client } = fakeClient()
     const mounted = await render(view(client, snapshot({ agentRuns: [run()], messages: [reply()] })))
     const toggle = mounted.host.querySelector<HTMLButtonElement>('button.ln-chat-tools-toggle')
-    // 先收起、再展开：从此展开成了读者的选择，不再是运行中的默认值。
-    await act(async () => { toggle?.click() })
+    // 收起是默认状态；用户主动展开后，不能在收尾时再夺走。
+    expect(toggle?.getAttribute('aria-expanded')).toBe('false')
     await act(async () => { toggle?.click() })
     expect(toggle?.getAttribute('aria-expanded')).toBe('true')
 

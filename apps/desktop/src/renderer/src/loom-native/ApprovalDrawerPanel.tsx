@@ -26,27 +26,9 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import type { ActionApprovalView, AgentProfile } from '@contracts'
 import { useInterfaceLanguage } from '../interface-language'
-import { batchApproveOption, batchDenyOption, decisionsForApprovals, type BatchDirection } from './ApprovalDockBar'
+import { approvalFacts, approvalImpact, batchApproveOption, batchDenyOption, decisionsForApprovals, normalizeActionKind, type BatchDirection } from './ApprovalDockBar'
 import { Icon } from './icons'
 import './approval-dock.css'
-
-const impacts: Record<string, readonly [string, string]> = {
-  file_delete: ['删除文件', 'Deletes a file'], file_write: ['写入文件', 'Writes a file'],
-  shell_command: ['执行命令', 'Runs a command'], workspace_run: ['在工作空间执行操作', 'Runs in a workspace'],
-  git_mutation: ['修改 Git 状态', 'Changes Git state'], network_write: ['向网络发送数据', 'Sends data'],
-  network_access: ['建立网络连接', 'Opens a network connection'], sensitive_read: ['读取受限资源', 'Reads a restricted resource'],
-  runtime_permission_grant: ['授予运行时权限', 'Grants runtime access'], mcp_tool: ['调用工具', 'Calls a tool']
-}
-
-function riskInfo(actionKind: string, en: boolean): { level: 'sensitive' | 'moderate' | 'safe'; label: string } {
-  if (['file_delete', 'shell_command', 'git_mutation', 'network_write', 'runtime_permission_grant'].includes(actionKind)) {
-    return { level: 'sensitive', label: en ? 'Sensitive' : '敏感' }
-  }
-  if (['file_write', 'workspace_run', 'mcp_tool'].includes(actionKind)) {
-    return { level: 'moderate', label: en ? 'Action' : '操作' }
-  }
-  return { level: 'safe', label: en ? 'Read' : '查看' }
-}
 
 function ageLabel(requestedAt: string, now: number, en: boolean): string | null {
   const diff = now - Date.parse(requestedAt)
@@ -56,6 +38,17 @@ function ageLabel(requestedAt: string, now: number, en: boolean): string | null 
   const hr = Math.floor(min / 60)
   return en ? (hr ? `Waiting ${hr}h ${min % 60}m` : `Waiting ${min}m`)
     : (hr ? `已等待 ${hr} 小时 ${min % 60} 分钟` : `已等待 ${min} 分钟`)
+}
+
+function riskInfo(actionKind: string, en: boolean): { level: 'sensitive' | 'moderate' | 'unclassified'; label: string } {
+  const kind = normalizeActionKind(actionKind)
+  if (['file_delete', 'shell_command', 'git_mutation', 'network_write', 'runtime_permission_grant', 'sensitive_read'].includes(kind)) {
+    return { level: 'sensitive', label: en ? 'Sensitive' : '敏感' }
+  }
+  if (['file_write', 'workspace_run', 'mcp_tool', 'network_access'].includes(kind)) {
+    return { level: 'moderate', label: en ? 'Action' : '操作' }
+  }
+  return { level: 'unclassified', label: en ? 'Unclassified' : '未分类' }
 }
 
 function Inputs({ input, en }: { input: unknown; en: boolean }) {
@@ -78,15 +71,20 @@ type Actions = {
   onGrant?: (approval: ActionApprovalView, scope: GrantScope) => void
 }
 
-function ApprovalItem({ a, agent, now, busy, counts, onResolve, onBatch, onGrant, en }: Actions & {
-  a: ActionApprovalView; agent: string; now: number; busy: boolean; counts: { approve: number; reject: number }; en: boolean
+function ApprovalItem({ a, agent, profile, now, busy, counts, onResolve, onBatch, onGrant, en }: Actions & {
+  a: ActionApprovalView; agent: string; profile?: AgentProfile; now: number; busy: boolean; counts: { approve: number; reject: number }; en: boolean
 }) {
   const [details, setDetails] = useState(false)
   const [menu, setMenu] = useState(false)
   const toggle = useRef<HTMLButtonElement>(null)
   const grantNotice = useId()
-  const impact = impacts[a.actionKind]?.[en ? 1 : 0] ?? a.actionKind
+  const impact = approvalImpact(a.actionKind, en) ?? a.actionKind
+  const actionText = (a.actionSummary ?? '').trim() || a.actionKind
+  const reasonText = (a.reason ?? '').trim()
+  const showReason = reasonText !== '' && reasonText !== (a.actionSummary ?? '').trim()
   const risk = riskInfo(a.actionKind, en)
+  // Projected facts only; raw canonicalInput stays in the escaped disclosure below.
+  const facts = approvalFacts(a, profile, en)
   const duration = ageLabel(a.requestedAt, now, en)
   const once = batchApproveOption(a), deny = batchDenyOption(a)
   // Keep provider-specific choices available. Never invent an option the provider didn't offer.
@@ -95,12 +93,14 @@ function ApprovalItem({ a, agent, now, busy, counts, onResolve, onBatch, onGrant
     a.options.filter(opt => opt.optionId === o.optionId).length === 1)
   const choose = (fn: () => void) => { setMenu(false); toggle.current?.focus(); fn() }
   return <article className="ln-review-item" data-risk={risk.level}>
-    <header><span className="ln-review-risk" data-risk={risk.level}>{risk.label}</span>
-      <span>{impact}</span></header>
-    <h3 dir="auto">{a.actionSummary || a.actionKind}</h3>
+    <header>
+      <span className="ln-review-risk" data-risk={risk.level}>{risk.label}</span>
+      {facts.map(fact => <span key={fact.key} data-approval-fact={fact.key}>{fact.label}{en ? ': ' : '：'}{fact.value}</span>)}
+    </header>
+    <h3 dir="auto" data-approval-fact="action">{actionText}</h3>
     <div className="ln-review-byline"><span>{agent}</span>{duration && <><span aria-hidden="true">·</span>
       <time dateTime={a.requestedAt} title={a.requestedAt}>{duration}</time></>}</div>
-    {a.reason && a.reason !== a.actionSummary && <p className="ln-review-reason" dir="auto">{a.reason}</p>}
+    {showReason && <p className="ln-review-reason" dir="auto">{a.reason}</p>}
     <button type="button" className="ln-review-disclosure" aria-expanded={details}
       onClick={() => setDetails(!details)}>
       <Icon name={details ? 'down' : 'right'} size={13}/>{en ? 'Exactly what will run' : '查看将执行的具体内容'}</button>
@@ -150,7 +150,7 @@ export function ApprovalDrawerPanel(props: Actions & {
     return () => clearInterval(timer)
   }, [ticking])
   const activeGrants = (props.grants ?? []).filter(g => g.expiresAt === null || g.expiresAt * 1000 > now)
-  const agentNames = new Map(props.agents.map(a => [a.agentId, a.displayName]))
+  const agentProfiles = new Map(props.agents.map(a => [a.agentId, a]))
   const approve = new Set(decisionsForApprovals(props.approvals, 'approve').map(d => d.approvalId))
   const reject = new Set(decisionsForApprovals(props.approvals, 'reject').map(d => d.approvalId))
   const byKind = new Map<string, { approve: number; reject: number }>()
@@ -172,7 +172,7 @@ export function ApprovalDrawerPanel(props: Actions & {
       </div>}</div>
     {activeGrants.length > 0 && <details className="ln-review-grants"><summary>
       {en ? `Active passes (${activeGrants.length})` : `生效中的通行证 (${activeGrants.length})`}</summary>
-      {activeGrants.map(g => <div key={g.id}><span title={g.target ?? undefined}>{impacts[g.actionKind]?.[en ? 1 : 0] ?? g.actionKind}
+      {activeGrants.map(g => <div key={g.id}><span title={g.target ?? undefined}>{approvalImpact(g.actionKind, en) ?? g.actionKind}
         {' · '}{g.scope === 'session' ? (en ? 'This session' : '本会话') : g.scope === '24h' ? (en ? '24 hours' : '24 小时') : (en ? 'Always' : '始终')}
         <small>{g.target === null ? (en ? 'All targets' : '所有对象') : g.target.slice(0, 12)}</small></span>
         <button type="button" disabled={props.busy || !props.onRevoke} onClick={() => props.onRevoke?.(g)}>{en ? 'Revoke' : '撤销'}</button></div>)}
@@ -181,7 +181,7 @@ export function ApprovalDrawerPanel(props: Actions & {
       {props.onReloadGrants && <button type="button" onClick={props.onReloadGrants}>{en ? 'Retry' : '重试'}</button>}</p>}
     {pending.length > 0 ? <div className="ln-review-stack">{pending.map((a, index) => <ApprovalItem
       key={JSON.stringify([a.id, a.version, duplicates.has(a.id) ? index : null])} a={a} en={en}
-      agent={agentNames.get(a.agentId) || a.agentId} now={now} counts={byKind.get(a.actionKind)!}
+      agent={agentProfiles.get(a.agentId)?.displayName || a.agentId} profile={agentProfiles.get(a.agentId)} now={now} counts={byKind.get(a.actionKind)!}
       busy={props.busy || !a.id || duplicates.has(a.id) || !Number.isSafeInteger(a.version) || a.version < 1}
       onResolve={props.onResolve} onBatch={props.onBatch} onGrant={props.onGrant}/>)}</div>
       : <p className="ln-review-clear"><Icon name="check"/>{en ? 'No requests waiting.' : '没有待审核的请求。'}</p>}

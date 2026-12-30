@@ -54,3 +54,9 @@ Provider + 原生模型 ID。相同则跳过有副作用的重复 set_model；�
 指定强度时，在必要选模之后 set_thinking_level，并 get_state 严格核验模型、Session 与实际强度。
 原生收窄不是成功，错误带请求值及已观察到的实际值；配置失败不创建替代 Session，不增加 Host 重启条件。
 清除 override 只表示今后不额外指定，不回滚旧档位，不解析全局设置推算默认值，不建立恢复栈。
+
+聊天底栏与助手编辑页按当前模型的原生选项展示档位。仅当受管 OCT 连接使用 `openai-completions`、
+`provider=loom`、`reasoning=true`，且模型是 `deepseek-v4.1-flash` 或 `deepseek-v4-pro` 时，
+无显式映射的条目可按本地目录补充 `max`。启动或保存时记录生成映射的归属；换线路时只撤回未经修改的生成项。
+原生或用户显式映射优先，未标记的同值映射也不覆盖。菜单取 `runtimeMetadata.piThinkingLevels`
+（关、低、高、最高）与原生可选项的交集；旧选择按运行时原值核验，不改写成相邻档位。

@@ -76,7 +76,11 @@ describe('Office surfaces',()=>{
   it('keeps archived HTML in the original opaque sandbox with no duplicate mode toolbar',()=>{
     const html=renderToStaticMarkup(<ArtifactHtmlFrame text="<p>archive</p>" fileName="a.html"/>)
     expect(html).toContain('data-testid="artifact-html-frame"');expect(html).toContain('sandbox="allow-scripts"')
-    expect(html).not.toContain('allow-same-origin');expect(html).toContain('全屏')
+    expect(html).not.toContain('allow-same-origin')
+    // The trusted reader owns the only fullscreen control; the embedded viewer has no toolbar.
+    expect(html).not.toMatch(/<iframe\b[^>]*\sallow(?:fullscreen)?(?:=|\s|>)/i)
+    expect(html).not.toContain('ln-reader-toolbar')
+    expect(html).not.toContain('<button')
   })
 })
 

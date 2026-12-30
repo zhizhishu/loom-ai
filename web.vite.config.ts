@@ -5,6 +5,9 @@ import { defineConfig, type Plugin } from 'vite'
 import { createHash } from 'node:crypto'
 import react from '@vitejs/plugin-react'
 
+const githubSha = process.env.GITHUB_SHA ?? ''
+const webBuildCommit = /^[0-9a-f]{40}$/u.test(githubSha) ? githubSha.slice(0, 8) : null
+
 const PDFJS_ASSETS: readonly [string, string][] = [
   ['legacy/build/pdf.worker.min.mjs', 'pdf.worker.min.mjs'],
   ['cmaps', 'cmaps'],
@@ -54,6 +57,7 @@ function assetCacheManifest(): Plugin {
 export default defineConfig({
   root: resolve(import.meta.dirname, 'apps/web'),
   plugins: [react(), pdfjsWebAssets(), assetCacheManifest()],
+  define: webBuildCommit ? { __LOOM_WEB_BUILD_COMMIT__: JSON.stringify(webBuildCommit) } : {},
   resolve: { alias: { '@contracts': resolve(import.meta.dirname, 'packages/contracts/src/index.ts') } },
   build: { outDir: resolve(import.meta.dirname, 'out/web'), emptyOutDir: true }
 })

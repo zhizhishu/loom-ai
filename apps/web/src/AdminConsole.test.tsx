@@ -7,8 +7,23 @@ const shell = vi.hoisted(() => {
   const values: unknown[] = []
   const effects: Array<() => void> = []
   const dependencies: unknown[][] = []
+  const cleanups: Array<(() => void) | undefined> = []
+  function changed(index: number, deps: unknown[]) {
+    const previous = dependencies[index]
+    dependencies[index] = deps
+    return !previous || deps.length !== previous.length || deps.some((value, at) => value !== previous[at])
+  }
+  function effect(action: () => void | (() => void), deps: unknown[]) {
+    const index = cursor++
+    if (changed(index, deps)) effects.push(() => {
+      cleanups[index]?.()
+      const cleanup = action()
+      cleanups[index] = typeof cleanup === 'function' ? cleanup : undefined
+    })
+  }
   return {
     reset(): void {
+      cleanups.splice(0).forEach(cleanup => cleanup?.())
       cursor = 0
       values.length = 0
       effects.length = 0
@@ -34,14 +49,15 @@ const shell = vi.hoisted(() => {
         const index = cursor++
         return values[index] ??= { current: initial }
       },
-      useEffect(action: () => void, deps: unknown[]): void {
+      useEffect: effect,
+      useLayoutEffect: effect,
+      useCallback(callback: unknown, deps: unknown[]) {
         const index = cursor++
-        if (!dependencies[index] || deps.some((value, at) => value !== dependencies[index][at])) {
-          dependencies[index] = deps
-          effects.push(action)
-        }
+        if (changed(index, deps)) values[index] = callback
+        return values[index]
       },
-      useCallback: (callback: unknown) => callback
+      useMemo: (factory: () => unknown) => factory(),
+      Component: class {}
     }
   }
 })
@@ -54,14 +70,21 @@ vi.mock('./auth-mail-copy', () => ({
 vi.mock('../../desktop/src/renderer/src/interface-language', () => ({
   useUiText: () => (text: string, ...values: unknown[]) => shell.interpolate(text, values)
 }))
-vi.mock('../../desktop/src/renderer/src/loom-native/Controls', () => ({ FormMessage: () => null }))
+vi.mock('../../desktop/src/renderer/src/loom-native/Controls', () => ({ FormMessage: () => null, ConfirmDialog: () => null }))
+vi.mock('../../desktop/src/renderer/src/loom-native/SettingsSidebar', () => ({ SettingsSidebar: () => null, usePhoneSettingsNav: () => false }))
+vi.mock('../../desktop/src/renderer/src/loom-native/SettingsPersonal', () => ({}))
+vi.mock('../../desktop/src/renderer/src/loom-native/SettingsMachine', () => ({}))
+vi.mock('../../desktop/src/renderer/src/loom-native/Avatar', () => ({ Avatar: () => null }))
 vi.mock('../../desktop/src/renderer/src/loom-native/SettingsPrimitives', () => ({
   SettingRow: () => null, SettingsLoading: () => null, SettingsSection: () => null
 }))
 vi.mock('../../desktop/src/renderer/src/loom-native/PairedDevicesSection', () => ({ formatDeviceTime: (value: number) => String(value) }))
 
 import { AdminConsole, type AdminConsolePort } from './AdminConsole'
-import { MailSettings, type AdminMailConfig } from './MailSettings'
+import { MailSettings, type AdminMailConfig, type MailDraftState } from './MailSettings'
+import { SettingsPage, type SettingsLeaveGuard, type SettingsPageProps } from '../../desktop/src/renderer/src/loom-native/SettingsPage'
+import { ConfirmDialog, type ConfirmDialogProps } from '../../desktop/src/renderer/src/loom-native/Controls'
+import { SettingsSidebar } from '../../desktop/src/renderer/src/loom-native/SettingsSidebar'
 
 type Element = { type: unknown; props: Record<string, unknown> }
 
@@ -104,11 +127,38 @@ const bodyText = (tree: unknown): string => {
 
 function render(port: AdminConsolePort): unknown {
   shell.begin()
-  return AdminConsole({ port })
+  return AdminConsole({ port, onMailDraftChange() {}, onSwitch: leave => leave() })
 }
 
 const owner: AdminConsolePort['viewer'] = { userId: 'owner', role: 'owner' }
 const member = { userId: 'u-1', account: 'm@example.com', displayName: '阿明', role: 'member' as const, status: 'active' as const, createdAt: 1 }
+
+const config: AdminMailConfig = { source: 'stored', from: 'me@example.test', transport: 'smtp',
+  smtp: { host: 'smtp.example.test', port: 587, user: 'me', security: 'starttls', passwordSet: true },
+  mailEnabled: true, originReady: true }
+const child = (element: Element) => (element.type as (props: unknown) => unknown)(element.props)
+const field = (tree: unknown, label: string) => {
+  const row = walk(tree).find(item => item.type === 'label' && bodyText(item) === label)
+  return walk(row).find(item => item.type === 'input')!.props
+}
+const changeField = (tree: unknown, label: string, value: string) => {
+  const change = field(tree, label).onChange as (event: { target: { value: string } }) => void
+  change({ target: { value } })
+}
+const submit = (tree: unknown, index = 0) => {
+  const send = walk(tree).filter(item => item.type === 'form')[index]!.props.onSubmit as (event: { preventDefault(): void }) => void
+  send({ preventDefault() {} })
+}
+
+async function loadForm(port: AdminConsolePort, onDraftChange?: (state: MailDraftState) => void) {
+  shell.reset()
+  MailSettings({ port, onDraftChange })
+  await shell.flush()
+  shell.begin()
+  const form = MailSettings({ port, onDraftChange }) as unknown as Element
+  shell.reset()
+  return () => { shell.begin(); return child(form) }
+}
 
 const failed = (message: string, code: string, status: number): Error =>
   Object.assign(new Error(message), { code, status })
@@ -181,6 +231,56 @@ describe('多用户管理', () => {
     expect(walk(render(port)).some(item => item.props.title === '管理数据读取失败')).toBe(false)
   })
 
+  it('撤销会话失败只回查一次，核对期间保持互斥，回读的登录策略不代表会话已退出', async () => {
+    shell.reset()
+    let finish!: (value: { allowMemberLogin: boolean }) => void
+    const pending = new Promise<{ allowMemberLogin: boolean }>(resolve => { finish = resolve })
+    const settings = vi.fn(() => pending).mockResolvedValueOnce({ allowMemberLogin: true })
+    const saveSettings = vi.fn(async () => { throw failed('操作未完成', 'session_revocation_failed', 503) })
+    const port: AdminConsolePort = { viewer: owner, settings, saveSettings }
+    render(port); await shell.flush()
+    click(walk(render(port)).find(item => item.props.role === 'switch')!)
+    const dialog = render(port)
+    expect(bodyText(dialog)).not.toContain('所有成员会立即退出')
+    const confirm = button(dialog, '确认')
+    click(confirm); await shell.flush()
+    expect(settings).toHaveBeenCalledTimes(2)
+    expect(button(render(port), '邀请链接').props.disabled).toBe(true)
+    click(confirm)
+    finish({ allowMemberLogin: false }); await shell.flush()
+    const tree = render(port)
+    expect(walk(tree).find(item => item.props.role === 'switch')?.props).toMatchObject({ 'aria-checked': false, disabled: false })
+    expect(bodyText(tree)).toContain('成员会话撤销未完成')
+    expect(bodyText(tree)).not.toContain('session_revocation_failed')
+    expect(diagnostics(tree)).toContain('session_revocation_failed · HTTP 503')
+    expect(saveSettings).toHaveBeenCalledWith({ allowMemberLogin: false })
+    expect(saveSettings).toHaveBeenCalledTimes(1)
+    expect(settings).toHaveBeenCalledTimes(2)
+  })
+
+  it.each([['audit_unavailable', '审计记录未完成'], ['account_unavailable', '保存结果尚未确认']])(
+    '%s 后回查失败不再提供旧开关，手动重新读取也不重发保存', async (code, message) => {
+      shell.reset()
+      const settings = vi.fn(async () => ({ allowMemberLogin: false }))
+        .mockResolvedValueOnce({ allowMemberLogin: true }).mockRejectedValueOnce(new Error('offline'))
+      const saveSettings = vi.fn(async () => { throw failed('操作未完成', code, 503) })
+      const port: AdminConsolePort = { viewer: owner, settings, saveSettings }
+      render(port); await shell.flush()
+      click(walk(render(port)).find(item => item.props.role === 'switch')!)
+      click(button(render(port), '确认')); await shell.flush()
+      const tree = render(port)
+      expect(bodyText(tree)).toContain(message)
+      expect(bodyText(tree)).toContain('当前登录策略尚未确认')
+      expect(walk(tree).some(item => item.props.role === 'switch')).toBe(false)
+      expect(settings).toHaveBeenCalledTimes(2)
+      click(button(tree, '重新读取')); await shell.flush()
+      const reloaded = render(port)
+      expect(bodyText(reloaded)).toContain('仅管理员可以登录')
+      expect(bodyText(reloaded)).toContain(message)
+      expect(settings).toHaveBeenCalledTimes(3)
+      expect(saveSettings).toHaveBeenCalledTimes(1)
+    })
+
   it('只允许撤销待使用的链接；生成链接不带设置页参数，切页清除', async () => {
     shell.reset()
     const invite = { inviteId: 'pending', note: 'design', createdAt: 1, expiresAt: null, usedAt: null, revokedAt: null }
@@ -218,22 +318,134 @@ describe('多用户管理', () => {
   })
 
   it('只有已保存并启用的发信配置能发测试邮件，编辑后隐藏发送入口', async () => {
-    const config: AdminMailConfig = { source: 'stored', from: 'me@example.test', transport: 'smtp',
-      smtp: { host: 'smtp.example.test', port: 587, user: 'me', security: 'starttls', passwordSet: true },
-      mailEnabled: true, originReady: true }
     const port: AdminConsolePort = { viewer: owner, testMail: vi.fn(), adminMailConfig: async () => config, saveAdminMailConfig: vi.fn() }
-    shell.reset()
-    MailSettings({ port })
-    await shell.flush()
-    shell.begin()
-    const form = MailSettings({ port }) as unknown as Element
-    shell.reset()
-    const draw = () => { shell.begin(); return (form.type as (props: unknown) => unknown)(form.props) }
+    const draw = await loadForm(port)
     const tree = draw()
     expect(bodyText(tree)).toContain('发一封测试邮件')
     const change = walk(tree).find(item => item.type === 'input')!.props.onChange as (event: { target: { value: string } }) => void
     change({ target: { value: 'other@example.test' } })
     expect(bodyText(draw())).toContain('先保存发信配置后再测试')
     expect(bodyText(draw())).not.toContain('发一封测试邮件')
+  })
+
+  it('同一份草稿拦住管理子标签、外部分区和宿主离开；取消保留，确认才切换', async () => {
+    shell.reset()
+    const port: AdminConsolePort = { viewer: owner, adminMailConfig: async () => config, saveAdminMailConfig: vi.fn(), listAudit: vi.fn(async () => []) }
+    const host: { guard?: SettingsLeaveGuard | null } = {}
+    const props: SettingsPageProps = {
+      section: 'users', onSection: vi.fn(), environment: { admin: port } as unknown as SettingsPageProps['environment'],
+      agents: [], theme: 'day', onTheme() {}, onManageAssistants() {}, onStartWorkspace() {}, onChanged() {},
+      onLeaveGuard: guard => { host.guard = guard }
+    }
+    // 顺序展开真实的页面、管理台和表单，展示组件只读事件，不替换导航逻辑。
+    const draw = async () => {
+      shell.begin()
+      const page = walk(SettingsPage(props))
+      const dialog = page.find(item => item.type === ConfirmDialog)!.props as unknown as ConfirmDialogProps
+      const select = page.find(item => item.type === SettingsSidebar)!.props.onSelect as (id: string) => void
+      const admin = child(page.find(item => item.type === AdminConsole)!)
+      const mail = walk(admin).find(item => item.type === MailSettings)
+      const form = mail && child(child(mail) as Element)
+      await shell.flush()
+      return { admin, form, dialog, select }
+    }
+    click(button((await draw()).admin, '发信邮箱'))
+    await draw()
+    changeField((await draw()).form, '发件人', 'draft@example.test')
+    await draw()
+    click(button((await draw()).admin, '发信邮箱'))
+    expect((await draw()).dialog.open).toBe(false)
+    click(button((await draw()).admin, '审计日志'))
+    let view = await draw()
+    expect(view.dialog).toMatchObject({ open: true, title: '放弃未保存的发信设置？' })
+    expect(port.listAudit).not.toHaveBeenCalled()
+    view.dialog.onCancel()
+    view = await draw()
+    expect(field(view.form, '发件人').value).toBe('draft@example.test')
+    view.select('account')
+    view = await draw()
+    expect(view.dialog.open).toBe(true)
+    expect(props.onSection).not.toHaveBeenCalled()
+    view.dialog.onCancel()
+    const leave = vi.fn(), keep = vi.fn()
+    host.guard!(leave, keep)
+    ;(await draw()).dialog.onCancel()
+    expect(keep).toHaveBeenCalledTimes(1)
+    expect(leave).not.toHaveBeenCalled()
+    click(button((await draw()).admin, '审计日志'))
+    ;(await draw()).dialog.onConfirm()
+    expect((await draw()).form).toBeUndefined()
+    expect(port.listAudit).toHaveBeenCalledTimes(1)
+    expect(port.saveAdminMailConfig).not.toHaveBeenCalled()
+  })
+
+  it('保存和测试各自同步去重，失败保留编辑，只有 Host 回执能清掉草稿', async () => {
+    const save = vi.fn(async () => ({ ...config, from: 'accepted@example.test' })).mockRejectedValueOnce(new Error('offline'))
+    const testMail = vi.fn(async () => undefined)
+    const report = vi.fn()
+    const draw = await loadForm({ viewer: owner, adminMailConfig: async () => config, saveAdminMailConfig: save, testMail }, report)
+    changeField(draw(), '发件人', 'draft@example.test')
+    changeField(draw(), '密码或授权码', 'edited')
+    const edited = draw()
+    submit(edited); submit(edited)
+    expect(save).toHaveBeenCalledTimes(1)
+    expect(bodyText(draw())).toContain('正在保存…')
+    await shell.flush()
+    expect(report).toHaveBeenLastCalledWith({ dirty: true, busy: true })
+    const failed = draw()
+    await shell.flush()
+    expect(report).toHaveBeenLastCalledWith({ dirty: true, busy: false })
+    expect(field(failed, '发件人').value).toBe('draft@example.test')
+    expect(field(failed, '密码或授权码').value).toBe('edited')
+    expect(bodyText(failed)).not.toContain('已保存')
+    submit(failed)
+    await shell.flush()
+    const saved = draw()
+    await shell.flush()
+    expect(field(saved, '发件人').value).toBe('accepted@example.test')
+    expect(field(saved, '密码或授权码').value).toBe('')
+    expect(report).toHaveBeenLastCalledWith({ dirty: false, busy: false })
+    changeField(saved, '收件邮箱', 'recipient@example.test')
+    const ready = draw()
+    submit(ready, 1); submit(ready, 1)
+    expect(testMail).toHaveBeenCalledTimes(1)
+    expect(bodyText(draw())).toContain('正在发送…')
+    await shell.flush()
+    expect(report).toHaveBeenLastCalledWith({ dirty: false, busy: true })
+    expect(bodyText(draw())).toContain('已提交测试邮件')
+    await shell.flush()
+    expect(report).toHaveBeenLastCalledWith({ dirty: false, busy: false })
+  })
+
+  it('换端口或同一端口换用户立即隐藏上次读取，成员不请求；卸载后的写回执作废', async () => {
+    const first: AdminConsolePort = { viewer: owner, adminMailConfig: async () => config }
+    const next: AdminConsolePort = { viewer: owner, adminMailConfig: vi.fn(async () => ({ ...config, from: 'next@example.test' })) }
+    const read = (port: AdminConsolePort) => { shell.begin(); return MailSettings({ port }) as Element | null }
+    shell.reset()
+    read(first); await shell.flush()
+    expect(read(first)?.props.initial).toEqual(config)
+    expect(read(next)?.props.initial).toBeUndefined()
+    await shell.flush()
+    expect(read(next)?.props.initial).toMatchObject({ from: 'next@example.test' })
+    next.viewer = { role: 'owner', userId: 'other' }
+    expect(read(next)?.props.initial).toBeUndefined()
+    await shell.flush()
+    next.viewer = { role: 'member', userId: 'other' }
+    expect(read(next)).toBeNull()
+    await shell.flush()
+    expect(next.adminMailConfig).toHaveBeenCalledTimes(2)
+
+    let finish!: (value: AdminMailConfig) => void
+    const report = vi.fn()
+    const old = await loadForm({ ...first, saveAdminMailConfig: () => new Promise<AdminMailConfig>(resolve => { finish = resolve }) }, report)
+    changeField(old(), '发件人', 'old@example.test')
+    submit(old())
+    old(); await shell.flush()
+    const current = await loadForm({ ...first, adminMailConfig: async () => ({ ...config, from: 'new@example.test' }) })
+    expect(report).toHaveBeenLastCalledWith({ dirty: false, busy: false })
+    current()
+    finish(config); await shell.flush()
+    expect(field(current(), '发件人').value).toBe('new@example.test')
+    expect(bodyText(current())).not.toContain('已保存')
   })
 })

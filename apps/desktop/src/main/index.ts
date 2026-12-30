@@ -13,11 +13,13 @@ import { randomUUID } from 'node:crypto'
 import bundledReleaseNotes from '../../../../build/release-notes.md?raw'
 import bundledReleaseMetadata from '../../../../build/release-metadata.json'
 import { dirname, extname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import {
   app,
   BrowserWindow,
   clipboard,
   dialog,
+  globalShortcut,
   ipcMain,
   Menu,
   MessageChannelMain,
@@ -149,6 +151,20 @@ import { createWindowsTray } from './windows-tray'
 import { WINDOW_CLOSE_CHANNEL, WINDOW_CLOSE_CHANGED } from '../shared/window-close'
 import { createWindowCloseRequestHandler } from './window-close-ipc'
 import { installCloseTabShortcut } from '../shared/close-tab-shortcut'
+import {
+  QuickAskShortcutController,
+  QUICK_ASK_SHORTCUT_CHANNEL,
+  QUICK_ASK_SHORTCUT_PREFERENCE
+} from './quick-ask-shortcut'
+import {
+  QUICK_ASK_FLOAT_ACTION_URL,
+  QUICK_ASK_FLOAT_GET_CHANNEL,
+  QUICK_ASK_FLOAT_LABEL,
+  QUICK_ASK_FLOAT_SET_CHANNEL,
+  QuickAskFloatController,
+  quickAskFloatDataUrl,
+  type QuickAskFloatWindowHandle
+} from './quick-ask-float'
 import { ChannelSettingsService } from './channel-settings'
 import { optionalChannelKind } from './channel-kind-input'
 import {
@@ -495,6 +511,177 @@ let lastAppearanceSignature = ''
 let generalPreferences: GeneralPreferencesStore | null = null
 let shortcutPreferences: ShortcutPreferencesStore | null = null
 const shortcutInputs = new Map<number, ReturnType<typeof installShortcutInput>>()
+// The QuickAsk float has no renderer API/preload; keep it out of every business broadcast and activation.
+const quickAskFloatWindows = new WeakSet<BrowserWindow>()
+function businessWindows(): BrowserWindow[] {
+  return BrowserWindow.getAllWindows().filter(window => !quickAskFloatWindows.has(window))
+}
+function isTrustedMainFrameReady(): boolean {
+  const window = mainWindow
+  if (!window || window.isDestroyed() || window.webContents.isDestroyed()) return false
+  if (window.webContents.isLoadingMainFrame()) return false
+  const frame = window.webContents.mainFrame
+  if (!frame || frame.isDestroyed()) return false
+  const currentUrl = frame.url || window.webContents.getURL()
+  if (!currentUrl) return false
+  try {
+    const parsed = new URL(currentUrl)
+    if (process.env.ELECTRON_RENDERER_URL) {
+      const allowed = new URL(process.env.ELECTRON_RENDERER_URL)
+      return parsed.origin === allowed.origin
+    }
+    if (parsed.protocol !== 'file:') return false
+    return fileURLToPath(parsed) === join(import.meta.dirname, '../renderer/index.html')
+  } catch {
+    return false
+  }
+}
+
+function quickAskShortcutCanRegister(): boolean {
+  if (isolatedAcceptanceInstance || coreDataPath === null || !localStoresReady) return false
+  if (!['win32', 'darwin'].includes(process.platform)) return false
+  if (!isTrustedMainFrameReady()) return false
+  return !Array.from(shortcutInputs.values()).some(input => input.isRecording())
+}
+
+function quickAskShortcutIsReserved(): boolean {
+  try {
+    const bindings = requireShortcutPreferences().get().preferences.bindings
+    return Object.values(bindings).includes(QUICK_ASK_SHORTCUT_PREFERENCE)
+  } catch {
+    return true
+  }
+}
+
+function quickAskSystemUnlocked(): boolean {
+  try {
+    const state = powerMonitor.getSystemIdleState(1)
+    return state === 'active' || state === 'idle'
+  } catch {
+    return false
+  }
+}
+
+// Shared wake policy for the shortcut and the floating entry: trusted local
+// main frame, ready local stores and an online/ready Core; never a hidden or
+// foreign window.
+function quickAskCanWake(): boolean {
+  if (!isTrustedMainFrameReady()) return false
+  try {
+    return core.getSnapshot().capabilities.coreRequests
+  } catch {
+    return false
+  }
+}
+
+function quickAskPublishRequest(): boolean {
+  // Only the trusted local main frame; the event carries no arguments.
+  if (!isTrustedMainFrameReady()) return false
+  mainWindow!.webContents.send(QUICK_ASK_SHORTCUT_CHANNEL)
+  return true
+}
+
+const quickAskShortcut = new QuickAskShortcutController({
+  platform: process.platform,
+  globalShortcut,
+  powerMonitor,
+  canWake: quickAskCanWake,
+  restoreMainWindow: () => restoreMainWindow(mainWindow),
+  publishRequest: quickAskPublishRequest,
+  canRegister: quickAskShortcutCanRegister,
+  isReserved: quickAskShortcutIsReserved,
+  isSystemUnlocked: quickAskSystemUnlocked
+})
+
+function createQuickAskFloatWindow(onOpen: () => void): QuickAskFloatWindowHandle | null {
+  if (!['win32', 'darwin'].includes(process.platform)) return null
+  if (!isTrustedMainFrameReady()) return null
+  // Fixed script-free static document in its own in-memory partition. No
+  // preload, no Node, no IPC renderer API and no user data are attached.
+  const area = screen.getPrimaryDisplay().workArea
+  const width = 92
+  const height = 56
+  const margin = 18
+  const window = new BrowserWindow({
+    width,
+    height,
+    x: area.x + area.width - width - margin,
+    y: area.y + area.height - height - margin,
+    show: false,
+    frame: false,
+    resizable: false,
+    movable: false,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    skipTaskbar: true,
+    alwaysOnTop: true,
+    focusable: true,
+    hasShadow: true,
+    title: QUICK_ASK_FLOAT_LABEL,
+    backgroundColor: '#24292f',
+    webPreferences: {
+      nodeIntegration: false,
+      contextIsolation: true,
+      sandbox: true,
+      javascript: false,
+      webSecurity: true,
+      allowRunningInsecureContent: false,
+      spellcheck: false,
+      devTools: false,
+      partition: 'quick-ask-float'
+    }
+  })
+  if (process.platform === 'win32') window.setMenuBarVisibility(false)
+  quickAskFloatWindows.add(window)
+  const contents = window.webContents
+  let failed = false
+  const closedListeners: Array<() => void> = []
+  const destroyOwnWindow = (): void => {
+    failed = true
+    if (!window.isDestroyed()) window.destroy()
+  }
+  contents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  contents.on('will-navigate', (event, url) => {
+    event.preventDefault()
+    if (url === QUICK_ASK_FLOAT_ACTION_URL) onOpen()
+  })
+  contents.on('will-redirect', (event) => { event.preventDefault() })
+  contents.on('will-frame-navigate', (details) => {
+    if (!details.isMainFrame) details.preventDefault()
+  })
+  contents.on('did-fail-load', (_event, _code, _description, _url, isMainFrame) => {
+    if (isMainFrame) destroyOwnWindow()
+  })
+  // Destroy only this float; the controller's closed callback is identity-gated
+  // so a late crash notice from an old window never releases a newer one.
+  contents.on('render-process-gone', destroyOwnWindow)
+  window.once('ready-to-show', () => {
+    if (!failed && !window.isDestroyed()) window.showInactive()
+  })
+  window.on('closed', () => { for (const listener of [...closedListeners]) listener() })
+  try {
+    void window.loadURL(quickAskFloatDataUrl()).catch(() => { destroyOwnWindow() })
+  } catch {
+    destroyOwnWindow()
+  }
+  return {
+    isDestroyed: () => window.isDestroyed(),
+    destroy: () => { if (!window.isDestroyed()) window.destroy() },
+    onClosed: (listener) => { closedListeners.push(listener) }
+  }
+}
+
+const quickAskFloat = new QuickAskFloatController({
+  platform: process.platform,
+  powerMonitor,
+  canWake: quickAskCanWake,
+  createWindow: onOpen => createQuickAskFloatWindow(onOpen),
+  restoreMainWindow: () => restoreMainWindow(mainWindow),
+  publishRequest: quickAskPublishRequest,
+  canRegister: quickAskShortcutCanRegister,
+  isSystemUnlocked: quickAskSystemUnlocked
+})
 let windowsWindowClose: WindowsWindowClose | null = null
 let currentUserProfile: CurrentUserProfileStore | null = null
 let onboarding: OnboardingStore | null = null
@@ -989,6 +1176,15 @@ function createWindow(): void {
   window.webContents.once('did-finish-load', () => {
     appUpdates?.startAutomaticChecks()
   })
+  // Refresh/reload drops the opt-in registrations; the user must opt in again.
+  window.webContents.on('did-start-loading', () => {
+    quickAskShortcut.release()
+    quickAskFloat.release()
+  })
+  window.webContents.on('render-process-gone', () => {
+    quickAskShortcut.release()
+    quickAskFloat.release()
+  })
 
   let persistBoundsTimer: ReturnType<typeof setTimeout> | null = null
   const flushBounds = (): void => {
@@ -1033,6 +1229,8 @@ function createWindow(): void {
     pageZoomFeedbackTimer = null
     desktopSessions.delete(webContentsId)
     void filePreview.releaseWindow(webContentsId)
+    quickAskShortcut.release()
+    quickAskFloat.release()
     if (mainWindow === window) mainWindow = null
   })
 
@@ -1209,7 +1407,7 @@ if (primaryInstance) void app.whenReady().then(async () => {
   ])
   generalPreferences = loadedGeneralPreferences
   generalPreferences.onInterfaceLanguageChanged(snapshot => {
-    for (const window of BrowserWindow.getAllWindows()) {
+    for (const window of businessWindows()) {
       if (!window.webContents.isDestroyed()) window.webContents.send('loom:interface-language-changed', snapshot)
     }
   })
@@ -1227,6 +1425,8 @@ if (primaryInstance) void app.whenReady().then(async () => {
   currentUserProfile = loadedCurrentUserProfile
   windowsWindowClose?.initialize()
   localStoresReady = true
+  quickAskShortcut.attach()
+  quickAskFloat.attach()
   resolveLocalStoresLoaded()
   const restorableDegradation: StructuredError | null =
     loadedRestorableLocations.get().status === 'invalid'
@@ -1335,7 +1535,7 @@ if (primaryInstance) void app.whenReady().then(async () => {
   }
 
   app.on('activate', () => {
-    const windows = BrowserWindow.getAllWindows()
+    const windows = businessWindows()
     if (windows.length === 0) {
       createWindow()
       return
@@ -1374,6 +1574,12 @@ async function removeRetiredChannelCredentialFiles(userDataPath: string): Promis
     ))
     .map((entry) => unlink(join(root, entry.name)).catch(() => undefined)))
 }
+
+app.on('will-quit', () => {
+  // Fallback only; the cancellable before-quit must not release early.
+  quickAskShortcut.dispose()
+  quickAskFloat.dispose()
+})
 
 app.on('second-instance', () => {
   if (process.platform === 'win32') {
@@ -1774,11 +1980,38 @@ ipcMain.handle(WINDOW_CLOSE_CHANNEL, createWindowCloseRequestHandler(
 ))
 
 ipcMain.handle('loom:general-preferences-get', () => hostGeneralPreferences().get())
+ipcMain.handle('loom:quick-ask-shortcut-get', (event) => {
+  requireMainWindow(event.sender)
+  if (event.senderFrame !== event.sender.mainFrame) throw new Error('Main window is unavailable')
+  return quickAskShortcut.state()
+})
+ipcMain.handle('loom:quick-ask-shortcut-set', (event, enabled: unknown) => {
+  requireMainWindow(event.sender)
+  if (event.senderFrame !== event.sender.mainFrame) throw new Error('Main window is unavailable')
+  if (typeof enabled !== 'boolean') throw new Error('Invalid quick-ask shortcut preference')
+  if (enabled && !isTrustedMainFrameReady()) {
+    return { ...quickAskShortcut.state(), enabled: false, reason: 'rejected' }
+  }
+  return quickAskShortcut.setEnabled(enabled)
+})
+ipcMain.handle(QUICK_ASK_FLOAT_GET_CHANNEL, (event) => {
+  requireMainWindow(event.sender)
+  if (event.senderFrame !== event.sender.mainFrame) throw new Error('Main window is unavailable')
+  return quickAskFloat.state()
+})
+ipcMain.handle(QUICK_ASK_FLOAT_SET_CHANNEL, (event, enabled: unknown) => {
+  requireMainWindow(event.sender)
+  if (event.senderFrame !== event.sender.mainFrame) throw new Error('Main window is unavailable')
+  if (typeof enabled !== 'boolean') throw new Error('Invalid quick-ask float preference')
+  if (enabled && !isTrustedMainFrameReady()) return quickAskFloat.state()
+  return quickAskFloat.setEnabled(enabled)
+})
 ipcMain.handle('loom:shortcuts-get', async () => { await localStoresLoaded; return requireShortcutPreferences().get() })
 ipcMain.handle('loom:shortcuts-save', async (_event, input) => {
   await localStoresLoaded
   const snapshot = await requireShortcutPreferences().save(input)
-  for (const window of BrowserWindow.getAllWindows()) if (!window.webContents.isDestroyed()) window.webContents.send('loom:shortcuts-changed', snapshot)
+  if (quickAskShortcutIsReserved()) quickAskShortcut.release()
+  for (const window of businessWindows()) if (!window.webContents.isDestroyed()) window.webContents.send('loom:shortcuts-changed', snapshot)
   return snapshot
 })
 ipcMain.handle('loom:shortcuts-tasks-enabled', (event, enabled) => {
@@ -1789,6 +2022,7 @@ ipcMain.handle('loom:shortcuts-recording', (event, recording) => {
   if (typeof recording !== 'boolean') throw new Error('Invalid recording state')
   const input = shortcutInputs.get(event.sender.id)
   if (!input) throw new Error('Shortcut recording is unavailable in this window')
+  if (recording) quickAskShortcut.release()
   input.setRecording(recording)
 })
 
@@ -2012,7 +2246,7 @@ ipcMain.handle('loom:window-reset-bounds', (event) => {
 })
 
 function publishNavigationPreferences(snapshot: NavigationPreferencesSnapshot): NavigationPreferencesSnapshot {
-  for (const window of BrowserWindow.getAllWindows()) {
+  for (const window of businessWindows()) {
     if (!window.isDestroyed()) window.webContents.send('loom:navigation-preferences-changed', snapshot)
   }
   return snapshot
@@ -2031,7 +2265,7 @@ ipcMain.handle('loom:navigation-preferences-set-thread-read-state', (_event, thr
   }
   return projectAccessTransactions.run(async () => {
     const snapshot = await requireNavigationPreferences().setThreadReadState(threadId, state)
-    for (const window of BrowserWindow.getAllWindows()) {
+    for (const window of businessWindows()) {
       if (!window.isDestroyed()) window.webContents.send('loom:navigation-preferences-changed', snapshot)
     }
     return snapshot
@@ -3008,6 +3242,9 @@ const appQuitCoordinator = new AppQuitCoordinator({
     ? windowsWindowClose.settlePending().then(() => requestRendererQuitPreparation(mainWindow, () => new MessageChannelMain()))
     : requestRendererQuitPreparation(mainWindow, () => new MessageChannelMain()),
   drain: async () => {
+    // Quit drain now that renderer preparation succeeded; release only our own key/window.
+    quickAskShortcut.dispose()
+    quickAskFloat.dispose()
     backgroundScheduler?.stop()
     backgroundScheduler = undefined
     appUpdates?.dispose()

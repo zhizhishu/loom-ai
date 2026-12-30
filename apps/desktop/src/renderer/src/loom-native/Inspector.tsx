@@ -4,7 +4,7 @@ import { ChatFilePreviewDrawer } from './ChatFilePreviewDrawer'
 import { ArtifactXlsxPreview } from './ArtifactXlsxPreview'
 import type { ChatDeliveredFile } from './chat-file-delivery'
 import type { ActionApprovalView } from '@contracts'
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { loomLatestCandidate, type LoomDispatch } from '@contracts'
 import type { ThreadClient } from '../camp-client'
 import type { HostWorkbench } from './host-services'
@@ -207,6 +207,7 @@ function ArchivedTile({client, selection}: {client?:ThreadClient; selection:Arti
 }
 
 type Props = {
+  reader?: ReactNode
   detail?:{threadId:string;file:ChatDeliveredFile|null}|null
   approvals?: readonly ActionApprovalView[]; approvalBusy?:boolean; onShowReview?():void; onBack?():void
   onResolve?(approvalId:string,optionId:string):void; onBatch?(direction: BatchDirection, actionKind?: string):void
@@ -223,7 +224,7 @@ type Props = {
 }
 
 /** One contextual workspace: tabs change the view, never the selected conversation. */
-export function Inspector({ detail, approvals=[], approvalBusy=false, onShowReview, onBack, onResolve, onBatch, grants=[], onGrant, onRevoke, grantsError, onReloadGrants, agents, bundles, questions = [], agent, mode, tab, onMode, onClose, onExpand, expanded,
+export function Inspector({ reader, detail, approvals=[], approvalBusy=false, onShowReview, onBack, onResolve, onBatch, grants=[], onGrant, onRevoke, grantsError, onReloadGrants, agents, bundles, questions = [], agent, mode, tab, onMode, onClose, onExpand, expanded,
   onArtifact, onOpenConversation, loading, client, theme = 'day', onManageAssistant, workbench, allowNodeModeChange,
   threadId = null, conversationTitle, onCreateWork, onConnectDevice, selectedTaskId: controlledTaskId, onTaskSelect }: Props) {
   const panel = panelFor(mode, tab)
@@ -245,6 +246,9 @@ export function Inspector({ detail, approvals=[], approvalBusy=false, onShowRevi
   const [recoveryError, setRecoveryError] = useState<string | null>(null)
   const [recoverySubmitted, setRecoverySubmitted] = useState<string | null>(null)
   useEffect(() => { setRecoveryError(null); setRecoverySubmitted(null) }, [selectedTaskId])
+  // Keep workspace filters, but unmount the prior surface (including remote control).
+  const dockClass = `ln-inspector ln-workspace-dock${expanded ? ' is-expanded' : ''}`
+  if (reader) return <aside className={dockClass} aria-label={uiAttribute('工作空间面板')}>{reader}</aside>
   const assets = currentBundles.flatMap(bundle => bundle.artifacts.map(artifact => {
     // 成果行只跟「拥有这份归档」的那个候选：历史成果仍打开它自己的归档，不跳到链头。
     const facts = artifactCandidateFacts(bundle, artifact, null)
@@ -260,7 +264,9 @@ export function Inspector({ detail, approvals=[], approvalBusy=false, onShowRevi
     return <div className="ln-assets-list">{rows.map(selection => {
       // 成果行也读同一条规则：历史成果显示「已归档」，审查还在办时不会写成「等你」。
       const status = artifactReviewLabel(selection.reviewKind)
-      return <button key={selection.artifact.artifactId} type="button" className="ln-asset-row" onClick={() => onArtifact(selection)}>
+      const missionId = selection.bundle.mission.missionId
+      return <button key={JSON.stringify([missionId, selection.artifact.artifactId])} type="button" className="ln-asset-row"
+        data-mission-id={missionId} data-artifact-id={selection.artifact.artifactId} onClick={() => onArtifact(selection)}>
       <ArchivedTile client={client} selection={selection}/><span><strong>{selection.artifact.relativePath.split(/[\\/]/).pop()}</strong><small>{selection.bundle.mission.title} · {relativeDate(selection.artifact.createdAt)}{status !== '' && <> · <span data-state={selection.reviewKind}>{status}</span></>}</small></span><Icon name="right" size={14}/>
     </button>
     })}{!rows.length && <Empty className="ln-empty--dock">
@@ -307,7 +313,7 @@ export function Inspector({ detail, approvals=[], approvalBusy=false, onShowRevi
     </EmptyContent>)}
   </Empty>}</div>
   if (detail && detail.threadId===threadId && onBack && ((detail.file && client) || (!detail.file && onResolve && onBatch))) {
-    return <aside className={'ln-inspector ln-workspace-dock'+(expanded?' is-expanded':'')} aria-label={uiAttribute('工作空间面板')}>
+    return <aside className={dockClass} aria-label={uiAttribute('工作空间面板')}>
       <header className="ln-inspector-header"><button type="button" className="ln-text-action" onClick={onBack}><Icon name="left" size={15}/>工作空间</button>
         <IconButton icon="expand" label={expanded?'还原面板':'展开面板'} onClick={onExpand}/><IconButton icon="close" label="关闭右侧面板" onClick={onClose}/></header>
       <div className="ln-inspector-scroll">{detail.file && client?
@@ -317,7 +323,7 @@ export function Inspector({ detail, approvals=[], approvalBusy=false, onShowRevi
           key={detail.threadId} onBatch={onBatch} grants={grants} onGrant={onGrant} onRevoke={onRevoke} grantsError={grantsError} onReloadGrants={onReloadGrants}/>}</div>
     </aside>
   }
-  return <aside className={`ln-inspector ln-workspace-dock${expanded ? ' is-expanded' : ''}`} aria-label={uiAttribute("工作空间面板")}>
+  return <aside className={dockClass} aria-label={uiAttribute("工作空间面板")}>
     {/* Current-conversation identity: the real member avatar, never a stand-in
         illustration. Header and tabs keep their own fixed rows below it. */}
     <div className="ln-dock-hero">

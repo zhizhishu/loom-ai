@@ -55,4 +55,30 @@ describe('会话列表直接使用传入的名册', () => {
     expect(html).toContain('Nova')
     expect(html).toContain('Iris')
   })
+
+  it('keeps working, waiting and unread state on the hero and rows', () => {
+    const busy = items.map(item => item.id === 'agent:a-iris'
+      ? { ...item, unread: true, working: true, waitingCount: 2 }
+      : item.id === 'thread-a' ? { ...item, unread: true, working: true, waitingCount: 3 } : item)
+    const html = renderToStaticMarkup(createElement(Sidebar, {
+      agents, items: busy, selectedId: 'thread-a', loading: false, onSelect: () => {}, onCreate: () => {}, onCollapse: () => {}
+    }))
+    expect(html).toContain('ln-working-dot')
+    expect(html).toContain('ln-unread-dot')
+    expect(html).toContain('<em>2</em>')
+    expect(html).toContain('<em>3</em>')
+    expect(html).toContain('有 2 项等你处理')
+    expect(html).toContain('正在工作')
+    expect(html).toContain('有未读消息')
+  })
+
+  it('does not repeat the primary badge when the role already carries it', () => {
+    const withRole = agents.map(agent => agent.agentId === 'a-iris' ? { ...agent, teamRole: '内置主助手' } : agent)
+    const html = renderToStaticMarkup(createElement(Sidebar, {
+      agents: withRole, items, selectedId: 'thread-a', loading: false, onSelect: () => {}, onCreate: () => {}, onCollapse: () => {}
+    }))
+    expect(html).toContain('ln-primary-hero')
+    expect(html).toContain('内置主助手')
+    expect(html).not.toContain('<em>主助手</em>')
+  })
 })

@@ -1,6 +1,8 @@
 import type { LoomArtifact, LoomCandidate } from '@contracts'
 import type { ArtifactSelection, WorkBundle } from './types'
 import { uiAttribute } from '../interface-language'
+import { loomCandidateVersions } from '../loom-control-model'
+import { isArtifactSourceQuote, type ArtifactQuote } from './artifact-quote'
 
 /**
  * 一条线程的「成果」段（参照 Mikka `apps/mobile/features/tasks/model/thread-artifacts.ts:4-30`
@@ -78,6 +80,32 @@ export function threadResultEntries(bundles: readonly WorkBundle[], threadId: st
     }
   }
   return entries
+}
+
+/** Index only the current thread's archived HTML. Resolve versions lazily, once per quoted bundle.
+ * A stored quote is untrusted text, not authority to fetch an arbitrary file or switch threads. */
+export function sourceQuoteLookup(entries: readonly ThreadResultEntry[]) {
+  const documents = new Map<string, ArtifactSelection | null>()
+  const versions = new Map<WorkBundle, Map<string, number>>()
+  for (const { selection } of entries) {
+    const { artifactId, relativePath } = selection.artifact
+    if (!/\.html?$/iu.test(relativePath)) continue
+    documents.set(artifactId, documents.has(artifactId) ? null : selection)
+  }
+  return (quote: ArtifactQuote): ArtifactSelection | null => {
+    if (!isArtifactSourceQuote(quote) || !quote.text.trim()) return null
+    const selection = documents.get(quote.artifactId)
+    if (!selection || selection.artifact.relativePath !== quote.file) return null
+    const { bundle } = selection
+    let byId = versions.get(bundle)
+    if (!byId) {
+      byId = new Map(loomCandidateVersions(bundle.candidates).map(row => [row.candidateId, row.version]))
+      versions.set(bundle, byId)
+    }
+    const owners = bundle.candidates.filter(candidate => candidate.evidenceIds.includes(quote.artifactId)
+      && byId.get(candidate.candidateId) === quote.version)
+    return owners.length === 1 ? { ...selection, candidate: owners[0] } : null
+  }
 }
 
 /** 各组按固定顺序展开、各带数量；空组不出现（Mikka shownGroups 的规矩）。 */

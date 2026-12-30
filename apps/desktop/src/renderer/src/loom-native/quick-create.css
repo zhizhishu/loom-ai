@@ -58,5 +58,5 @@
 .ln-qc-project{display:flex;align-items:center;gap:8px;padding:8px 12px;border:1px solid transparent;border-radius:var(--ln-radius-md,8px);background:none;color:var(--ln-text);text-align:left;font-size:12px;transition:background-color 150ms ease,border-color 150ms ease}
 .ln-qc-project:hover{background:var(--ln-soft-fill)}
 .ln-qc-project.is-selected{border-color:var(--ln-blue);background:color-mix(in srgb,var(--ln-blue) 7%,var(--ln-bg))}
-.ln-qc-add{display:inline-flex;align-items:center;gap:8px;align-self:flex-start;padding:8px 0;color:var(--ln-blue);font-size:12px}
+.ln-qc-add{display:inline-flex;align-items:center;gap:8px;align-self:flex-start;padding:8px 0;color:var(--ln-accent);font-size:12px}
 }

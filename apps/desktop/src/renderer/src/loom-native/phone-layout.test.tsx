@@ -145,12 +145,28 @@ describe('phone CSS keeps the five flows usable at 390x844', () => {
     expect(phoneBlocks(nativeCss)).not.toContain('.ln-inspector{width:var(--ln-inspector)')
   })
 
+  it('opens the narrow sidebar as the full frame and keeps the old rail out of the body', () => {
+    // 旧固定轨道已退役：.ln-window-body 只包 .ln-frame（桌面侧栏仍在 frame 内作为列）。
+    expect(nativeCss).toMatch(/\.ln-window-body\{display:flex;flex:1;min-width:0;min-height:0;padding:0\}/)
+    expect(nativeCss).not.toMatch(/\.ln-rail\{width:64px/)
+    // 不画装饰性的窗口按钮。
+    expect(nativeCss).not.toContain('.ln-traffic-lights')
+    const narrow = mediaBlocks(nativeCss, '@media(max-width:800px)')
+    // 打开时侧栏占满 frame，聊天/检查器/分隔条全部撤出布局，不能聚焦、不残留半个屏幕。
+    expect(narrow).toMatch(/\.ln-frame\[data-sidebar-open=true\]>\.ln-sidebar\{[^}]*inset:0[^}]*width:100%[^}]*flex:1 1 100%[^}]*border-radius:0/)
+    expect(narrow).toMatch(/\.ln-frame\[data-sidebar-open=true\]>\.ln-conversation,\.ln-frame\[data-sidebar-open=true\]>\.ln-inspector,\.ln-frame\[data-sidebar-open=true\]>\.ln-panel-resize,\.ln-frame\[data-sidebar-open=true\]>\.ln-setup-checklist\{display:none\}/)
+    // 浮层菜单里的轨道按钮复用文字行：横向撑满，有文字高度，不再是 64px 几何。
+    expect(nativeCss).toContain('.ln-rail .ln-icon{width:16px;height:16px}')
+    expect(nativeCss).toMatch(/\.ln-rail \.ln-profile-menu-item\{width:100%;justify-content:flex-start\}/)
+    expect(nativeCss).toMatch(/\.ln-rail-bottom\{display:flex;flex-direction:column;gap:2px/)
+  })
+
   it('keeps the conversation and settings surfaces inside a 390px page boundary', () => {
     // 会话：外壳先裁掉横向溢出，消息列自身也能收缩，长内容留在各自的滚动区。
     expect(nativeCss).toMatch(/\.ln-app\{[^}]*overflow:hidden[^}]*min-width:0/)
     expect(nativeCss).toMatch(/\.ln-frame\{[^}]*min-width:0;min-height:0;overflow:hidden/)
     expect(nativeCss).toMatch(/\.ln-conversation\{[^}]*min-width:0;min-height:0[^}]*overflow:hidden/)
-    expect(phone).toMatch(/\.ln-transcript\s*\{[^}]*padding:\s*4px 12px 16px[^}]*--ln-message-gap:\s*16px/)
+    expect(phone).toMatch(/\.ln-transcript\s*\{[^}]*padding:\s*8px 12px 16px[^}]*--ln-message-gap:\s*16px/)
     expect(nativeCss).toMatch(/\.ln-transcript\s*\{[^}]*gap:\s*var\(--ln-message-gap\)/)
     expect(phone).toMatch(/\.ln-message\.is-user\s*\{(?=[^}]*max-width:\s*90%)(?=[^}]*margin-inline-start:\s*auto)/)
 
@@ -240,10 +256,29 @@ describe('phone CSS keeps the five flows usable at 390x844', () => {
     expect(phone).toMatch(/\.ln-send-error\{position:absolute/)
     expect(phone).toMatch(/\.ln-send-error\{[^}]*bottom:calc\(100% - 4px\)/)
     const appSource = read('apps/desktop/src/renderer/src/loom-native/LoomApp.tsx')
-    expect(appSource).toContain("window.matchMedia('(max-width: 520px)')")
-    expect(appSource).toContain('collapseForNarrow')
+    expect(appSource).toContain("window.matchMedia('(max-width: 800px)')")
+    // Close ordinary panels on narrow screens, not a live reader or an unsaved editor.
+    expect(appSource).toContain('const readerDocked = artifactRoute?.docked === true')
+    expect(appSource).toContain('if (compact && !capabilityDirty && !readerDocked) setInspectorOpen(false)')
+    expect(appSource).toContain('const sidebarOpen = compact ? mobileList : desktopSidebar')
+    expect(appSource).toContain('data-testid="workspace-menu-toggle"')
     expect(mediaAppliesAt390('(max-width:520px)')).toBe(true)
-    expect(phoneApplicableCss(nativeCss)).toMatch(/\.ln-composer\{padding:0 8px 8px;min-height:90px;border-radius:16px/)
+    expect(phoneApplicableCss(nativeCss)).toMatch(/\.ln-composer\{padding:4px 6px;min-height:54px;border-radius:27px/)
+    expect(nativeCss).toMatch(/\.ln-composer-footer>textarea,[^{]+\{[^}]*min-width:0[^}]*font-size:16px/)
+    // 顶栏在 320/390 只占一条与聊天头合并的 44px 白底栏：工作区菜单、前进后退、搜索、工作、快问、头像全部可达且≥ 44px，不再出现第二条 56px 高栏。
+    expect(nativeCss).toMatch(/\.ln-chat-header\{position:relative;display:flex;align-items:center;justify-content:center;gap:6px;height:50px;flex:0 0 50px;padding:0 48px/)
+    expect(phone).toMatch(/\.ln-topbar\{height:44px;flex-basis:44px;grid-template-columns:auto minmax\(0,1fr\) auto;padding-inline:4px;gap:0;overflow-x:auto;scrollbar-width:none\}/)
+    // 顶栏铺白与聊天面合并，侧栏仍是柔灰 #f7f7f8。
+    expect(productCss).toMatch(/\.ln-topbar\{background:var\(--ln-bg\)\}/)
+    expect(phone).toMatch(/\.ln-topbar \.ln-icon-button,\.ln-top-work,\.ln-search-trigger,\.ln-user-button,\.ln-topbar \.ln-update-badge\{min-width:44px;min-height:44px\}/)
+    expect(phone).toMatch(/\.ln-topbar \.ln-icon-button\{width:44px;height:44px\}/)
+    expect(phone).toMatch(/\.ln-top-work\{width:44px;height:44px;padding:0;background:transparent\}/)
+    expect(phone).toMatch(/\.ln-user-button\{width:44px;height:44px\}/)
+    expect(phone).toMatch(/\.ln-search-trigger\{justify-self:center;width:44px;height:44px;padding:0;border:0;background:transparent\}/)
+    expect(phone).toMatch(/\.ln-chat-header\{height:44px;flex-basis:44px\}/)
+    // 快速问题触发按钮和菜单开关都靠 .ln-icon-button 规则拿到 44px；不隐藏任何顶栏功能。
+    expect(phone).not.toMatch(/\.ln-topbar\{[^}]*display:\s*none/)
+    expect(phone).toMatch(/\.ln-portal \.ln-rail \.ln-profile-menu-item\{min-height:44px\}/)
     // 批准：授权卡自己滚动，聊天记录不会被一张长卡挤成 0 高；选项色必须压过基础按钮底色，不能白字落白底。
     expect(phone).toMatch(/\.ln-approval-request\{max-height:min\(46dvh,340px\);overflow:auto\}/)
     expect(nativeCss).toMatch(/\.ln-approval-request>div\{display:flex;gap:8px;flex-wrap:wrap/)
@@ -271,15 +306,16 @@ describe('phone CSS keeps the five flows usable at 390x844', () => {
     expect(settingsPhone).toMatch(/\.ln-settings-current\{[^}]*min-height:44px/)
     expect(settingsPhone).toMatch(/\.ln-settings-toggle\{[^}]*min-width:44px/)
     expect(settingsPhone).toMatch(/\.ln-settings-toggle\{[^}]*min-height:44px/)
-    // 展开面板：搜索 + 11 个分区共用一条单行横滚 chip 条。
-    expect(settingsPhone).toMatch(/\.ln-settings-nav\{[^}]*flex-direction:row/)
-    expect(settingsPhone).toMatch(/\.ln-settings-nav\{[^}]*flex-wrap:nowrap/)
-    expect(settingsPhone).toMatch(/\.ln-settings-nav\{[^}]*overflow-x:auto/)
-    expect(settingsPhone).toMatch(/\.ln-settings-nav\{[^}]*min-width:0/)
-    expect(settingsPhone).toMatch(/\.ln-settings-group\{display:contents\}/)
-    expect(settingsPhone).toMatch(/\.ln-settings-item\{[^}]*flex:0 0 auto/)
+    // Bottom sheet: single vertical scrollport, not a horizontal strip hiding sections.
+    expect(settingsPhone).toMatch(/\.ln-settings-panel\{[^}]*position:absolute;[^}]*inset:auto 0 0;[^}]*overflow:auto/)
+    expect(settingsPhone).toMatch(/\.ln-settings-panel\{[^}]*max-height:82%;[^}]*overscroll-behavior:contain/)
+    expect(settingsCss).toMatch(/\.ln-settings-nav\{[^}]*flex-direction:column;[^}]*min-width:0/)
+    expect(settingsPhone).not.toMatch(/\.ln-settings-nav\{[^}]*flex-direction:row/)
+    expect(settingsPhone).toMatch(/\.ln-settings-scrim\{[^}]*inset:0/)
+    expect(settingsPhone).toMatch(/\.ln-settings-search input\{[^}]*font-size:16px;[^}]*min-height:44px/)
     expect(settingsPhone).toMatch(/\.ln-settings-item\{[^}]*min-height:44px/)
     expect(settingsPhone).toMatch(/\.ln-settings-search\{[^}]*min-height:44px/)
+    expect(settingsPhone).toMatch(/\.ln-settings-current \.ln-settings-title\{[^}]*position:static/)
     // 收起后面板整块 display:none：不在 Tab 顺序里，也不进无障碍树。
     expect(settingsPhone).toMatch(/\.ln-settings-panel\[data-open="false"\]\{display:none\}/)
     // 同一个面板在桌面上仍要显示，所以 `hidden` 只在手机上生效；base 里的 [hidden] 规则负责让它压过 display。
@@ -287,9 +323,9 @@ describe('phone CSS keeps the five flows usable at 390x844', () => {
     // 没有任何超过触达尺寸的固定 min-width 能把 390px 视图撑出横向滚动。
     const fixedWidths = [...settingsPhone.matchAll(/min-width:(\d+)px/g)].map(match => Number(match[1]))
     expect(fixedWidths.every(width => width <= 44)).toBe(true)
-    // 桌面两栏保持现状：收起栏不出现，分区列仍是固定 240px 的第一栏。
+    // 桌面两栏保持现状：收起栏不出现，分区列为 232px 的第一栏。
     expect(settingsCss).toMatch(/\.ln-settings-current\{display:none\}/)
-    expect(settingsCss).toMatch(/\.ln-settings-list\{[^}]*flex:0 0 240px/)
+    expect(settingsCss).toMatch(/\.ln-settings-list\{[^}]*flex:0 0 232px/)
     expect(settingsCss).toMatch(/\.ln-settings-body\{[^}]*overflow:auto/)
   })
 

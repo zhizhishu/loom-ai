@@ -64,16 +64,20 @@ export function SettingRow({
   title,
   description,
   icon,
+  details,
   children
 }: {
   title: string
   description?: ReactNode
   icon?: IconName
+  /** 行下方独立全宽的详情区，不参与右侧控件的排列。 */
+  details?: ReactNode
   children?: ReactNode
 }) {
   return <div className="ln-settings-row">
     <SettingRowCopy icon={icon} title={title} description={description}/>
     <div className="ln-settings-row-control">{children}</div>
+    {details}
   </div>
 }
 

@@ -8,40 +8,43 @@ import '../../../apps/desktop/src/renderer/src/loom-native/product.css'
 // Production RuntimeSection with a declared in-memory transport. No Core, no
 // real runtime probe, no filesystem or network access.
 const RUNTIME_KINDS = ['claude-code-cli', 'codex-cli', 'deepseek-harness', 'pi'] as const
-type Scenario = 'none' | 'missing' | 'installed' | 'disabled'
+type Scenario = 'none' | 'missing' | 'installed' | 'disabled' | 'all'
 type RuntimeKind = (typeof RUNTIME_KINDS)[number]
 
 const scenario = (new URL(location.href).searchParams.get('scenario') ?? 'missing') as Scenario
 const selectedRuntime: RuntimeKind | null = scenario === 'missing' || scenario === 'installed'
   ? 'codex-cli'
   : scenario === 'disabled' ? 'claude-code-cli' : null
-const disabledRuntime: RuntimeKind | null = scenario === 'disabled' ? 'claude-code-cli' : null
+const disabledRuntime: RuntimeKind | null = scenario === 'disabled' || scenario === 'all' ? 'claude-code-cli' : null
 
 // Same shape as Core: every scoped runtime reports selection independently of
 // platform admission, so a selected-but-disabled engine still has a true row.
 const runtimeDeploymentSelection = Object.fromEntries(
-  RUNTIME_KINDS.map(runtimeKind => [runtimeKind, runtimeKind === selectedRuntime])
+  RUNTIME_KINDS.map(runtimeKind => [runtimeKind, scenario === 'all' || runtimeKind === selectedRuntime])
 ) as Record<RuntimeKind, boolean>
 
-const runtimeAvailability = selectedRuntime === null ? [] : [{
-  runtimeKind: selectedRuntime,
-  status: scenario === 'missing' ? 'missing' : 'ready',
-  checking: false,
-  installationId: scenario === 'installed' ? 'fixture-installation' : null,
-  reportedVersion: scenario === 'installed' ? '0.101.0' : null,
-  failure: null,
-  diagnosticCode: null,
-  discovery: {
-    runtimeKind: selectedRuntime,
-    discoveryStatus: scenario === 'installed' ? 'found' : 'missing',
-    executablePath: scenario === 'installed' ? '/fixture/bin/codex' : null,
-    source: scenario === 'installed' ? 'fixture' : null,
-    versionProbeSucceeded: scenario === 'installed' ? true : null,
-    observedAt: null,
+const runtimeAvailability = RUNTIME_KINDS.filter(kind => runtimeDeploymentSelection[kind]).map(runtimeKind => {
+  const missing = scenario === 'missing' || (scenario === 'all' && runtimeKind === 'codex-cli')
+  const found = scenario === 'all' && runtimeKind === 'deepseek-harness'
+  const version = scenario === 'installed' ? '0.101.0' : null
+  return {
+    runtimeKind,
+    status: missing ? 'missing' : found ? 'found_uninspected' : 'ready',
+    checking: false,
+    installationId: missing ? null : 'fixture-' + runtimeKind,
+    reportedVersion: version,
+    failure: null,
     diagnosticCode: null,
-    reportedVersion: scenario === 'installed' ? '0.101.0' : null
+    discovery: {
+      runtimeKind,
+      discoveryStatus: missing ? 'missing' : 'found',
+      executablePath: missing ? null : '/fixture/bin/' + runtimeKind,
+      source: missing ? null : 'fixture',
+      versionProbeSucceeded: missing || found ? null : true,
+      observedAt: null, diagnosticCode: null, reportedVersion: version
+    }
   }
-}]
+})
 
 const status = {
   hostPlatform: 'macos-arm64',
@@ -57,12 +60,12 @@ const status = {
   runtimeCatalog: []
 }
 
-const fixture = { scenario, reads: 0 }
+const fixture = { scenario, methods: [] as string[] }
 Object.assign(window, { runtimeHintFixture: fixture })
 
 const client = {
   request: async (method: string) => {
-    fixture.reads++
+    fixture.methods.push(method)
     if (method === 'runtime.status.get') return status
     if (method === 'runtime.installations.list') return []
     throw new Error(`Unexpected fixture request: ${method}`)

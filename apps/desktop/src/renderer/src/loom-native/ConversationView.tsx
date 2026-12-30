@@ -1,7 +1,7 @@
 import { ApprovalDockBar } from './ApprovalDockBar'
 import { ChatFileDeliveryCard } from './ChatFileDeliveryCard'
 import { loadThreadWorkspaceFiles, deliveredFilesByMessage, type ChatDeliveredFile } from './chat-file-delivery'
-import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { uiAttribute } from '../interface-language'
 import { writeClipboardText } from '../clipboard'
 import type { ActionApprovalView, AgentRunExecutionBlock, AgentRunView, DomainEventView, HostPlatformKey, ThreadMessageView } from '@contracts'
@@ -18,13 +18,14 @@ import { GroupAvatar } from './GroupAvatar'
 import { ContextActionMenu, type ContextActionItem } from './ContextActionMenu'
 import { useSortableList } from './useSortableList'
 import { composerRecipients, mentionRecipient } from './group-mentions'
+import { parallelEligible, parallelRecipients, parallelRosterIssue, type ParallelReason } from './parallel-targets'
 import { MentionPopup } from './MentionPopup'
 import { completeMention, liveMentionQuery, mentionOptions, mentionQuery, mentionScope, type MentionMember, type MentionQuery } from './mention-completion'
 import { useComposerSendPreference } from './ComposerSendPreference'
 import { Icon, IconButton } from './icons'
 import { MessageAttachments, PendingAttachments, addPickedAttachments, pasteAttachments, type AttachmentPreviewLoader } from './UserAttachments'
 import { USER_ATTACHMENT_ACCEPT } from './user-attachments'
-import { RunEventLine, RunningActivity, ThinkingLoader } from './RunningActivity'
+import { RunEventLine, RunProgress, ThinkingLoader } from './RunningActivity'
 import { ThinkingBubbles, ThinkingShell } from './ThinkingBubble'
 import { snapshotThinkingByRun, toolEvidenceRevision } from './useLoomData'
 export { mergeLiveThinking, snapshotLiveThinking, type LiveThinkingUpdate } from './useLoomData'
@@ -42,7 +43,7 @@ import { approvalAging, approvalAgingText } from './approval-aging'
 import { AgentCitationContext, type CitationContextValue, type CitationReference } from './AgentCitations'
 import { CollapsibleMessage } from './CollapsibleMessage'
 import { ArtifactQuoteChip, ArtifactQuoteLine } from './ArtifactQuote'
-import { splitQuote, type ArtifactQuote } from './artifact-quote'
+import { splitQuote, withQuote, type ArtifactQuote } from './artifact-quote'
 import { bottomUnreadCount, UnreadPill } from './UnreadPill'
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia } from './EmptyState'
 import { useInterfaceLanguage, useUiText } from '../interface-language'
@@ -52,13 +53,17 @@ import { runtimeInstallGuide } from '../runtime-install-guide'
 import { isNewConversationMemberAvailable, newConversationMemberStatus } from '../new-conversation-availability'
 import { shouldSendComposerKey } from '../../../shared/shortcuts'
 import { adapterLabel } from '../runtime-products'
-import { hasThreadResults, resultStatusLabel, threadResultEntries, type ThreadSegment } from './thread-artifacts'
+import { hasThreadResults, resultStatusLabel, sourceQuoteLookup, threadResultEntries, type ThreadSegment } from './thread-artifacts'
 import { ThreadResults } from './ThreadResults'
 import { ThreadFindBar } from './ThreadFindBar'
 import type { ComputerAgentPort } from './host-services'
 import { CURRENT_USER_LABEL, HOST_DEFAULT_ROOT_LABEL, displayAgentCopy } from '../seed-copy'
 import { formatThreadTitle } from '../camp-title'
-import type { SendThreadMessageInput } from './service'
+import { steerTargetsFor, type SendThreadMessageInput } from './service'
+import { classifyMidturn, isActiveRootRun } from './progress-question'
+import { ForegroundAsk, useForegroundAsk } from './ForegroundAsk'
+import { knownSubagentUsage, subagentUsageText, type SubagentUsage } from './subagent-usage'
+import type { OutgoingSend } from './outgoing-sends'
 import './run-status.css'
 
 /** 群成员系统行（验收 C2）：由 timeline 的群成员变更事件生成，是聊天流条目，不写库、不进「会话记录」。 */
@@ -77,6 +82,12 @@ type ChatFlowEntry =
   | { kind: 'member-line'; key: string; at: string; line: MemberSystemLine }
   | { kind: 'subagent-line'; key: string; at: string; line: SubagentActivityLine }
   | { kind: 'run-event'; key: string; at: string; run: AgentRunView }
+  | { kind: 'outgoing'; key: string; at: string; send: OutgoingSend }
+
+const EMPTY_OUTGOING: readonly OutgoingSend[] = []
+const EMPTY_MESSAGE_IDS: readonly string[] = []
+
+type ChatAnnouncement = { id: string; text: string }
 
 /** run 仍在「可能产出聊天活动」的阶段：工具行自动出现、思考块自动展开。 */
 const CHAT_ACTIVE_RUN_STATUSES = new Set(['queued', 'running', 'waiting'])
@@ -129,29 +140,7 @@ export type ThreadSubagentActivity = {
   /** 只在 Core 已遮蔽后才可能出现；前端当纯文本，不解析 markdown/HTML。 */
   summary?: string | null
   durationMs?: number | null
-  usage?: {
-    inputTokens?: number
-    outputTokens?: number
-    cacheReadTokens?: number
-    cacheWriteTokens?: number
-    contextTokens?: number
-    turns?: number
-    costUsd?: number
-  } | null
-}
-
-function subagentUsage(raw: unknown): ThreadSubagentActivity['usage'] {
-  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null
-  const row = raw as Record<string, unknown>
-  const usage: NonNullable<ThreadSubagentActivity['usage']> = {}
-  const fields = ['inputTokens', 'outputTokens', 'cacheReadTokens', 'cacheWriteTokens', 'contextTokens', 'turns'] as const
-  for (const field of fields) {
-    const value = optionalCount(row[field])
-    if (value !== null) usage[field] = value
-  }
-  const cost = row.costUsd
-  if (typeof cost === 'number' && Number.isFinite(cost) && cost >= 0) usage.costUsd = cost
-  return Object.keys(usage).length > 0 ? usage : null
+  usage?: SubagentUsage | null
 }
 
 /** 结构化读取 `snapshot.subagentActivity`：形状齐全的行才进聊天流，其余整行跳过。 */
@@ -176,7 +165,7 @@ export function snapshotSubagentActivity(snapshot: ThreadSnapshot | null | undef
       updatedAt: typeof row.updatedAt === 'string' ? row.updatedAt : '',
       summary: typeof row.summary === 'string' && row.summary.trim() !== '' ? row.summary : null,
       durationMs: optionalCount(row.durationMs),
-      usage: subagentUsage(row.usage)
+      usage: knownSubagentUsage(row.usage)
     })
   }
   return rows
@@ -214,17 +203,6 @@ function subagentStatusText(status: string, live: boolean): string {
 export function subagentDurationText(durationMs: number): string {
   const end = Math.max(0, Math.round(durationMs))
   return formatExecutionDuration(new Date(0).toISOString(), new Date(end).toISOString())
-}
-
-function subagentUsageText(usage: ThreadSubagentActivity['usage']): string | null {
-  if (!usage) return null
-  const format = (value: number): string => new Intl.NumberFormat('zh-CN').format(value)
-  const parts: string[] = []
-  if (usage.inputTokens !== undefined) parts.push(`输入 ${format(usage.inputTokens)}`)
-  if (usage.outputTokens !== undefined) parts.push(`输出 ${format(usage.outputTokens)}`)
-  if (usage.contextTokens !== undefined) parts.push(`上下文 ${format(usage.contextTokens)}`)
-  if (usage.turns !== undefined) parts.push(`${format(usage.turns)} 轮`)
-  return parts.length > 0 ? parts.join(' · ') : null
 }
 
 /** 聊天流里的一行子代理活动：`live` 只在父 run 仍在运行且还没有终态行时为真。 */
@@ -364,7 +342,7 @@ export function RunChatActivity({ threadId, run, live, liveRevision }: {
 }) {
   const t = useUiText()
   const bodyId = useId()
-  const [expanded, chooseExpanded] = useFollowedDisclosure(live)
+  const [expanded, chooseExpanded] = useFollowedDisclosure(false)
   // 展开过一次就把正文常驻：收起时只改 `hidden`，折叠动画才有内容可动。
   const [openedOnce, setOpenedOnce] = useState(live)
   useEffect(() => { if (expanded) setOpenedOnce(true) }, [expanded])
@@ -466,20 +444,48 @@ export function ApprovalRequestCard({ approval, agentName, busy, onResolve }: {
   </section>
 }
 
-export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, onRuntimeSaved, onCapabilitiesChanged, item, snapshot, agents, bundles, loading, sending, draft, files, error, errorDiagnostic = null, quote = null, onRemoveQuote, onDraft, onFiles, onSend, onPrompt, onProfile, onArtifact, onShowSidebar, sidebarHidden, onShowWork, inspectorHidden, onAttachment, onPreviewAttachment, onResolveApproval, approvalBusy, reviewExpanded, onToggleReview, onBatchApprove, onBatchReject, onOpenDelivery, onMembers, onEditAssistant, onManageMembers, theme = 'day', onWorkspaceManager, onRetryRun, onConfigureRuntime, onOpenRuntimeSetup, hostPlatform = null, questions = [], onAnswerQuestion, onStopRun, stoppingRunIds = [], onOpenTaskCitation, computerAgents = null, firstRunThreadId = null }: {
+/** The user's own row, shown as soon as send is pressed. Delivery identity stays with
+ * Core's threadMessageId; this row disappears when that id arrives in the snapshot. */
+function OptimisticUserMessage({ send, pending }: { send: OutgoingSend; pending: boolean }) {
+  const quoted = splitQuote(withQuote(send.draft.text, send.draft.quote ?? null))
+  const timeText = new Date(send.createdAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
+  const senderName = uiAttribute(CURRENT_USER_LABEL)
+  return <article className="ln-message is-user" data-optimistic={send.localId} data-state={pending ? 'confirming' : send.status} aria-label={`${senderName}，${timeText}`} aria-busy={send.status === 'confirmed' ? undefined : true}>
+    <span className="ln-message-avatar" aria-hidden="true"><span className="ln-message-user-avatar">{uiAttribute(CURRENT_USER_LABEL)}</span></span>
+    <div className="ln-message-body">
+      <div className="ln-message-header ln-message-author"><span>{senderName}</span><time dateTime={send.createdAt}>{timeText}</time></div>
+      <div className="ln-message-content">
+        {pending ? <p role="status">{uiAttribute('待确认…')}</p> : <CollapsibleMessage>{quoted.quote && <ArtifactQuoteLine quote={quoted.quote}/>}<AgentMarkdown text={quoted.text}/></CollapsibleMessage>}
+        {!pending && send.draft.files.length > 0 && <div className="ln-message-files">{send.draft.files.map((file, index) =>
+          <span className="ln-file-card" key={`${send.localId}:${index}:${file.name}`}>{file.name}</span>)}</div>}
+      </div>
+    </div>
+  </article>
+}
+
+export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, onRuntimeSaved, onCapabilitiesChanged, item, snapshot, agents, bundles, loading, sending, draft, files, error, errorDiagnostic = null, quote = null, onRemoveQuote, onDraft, onFiles, onSend, onPrompt, onProfile, onArtifact, onSourceQuote, onShowSidebar, sidebarHidden, onShowWork, inspectorHidden, onAttachment, onPreviewAttachment, onResolveApproval, approvalBusy, reviewExpanded, onToggleReview, onBatchApprove, onBatchReject, onOpenDelivery, onMembers, onEditAssistant, onManageMembers, theme = 'day', onWorkspaceManager, onRetryRun, onConfigureRuntime, onOpenRuntimeSetup, hostPlatform = null, questions = [], onAnswerQuestion, onStopRun, stoppingRunIds = [], onOpenTaskCitation, computerAgents = null, firstRunThreadId = null, outgoing = EMPTY_OUTGOING, pendingConfirmationIds = EMPTY_MESSAGE_IDS, errorRecovery = null, onRecoverFailed, onRetryFailed, onStartNewTask }: {
   item: ConversationItem | null; snapshot: ThreadSnapshot | null; agents: AgentProfile[]; bundles: WorkBundle[]; loading: boolean; sending: boolean
   draft: string; files: File[]; error: string | null; errorDiagnostic?: string | null
+  /** Optimistic user rows accepted by the shell; reconciled by threadMessageId, never by body. */
+  outgoing?: readonly OutgoingSend[]
+  /** In-flight local rows that cannot yet be positively matched to a server row. */
+  pendingConfirmationIds?: readonly string[]
+  /** Failed original text kept beside a later draft the user typed after sending. */
+  errorRecovery?: { text: string; files: readonly File[] } | null; onRecoverFailed?(): void; onRetryFailed?(): void
   client?: ThreadClient; runtimeCatalog?: RuntimeSetupRead | null; onModelCatalogRetry?(): void
   onRuntimeSaved?: RuntimeSaved; onCapabilitiesChanged?(): void
   /** 成果里选中的文字：在输入框上方等待随下一条消息发出。 */
   quote?: ArtifactQuote | null; onRemoveQuote?(): void
   onDraft(value: string): void; onFiles(files: File[]): void
-  onSend(recipients?: SendThreadMessageInput['recipients']): void; onPrompt?(text: string): Promise<boolean>; onProfile(): void; onArtifact(selection: ArtifactSelection): void
+  onSend(recipients?: SendThreadMessageInput['recipients'], explicitRetry?: boolean): void; onPrompt?(text: string): Promise<boolean>; onProfile(): void; onArtifact(selection: ArtifactSelection): void
+  /** Outer callback for starting an independent new task with the draft; absent means no new-task button. */
+  onStartNewTask?(text: string): void
   onShowSidebar(): void; sidebarHidden: boolean; onShowWork(): void; inspectorHidden: boolean
   onAttachment(messageId: string, attachmentId: string): void
   /** Image thumbnails for a sent attachment read back through Core; absent when the connection cannot preview. */
   onPreviewAttachment?: AttachmentPreviewLoader
   reviewExpanded?: boolean; onToggleReview?(): void; onBatchApprove?(): void; onBatchReject?(): void
+  onSourceQuote?(selection: ArtifactSelection, quote: ArtifactQuote): void
   onOpenDelivery?(file: ChatDeliveredFile): void
   onResolveApproval(approvalId: string, optionId: string): void; approvalBusy: boolean; onMembers?(): void; onWorkspaceManager?(): void
   theme?: 'day' | 'night'; onEditAssistant?(agentId: string): void; onManageMembers?(): void
@@ -498,7 +504,10 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
   const scroll = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
   const fileInput = useRef<HTMLInputElement>(null)
+  const progressHost = useRef<HTMLDivElement>(null)
+  const previousRuns = useRef<readonly AgentRunView[]>([])
   const composing = useRef(false)
+  const [imeComposing, setImeComposing] = useState(false)
   const pinned = useRef(true)
   const readingFind = useRef(false)
   const pauseFollowing = useCallback(() => {
@@ -519,10 +528,36 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
   // 「成果」段（Mikka 的 Artifact 段）：这条线程实际产出的一切，按 计划/改动/报告/截图 分组。
   // 会话流尾部的产物卡与成果段读同一份 entries，打开的是同一个既有预览入口（成果浮层）。
   const resultEntries = useMemo(() => threadResultEntries(bundles, snapshot?.thread.id), [bundles, snapshot?.thread.id])
+  const findQuotedSource = useMemo(() => sourceQuoteLookup(resultEntries), [resultEntries])
   const hasResults = hasThreadResults(resultEntries)
   const [segment, setSegment] = useState<ThreadSegment>('chat')
+  const activeSegment: ThreadSegment = hasResults ? segment : 'chat'
+  const tabsId = useId()
+  const chatTabId = `${tabsId}-tab-chat`
+  const resultsTabId = `${tabsId}-tab-results`
+  const chatPanelId = `${tabsId}-panel-chat`
+  const resultsPanelId = `${tabsId}-panel-results`
+  const chatTab = useRef<HTMLButtonElement>(null)
+  const resultsTab = useRef<HTMLButtonElement>(null)
+  const activateSegment = (next: ThreadSegment) => {
+    if (next === 'chat') pinned.current = true
+    setSegment(next)
+  }
+  useEffect(() => { if (!hasResults && segment !== 'chat') setSegment('chat') }, [hasResults, segment])
+  const handleTabKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>) => {
+    if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight' && event.key !== 'Home' && event.key !== 'End') return
+    event.preventDefault()
+    const next: ThreadSegment = event.key === 'Home' ? 'chat'
+      : event.key === 'End' ? 'results'
+      : activeSegment === 'chat' ? 'results' : 'chat'
+    activateSegment(next)
+    const target = next === 'chat' ? chatTab.current : resultsTab.current
+    target?.focus()
+  }
   const [copyFeedback, setCopyFeedback] = useState<{ id: string; ok: boolean } | null>(null)
   const [chatNotice, setChatNotice] = useState('')
+  const [progressExpanded, setProgressExpanded] = useState(false)
   const copyRequest = useRef(0)
   const copyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   useEffect(() => {
@@ -546,15 +581,54 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
   const [mentionIndex, setMentionIndex] = useState(0)
   const mentionToken = useRef<string | null>(null)
   const pendingCaret = useRef<number | null>(null)
+  const [parallelChoice, setParallelChoice] = useState<{ client: ThreadClient | undefined; context: string; picked: string[] } | null>(null)
+  const parallelSent = useRef(false)
   const displayAgents = useMemo(() => agents.map(displayAgentCopy), [agents, interfaceLanguage])
   const activeAgent = displayAgents.find(agent => agent.agentId === (item?.agentId || snapshot?.thread.defaultLeadAgentId))
+  const pendingConfirmation = useMemo(() => new Set(pendingConfirmationIds), [pendingConfirmationIds])
   const messages = useMemo(() => snapshot?.messages.filter(message => !message.withdrawn) ?? [], [snapshot?.messages])
   const visibleMessages = useMemo(() => messages.filter(message => message.authorType !== 'system'), [messages])
   const systemMessages = useMemo(() => messages.filter(message => message.authorType === 'system'), [messages])
+  const runById = useMemo(() => new Map(snapshot?.agentRuns.map(run => [run.id, run])), [snapshot?.agentRuns])
+  const [chatAnnouncements, setChatAnnouncements] = useState<ChatAnnouncement[]>([])
+  const announcementCursor = useRef({ threadId: null as string | null, through: 0, waiting: new Set<string>() })
+  useEffect(() => {
+    const id = snapshot?.thread.id ?? null
+    const cursor = announcementCursor.current
+    if (cursor.threadId !== id) {
+      // A loading shell is not a history baseline. Wait for the first complete read.
+      announcementCursor.current = { threadId: loading ? null : id, through: snapshot?.messages.reduce((n, m) => Math.max(n, m.sequence), 0) ?? 0, waiting: new Set() }
+      setChatAnnouncements(previous => previous.length ? [] : previous)
+      return
+    }
+    if (!id || loading) return
+    // Track only unfinished replies in this projection. An older slow run must never
+    // suppress a later reply by another assistant or cause history to be announced.
+    const waiting = new Set<string>()
+    const fresh: ChatAnnouncement[] = []
+    let through = cursor.through
+    for (const message of snapshot?.messages ?? []) {
+      if (message.sequence <= cursor.through && !cursor.waiting.has(message.id)) continue
+      through = Math.max(through, message.sequence)
+      if (message.withdrawn || message.authorType !== 'agent') continue
+      if (message.sourceAgentRunId) {
+        const status = runById.get(message.sourceAgentRunId)?.status
+        if (status !== 'succeeded') {
+          if (!status || CHAT_ACTIVE_RUN_STATUSES.has(status)) waiting.add(message.id)
+          continue
+        }
+      }
+      const name = displayAgents.find(agent => agent.agentId === message.authorId)?.displayName || message.authorDisplayName
+      fresh.push({ id: message.id, text: name ? uiAttribute('{0} 有新回复', name) : uiAttribute('新回复') })
+    }
+    announcementCursor.current = { threadId: id, through, waiting }
+    if (fresh.length) setChatAnnouncements(previous => [...previous, ...fresh].slice(-8))
+  }, [loading, snapshot?.thread.id, snapshot?.messages, runById, displayAgents])
   const pendingQuestions = questions.filter(question => question.threadId === snapshot?.thread.id)
   const pendingApprovalRunIds = (snapshot?.approvals ?? []).filter(approval => approval.status === 'pending').map(approval => approval.agentRunId)
   const waitingRuns = new Set([...pendingQuestions.map(question => question.agentRunId), ...pendingApprovalRunIds])
   const running = useMemo(() => snapshot?.agentRuns.filter(run => ['running', 'queued', 'waiting'].includes(run.status)) ?? [], [snapshot?.agentRuns])
+  const activeRootRuns = useMemo(() => running.filter(isActiveRootRun), [running])
   const wakeLines = useMemo(() => snapshot ? wakeRestoreLines(snapshot, displayAgents) : [], [snapshot, displayAgents])
   const terminalRuns = useMemo(() => snapshot?.agentRuns.filter(run => ['succeeded', 'failed', 'cancelled'].includes(run.status)) ?? [], [snapshot?.agentRuns])
   // 最近一次运行：失败时仍在末尾保留可操作的失败卡；终态事实本身进入上面的时间流。
@@ -592,6 +666,17 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
   const isGroup = members.length > 1
   const composerAgentId = isGroup ? mentionRecipient(draft, rawActiveMembers) : activeAgent?.agentId
   const composerAgent = displayAgents.find(agent => agent.agentId === composerAgentId) ?? activeAgent
+  // Keep the memoized Markdown surface stable through keystrokes and thought deltas.
+  const proposalContexts = useMemo(() => {
+    if (!client) return null
+    const entries = displayAgents.map(agent => [agent.agentId, {
+      client, agentId: agent.agentId, agentName: agent.displayName, theme, onApplied: onCapabilitiesChanged
+    }] as const)
+    return new Map(entries)
+  }, [client, displayAgents, theme, onCapabilitiesChanged])
+  // A missing author can save to the library, never enable on the current @recipient.
+  const fallbackProposal = useMemo(() => client ? { client, theme, onApplied: onCapabilitiesChanged } : undefined,
+    [client, theme, onCapabilitiesChanged])
   // A group routes messages; it never edits a member's saved settings. During a
   // thread switch wait for a matching snapshot and the sole member's identity.
   const canConfigure = item?.threadId
@@ -614,20 +699,22 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
   // stale or ambiguous targets to Core's normal queued delivery.
   const steerTargets = useMemo(() => {
     if (!snapshot || !item?.threadId || snapshot.thread.id !== item.threadId) return []
-    const ids = addressedRecipients?.allMembers ? rawActiveMembers.map(member => member.agentId)
-      : addressedRecipients?.memberAgentIds?.length ? addressedRecipients.memberAgentIds
-      : [snapshot.thread.defaultLeadAgentId ?? activeAgent?.agentId]
-    const result = []
-    for (const agentId of new Set(ids)) {
-      const matches = running.filter(run => run.agentId === agentId && run.canSteer === true
-        && (run.status === 'running' || run.status === 'waiting') && !run.cancelRequestedAt
-        && run.id && Number.isSafeInteger(run.executionEpoch) && run.executionEpoch > 0)
-      if (matches.length === 1) result.push({ agentRunId: matches[0].id, executionEpoch: matches[0].executionEpoch })
-    }
-    return result
-  }, [snapshot, item?.threadId, addressedRecipients, rawActiveMembers, activeAgent?.agentId, running])
-  const sendComposer = () => onSend(steerTargets.length ? { ...addressedRecipients, steerTargets } : addressedRecipients)
-  const sendLabel = sending ? t('正在发送') : steerTargets.length ? t('追加到当前执行') : t('发送消息')
+    return steerTargetsFor(snapshot, addressedRecipients, activeAgent?.agentId,
+      rawActiveMembers.map(member => member.agentId))
+  }, [snapshot, item?.threadId, addressedRecipients, rawActiveMembers, activeAgent?.agentId])
+  // Freeze a known target at submit. A queued supplement without one can use the next same-thread snapshot.
+  const composerRecipientsForSend = () => steerTargets.length ? { ...addressedRecipients, steerTargets } : addressedRecipients
+  const sendComposer = () => {
+    setParallelChoice(null)
+    onSend(composerRecipientsForSend())
+  }
+  const hasDraftContent = Boolean(draft.trim() || files.length)
+  // Only plain single-chat text queues while a send is in flight; attachments, quotes
+  // and group sends keep the existing single-send contract.
+  const complexBlocked = sending && (files.length > 0 || Boolean(quote) || isGroup)
+  const sendLabel = complexBlocked ? t('正在发送')
+    : hasDraftContent ? (steerTargets.length ? t('追加到当前执行') : t('发送消息'))
+    : sending ? t('正在发送') : t('发送消息')
   // @ 补全只在群聊、且会话条目与快照同步时开：单聊、快照缺失、两者不同步一律没有候选。
   const scope = mentionScope(item, snapshot, isGroup)
   // 草稿在别处被改写（发送后清空、换会话）时上一轮的区间立刻作废，不留悬空候选。
@@ -667,10 +754,123 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
   }, [chatActivityRuns, thinkingAnchors])
   const threadId = snapshot?.thread.id ?? null
   const deliveryThreadId = threadId && item?.threadId === threadId ? threadId : null
+  const activeRun = running.length === 1 ? running[0] : undefined
+  const composerReady = Boolean(deliveryThreadId && canConfigure && !loading && !approvalBusy
+    && !files.length && !quote && !error && !errorRecovery)
+  // 普通发送在途/回执未确认与隔离快问互不阻塞；草稿路由仍按原条件禁用。
+  const ordinarySendInFlight = Boolean(sending || pendingConfirmationIds.length
+    || outgoing.some(send => send.status !== 'confirmed'))
+  // 同 id、同名也可能是退群后重新加入。名册或档案换版时，旧勾选在这一帧就整批失效。
+  const parallelContext = () => JSON.stringify([item?.id, deliveryThreadId, loading, snapshot?.thread.membershipGeneration,
+    members.map(member => [member.agentId, member.displayName, member.version, member.leaveRequestedAt, member.profilePresence]),
+    mentionMembers.map(member => [member.agentId, member.displayName, member.storageName, member.version, member.presence, member.removedAt])])
+  const parallel = parallelChoice && isGroup && activeSegment === 'chat' && parallelChoice.client === client
+    && parallelChoice.context === parallelContext() ? parallelChoice : null
+  useEffect(() => { if (parallelChoice && !parallel) setParallelChoice(null) }, [parallelChoice, parallel])
+  const parallelBlocker = (): ParallelReason | null => {
+    const check = parallelEligible({
+      threadId: deliveryThreadId, busy: ordinarySendInFlight || loading || approvalBusy,
+      error: Boolean(error || errorRecovery), composing: imeComposing,
+      hasMention: Boolean(mentionOpen || /[@＠]/u.test(draft)), hasQuote: Boolean(quote), hasFiles: files.length > 0,
+      activeAgentIds: running.map(run => run.agentId)
+    }, activeMembers)
+    if (!check.ok) return check.reason
+    if (pendingApprovalRunIds.length || pendingQuestions.length) return 'active'
+    // 本地化的选项名、原始收件人名、快照名册都必须能唯一指认助手。
+    if (members.length !== rawActiveMembers.length) return 'roster'
+    return parallelRosterIssue(members) ?? parallelRosterIssue(rawActiveMembers)
+  }
+  const parallelReason = parallel ? parallelBlocker() : null
+  const invalidParallelRoster = parallelReason === 'roster' || parallelReason === 'ambiguous-name'
+  const parallelReasonText = (reason: ParallelReason) => ({
+    'cross-thread': t('当前会话未同步，不能并行发送'),
+    'ambiguous-name': t('群里有同名助手，不能并行发送'),
+    ime: t('输入法组合中，不能并行发送'),
+    busy: t('发送在途或回执未确认，不能并行发送'),
+    error: t('请先处理错误，再并行发送'),
+    files: t('带附件时不能并行发送'),
+    quote: t('带引用时不能并行发送'),
+    mention: t('正文含 @ 时不能并行发送'),
+    roster: t('至少需要两位在册助手'),
+    active: t('有助手正在执行，不能并行发送')
+  })[reason]
+  // 传原始勾选而非过滤后的剩余名单；与普通 @ 一样，发送时使用存储名。
+  const parallelTargets = parallel && !parallelReason && draft.trim() ? parallelRecipients(parallel.picked, rawActiveMembers) : null
+  const toggleParallelTarget = (agentId: string) => {
+    setParallelChoice(current => current && {
+      ...current, picked: current.picked.includes(agentId) ? current.picked.filter(id => id !== agentId) : [...current.picked, agentId]
+    })
+  }
+  const moveParallelFocus = (event: ReactKeyboardEvent<HTMLButtonElement>, index: number) => {
+    if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey
+      || composing.current || event.nativeEvent.isComposing || event.keyCode === 229) return
+    const step = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0
+    if (!step) return // Tab 和空格、回车沿用原生按钮行为。
+    const options = event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="checkbox"]')
+    if (!options?.length) return
+    event.preventDefault()
+    options[(index + step + options.length) % options.length]?.focus()
+  }
+  const cancelParallel = () => {
+    setParallelChoice(null)
+    const editor = input.current
+    if (!editor || editor.ownerDocument.activeElement === editor) return
+    const target = editor.form?.querySelector<HTMLButtonElement>('.ln-parallel-trigger') ?? editor
+    target.focus()
+  }
+  const sendParallel = () => {
+    if (!parallelTargets || parallelSent.current || composing.current || input.current?.value !== draft) return
+    parallelSent.current = true
+    setParallelChoice(null)
+    input.current?.focus()
+    onSend(parallelTargets)
+  }
+  const composerBaseEligible = composerReady && !ordinarySendInFlight
+  const midturnEligible = Boolean(composerBaseEligible
+    && activeRun?.agentId === activeAgent?.agentId && activeRun?.status === 'running'
+    && !activeRun.waitReason && !waitingRuns.has(activeRun.id) && !pendingQuestions.length && !pendingApprovalRunIds.length
+    && !stoppingRunIds.includes(activeRun.id) && !activeRun.cancelRequestedAt)
+  const target = steerTargets.length === 1 ? steerTargets[0] : undefined
+  const exactSteer = !!target && !!activeRun && target.agentRunId === activeRun.id
+    && target.executionEpoch === activeRun.executionEpoch
+  const hint = midturnEligible ? classifyMidturn(draft, exactSteer) : null
+  const showClassifiedHint = Boolean(hint && hint.kind !== 'progress' && (hint.kind !== 'chat' || client))
+  const progressQuestionHint = hint?.kind === 'progress'
+  // Independent quick ask works beside one or many healthy root tasks of the matched single assistant.
+  // It reuses the same safety base as midturn hints without widening single-target steer eligibility.
+  const foregroundAskEligible = Boolean(composerReady && client
+    && activeRootRuns.length > 0 && activeRootRuns.every(run => run.agentId === activeAgent?.agentId
+      && run.status === 'running' && !run.waitReason && !waitingRuns.has(run.id)
+      && !pendingApprovalRunIds.includes(run.id) && !stoppingRunIds.includes(run.id) && !run.cancelRequestedAt)
+    && !pendingQuestions.length && !pendingApprovalRunIds.length)
+  const foregroundScopeKey = activeRootRuns.length
+    ? JSON.stringify([deliveryThreadId, activeAgent?.agentId, activeRootRuns.map(run => [run.id, run.executionEpoch]).sort()])
+    : JSON.stringify([deliveryThreadId, activeRun?.id, activeRun?.executionEpoch])
+  const foregroundAsk = useForegroundAsk({ client: client ?? null, threadId: deliveryThreadId, scopeKey: foregroundScopeKey })
+  const [askMode, setAskMode] = useState(false)
+  const asking = activeSegment === 'chat' && foregroundAskEligible && askMode
+  const returnToComposer = useRef(false)
+  const closeAsk = () => { returnToComposer.current = true; setAskMode(false) }
+  useEffect(() => {
+    if (!foregroundAskEligible || activeSegment !== 'chat') setAskMode(false)
+  }, [foregroundAskEligible, activeSegment])
+  const plainDraft = !isGroup && !files.length && !quote && !/[@＠]/u.test(draft)
+  // Explicit switcher actions only: default composer Enter/send remains untouched.
+  const canSupplementFromForeground = Boolean(midturnEligible && exactSteer && plainDraft && draft.trim())
+  const supplementScopeKey = canSupplementFromForeground && activeRun && target
+    ? JSON.stringify([deliveryThreadId, activeAgent?.agentId, activeRun.id, activeRun.executionEpoch, target.agentRunId, target.executionEpoch])
+    : null
+  const supplementFromForeground = () => {
+    if (!composing.current && asking && canSupplementFromForeground) { closeAsk(); sendComposer() }
+  }
+  const canStartNewTaskFromForeground = Boolean(!ordinarySendInFlight && foregroundAskEligible && plainDraft && draft.trim() && onStartNewTask)
+  const startNewTaskFromForeground = () => {
+    if (!composing.current && asking && canStartNewTaskFromForeground) { closeAsk(); onStartNewTask?.(draft) }
+  }
   const [fileList, setFileList] = useState<{ client: ThreadClient; threadId: string; files: ChatDeliveredFile[]; error?: string } | null>(null)
   const [fileRetry, setFileRetry] = useState(0)
   const lastMessage = messages.at(-1)
-  const lastAnswerRun=lastMessage?.sourceAgentRunId ? snapshot?.agentRuns.find(r=>r.id===lastMessage.sourceAgentRunId) : null
+  const lastAnswerRun=lastMessage?.sourceAgentRunId ? runById.get(lastMessage.sourceAgentRunId) : null
   const fileRevision = lastMessage ? lastMessage.id + ':' + lastMessage.version + ':' + (lastAnswerRun?.endedAt ?? '') : ''
   useEffect(() => {
     if (!client || !deliveryThreadId || !fileRevision || !onOpenDelivery) return
@@ -683,10 +883,9 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
     return () => { current = false }
   }, [client,deliveryThreadId,fileRevision,fileRetry,Boolean(onOpenDelivery)])
   const currentList = fileList?.client === client && fileList?.threadId === deliveryThreadId ? fileList : null
-  const endedByRun = useMemo(()=>new Map((snapshot?.agentRuns ?? []).map(r=>[r.id,r.endedAt])),[snapshot?.agentRuns])
   const byMessage = useMemo(() => deliveredFilesByMessage(messages.filter(m=>m.authorType!=='system').map(m=>({
-    id:m.id, role:m.authorType==='agent'?'assistant':'user', text:m.body, createdAt:m.createdAt, runId:m.sourceAgentRunId, endedAt:m.sourceAgentRunId ? endedByRun.get(m.sourceAgentRunId) : undefined
-  })),currentList?.files ?? []),[messages,currentList,endedByRun])
+    id:m.id, role:m.authorType==='agent'?'assistant':'user', text:m.body, createdAt:m.createdAt, runId:m.sourceAgentRunId, endedAt:m.sourceAgentRunId ? runById.get(m.sourceAgentRunId)?.endedAt : undefined
+  })),currentList?.files ?? []),[messages,currentList,runById])
 
   // Only a new authorized read invalidates tools. Masked text patches retain its token.
   const snapshotLiveRevision = snapshot ? toolEvidenceRevision(snapshot) : null
@@ -729,20 +928,25 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
     for (const line of subagentLines) entries.push({ kind: 'subagent-line', key: line.key, at: line.at, line })
     for (const run of terminalRuns) entries.push({ kind: 'run-event', key: `run-event:${run.id}`, at: run.endedAt ?? run.createdAt, run })
     // ISO 时间字符串按字典序即按时间序；等值时 sort 稳定，消息保持原序，系统行排在同刻消息之后。
-    return entries.sort((left, right) => left.at.localeCompare(right.at))
-  }, [visibleMessages, memberLines, subagentLines, terminalRuns])
+    entries.sort((left, right) => left.at.localeCompare(right.at))
+    // Unconfirmed rows are newer than every authoritative row already in the flow.
+    // Appending them in queue order keeps M1,M2,M3 ordered even when M1's echo (Core's
+    // later createdAt) has already arrived while M2/M3 are still optimistic.
+    for (const send of outgoing) entries.push({ kind: 'outgoing', key: `outgoing:${send.localId}`, at: send.createdAt, send })
+    return entries
+  }, [visibleMessages, memberLines, subagentLines, terminalRuns, outgoing])
   const lastId = flowEntries[flowEntries.length - 1]?.key
   const hasFailedRun = (snapshot?.agentRuns ?? []).some(run => run.status === 'failed')
   const showStarterEmpty = !loading && !flowEntries.length && !hasFailedRun
   // 换会话就是换候选范围：上一轮的候选和光标区间一律丢掉。
-  useEffect(() => { mentionToken.current = null; setMention(null); setMentionIndex(0); setSegment('chat') }, [item?.id, snapshot?.thread.id])
+  useEffect(() => { mentionToken.current = null; setMention(null); setMentionIndex(0); setSegment('chat'); setProgressExpanded(false); setAskMode(false) }, [item?.id, snapshot?.thread.id])
   const [chatMenu, setChatMenu] = useState<{ id: string; point: { x: number; y: number } } | null>(null)
   const headerMenuId = useId()
   const { bindItem } = useSortableList({
     ids: [], onReorder: () => {},
     onLongPressMenu: (id, point) => setChatMenu({ id, point })
   })
-  useEffect(() => { setChatMenu(null) }, [item?.id, snapshot?.thread.id, segment])
+  useEffect(() => { setChatMenu(null) }, [item?.id, snapshot?.thread.id, activeSegment])
   // 补全后把光标放回正文：受控 textarea 要等新值渲染完再设区间。
   useEffect(() => {
     if (pendingCaret.current === null || !input.current) return
@@ -755,12 +959,22 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
     if (pinned.current && scroll.current) {
       if (!readingFind.current) scroll.current.scrollTop = scroll.current.scrollHeight
     } else if (lastId) setShowLatest(true)
-  }, [lastId, item?.id, snapshot?.throughGlobalSequence, segment])
+  }, [lastId, item?.id, snapshot?.throughGlobalSequence, activeSegment])
   useEffect(() => {
     if (!input.current) return
+    if (returnToComposer.current) { returnToComposer.current = false; input.current.focus() }
     input.current.style.height = 'auto'
     input.current.style.height = `${Math.min(180, Math.max(36, input.current.scrollHeight))}px`
-  }, [draft])
+  }, [draft, asking, activeSegment])
+  useEffect(() => {
+    if (!progressExpanded) return
+    progressHost.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [progressExpanded])
+  useEffect(() => {
+    const previous = previousRuns.current
+    previousRuns.current = running
+    if (progressExpanded && !running.some(run => previous.some(item => item.id === run.id))) setProgressExpanded(false)
+  }, [running, progressExpanded])
   const jump = () => { pinned.current = true; scroll.current?.scrollTo({ top: scroll.current.scrollHeight, behavior: 'smooth' }); setShowLatest(false); setLeftBottomKey(null); setDismissedLatestKey(null) }
   const jumpToMessage = (messageId: string) => {
     const target = scroll.current?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(messageId)}"]`)
@@ -820,6 +1034,7 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
     if (composing.current || !scope) { mentionToken.current = null; setMention(null); setMentionIndex(0); return }
     const next = mentionQuery(element.value, element.selectionStart ?? element.value.length, element.selectionEnd ?? element.value.length, mentionMembers)
     const token = next ? `${next.start}:${next.end}:${next.query}` : null
+    if (next) setParallelChoice(null)
     setMention(next ? { scope, query: next } : null)
     if (mentionToken.current !== token) { mentionToken.current = token; setMentionIndex(0) }
   }
@@ -846,6 +1061,7 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
     // 菜单显示本地化名字，输入框沿用群聊补全的真实名字，保证路由与手动输入一致。
     const insertion = member ? `${prefix}${(member.storageName ?? member.displayName).trim()} ` : prefix
     const next = `${draft.slice(0, start)}${insertion}${draft.slice(end)}`
+    setParallelChoice(null)
     onDraft(next)
     window.setTimeout(() => {
       const target = input.current
@@ -871,7 +1087,7 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
       id: 'edit', icon: 'settings', label: interfaceLanguage === 'en' ? 'Assistant settings' : '打开助手设置',
       onSelect: () => onEditAssistant(menuAgent.agentId)
     })
-    const member = scope && segment === 'chat' && mentionMembers.find(candidate => candidate.agentId === menuAgent.agentId)
+    const member = scope && activeSegment === 'chat' && mentionMembers.find(candidate => candidate.agentId === menuAgent.agentId)
     if (member) menuItems.push({ id: 'mention', icon: 'at', label: `@${member.displayName}`, onSelect: () => insertMention(member) })
   }
   if (chatMenu && snapshot && manageMembers) menuItems.push({
@@ -890,18 +1106,30 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
           ? (snapshot.thread.projectPath.split(/[\\/]/).filter(Boolean).pop()||uiAttribute('当前项目'))
           : uiAttribute(HOST_DEFAULT_ROOT_LABEL)}</span></button>}
       {manageMembers && snapshot && <button type="button" className="ln-chat-members-trigger" aria-label={uiAttribute("管理群聊成员")} onClick={manageMembers}><Icon name="people" size={15}/><span>{uiAttribute("{0} 位助手", snapshot.members.filter(member => member.membershipStatus === 'active').length)}</span></button>}
-      {segment === 'chat' && snapshot && threadId && item?.threadId === threadId && <ThreadFindBar key={threadId}
+      {activeSegment === 'chat' && snapshot && threadId && item?.threadId === threadId && <ThreadFindBar key={threadId}
         threadId={threadId} messages={snapshot.messages} transcript={scroll} pauseFollowing={pauseFollowing}/>}
       {inspectorHidden && <IconButton icon="board" label={t('打开工作面板')} onClick={onShowWork} className="ln-chat-work-toggle"/>}
     </header>
+    <div className="ln-sr-only" role="log" aria-label={t('新回复')} aria-live="polite" aria-relevant="additions" aria-atomic="false" data-slot="chat-announcer">
+      {chatAnnouncements.map(announcement => <p key={announcement.id}>{announcement.text}</p>)}
+    </div>
     {/* 聊天 | 成果（Mikka ThreadSegments）：线程产出过什么才出现，否则顶栏保持原样。 */}
     {hasResults && <div className="ln-thread-tabs-row">
       <div className="ln-segment-tabs ln-thread-tabs" role="tablist" aria-label={t('聊天与成果')}>
-        <button type="button" role="tab" aria-selected={segment === 'chat'} className={segment === 'chat' ? 'is-selected' : ''} onClick={() => { pinned.current = true; setSegment('chat') }}>{t('聊天')}</button>
-        <button type="button" role="tab" aria-selected={segment === 'results'} className={segment === 'results' ? 'is-selected' : ''} onClick={() => setSegment('results')}>{t('成果')}</button>
+        <button ref={chatTab} type="button" role="tab" id={chatTabId} aria-selected={activeSegment === 'chat'}
+          aria-controls={chatPanelId} tabIndex={activeSegment === 'chat' ? 0 : -1}
+          className={activeSegment === 'chat' ? 'is-selected' : ''} onClick={() => activateSegment('chat')}
+          onKeyDown={handleTabKeyDown}>{t('聊天')}</button>
+        <button ref={resultsTab} type="button" role="tab" id={resultsTabId} aria-selected={activeSegment === 'results'}
+          aria-controls={resultsPanelId} tabIndex={activeSegment === 'results' ? 0 : -1}
+          className={activeSegment === 'results' ? 'is-selected' : ''} onClick={() => activateSegment('results')}
+          onKeyDown={handleTabKeyDown}>{t('成果')}</button>
       </div>
     </div>}
-    {segment === 'chat' ? <div className="ln-transcript" ref={scroll} onScroll={event => {
+    <div className="ln-transcript" ref={scroll}
+      role={hasResults ? 'tabpanel' : undefined} id={hasResults ? chatPanelId : undefined}
+      aria-labelledby={hasResults ? chatTabId : undefined} tabIndex={hasResults ? 0 : undefined}
+      hidden={activeSegment !== 'chat'} onScroll={event => {
       if (readingFind.current) return
       const el = event.currentTarget; pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 90
       if (pinned.current) {
@@ -912,6 +1140,7 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
         setLeftBottomKey(current => current ?? lastId ?? null)
       }
     }}>
+      {activeSegment === 'chat' && <>
       {loading && !flowEntries.length && <div className="ln-chat-loading" role="status" aria-label="正在读取对话…"><span className="ln-sr-only">正在读取对话…</span><i/><i/><i/></div>}
       {showStarterEmpty && <Empty className="ln-chat-empty"><EmptyHeader><EmptyMedia>{isGroup ? <GroupAvatar title={title} members={activeMembers} size={56}/> : <Avatar agent={activeAgent} name={title} size={56}/>}</EmptyMedia><h1 className="ln-empty__title" data-slot="empty-title">{title}</h1><EmptyDescription>{item?.threadId ? t('发条消息，开始对话') : t('今天想一起做点什么？')}</EmptyDescription></EmptyHeader><EmptyContent><div className="ln-empty-starters" aria-label={t('试试这些例子')}>{[
         { icon:'board' as const, title:t('制定项目计划'), detail:t('列出每个阶段要做的事'), prompt:t('帮我把一个新项目拆解成清晰的阶段、交付物和可执行任务。') },
@@ -945,17 +1174,22 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
               onJump={id => { if (!jumpToMessage(id)) setChatNotice(t('这条消息不在当前记录中。')) }}/>
           </Fragment>
         }
+        if (entry.kind === 'outgoing') return <OptimisticUserMessage key={entry.key} send={entry.send} pending={pendingConfirmation.has(entry.send.localId)}/>
         const message = entry.message
         const user = message.authorType === 'user' || message.authorType === 'external_principal'
         const author = displayAgents.find(agent => agent.agentId === message.authorId)
         const handoff = !user && /\[LOOM_HANDOFF|"dispatchId"|"tool_call_id"/.test(message.body)
         const quoted = splitQuote(message.body)
+        const sourceQuote = quoted.quote
+        const source = sourceQuote && deliveryThreadId && !loading && onSourceQuote ? findQuotedSource(sourceQuote) : null
         const messageRuns = user ? [] : (thinkingByMessage.get(message.id) ?? [])
           .filter(run => runHasChatSurface(run) || runIsLive(run))
         const messageThinking = messageRuns.filter(run => thinkingByRun.has(run.id))
         const messageContent = handoff
           ? <details className="ln-execution-record"><summary><Icon name="branch" size={14}/><span><strong>{t('执行记录')}</strong><small>{t('查看分工和工具使用情况')}</small></span><Icon name="right" size={12}/></summary><AgentMarkdown text={message.body}/></details>
-          : <CollapsibleMessage>{quoted.quote && <ArtifactQuoteLine quote={quoted.quote}/>}<AgentMarkdown text={quoted.text} proposalContext={client && message.authorType === 'agent' ? { client, agentId: author?.agentId ?? composerAgent?.agentId, agentName: author?.displayName ?? composerAgent?.displayName, theme, onApplied: onCapabilitiesChanged } : undefined}/></CollapsibleMessage>
+          : <CollapsibleMessage>{sourceQuote && <ArtifactQuoteLine quote={sourceQuote}
+              onOpen={source && onSourceQuote ? () => onSourceQuote(source, sourceQuote) : null}/>}
+            <AgentMarkdown text={quoted.text} proposalContext={message.authorType === 'agent' ? proposalContexts?.get(message.authorId) ?? fallbackProposal : undefined}/></CollapsibleMessage>
         const neighborMessage = (offset: number): ThreadMessageView | null => {
           const neighbor = flowEntries[entryIndex + offset]
           return neighbor?.kind === 'message' ? neighbor.message : null
@@ -1006,22 +1240,46 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
       {running.map(run => <Fragment key={run.id}>
         {runLiveToolRow(run)}
         {thinkingShell(run)}
-        {waitingRuns.has(run.id)
-          ? <p className="ln-member-system-line" role="status">{displayAgents.find(agent => agent.agentId === run.agentId)?.displayName || uiAttribute('助手')} · 等你回答</p>
-          : <RunningActivity label={`${displayAgents.find(agent => agent.agentId === run.agentId)?.displayName || uiAttribute('助手')}正在处理`}
-            stopping={stoppingRunIds.includes(run.id) || run.cancelRequestedAt !== null}
-            onStop={onStopRun ? () => onStopRun(run) : undefined}/>}
       </Fragment>)}
+      {deliveryThreadId && running.length > 0 && <div ref={progressHost}>
+        <RunProgress
+          runs={running}
+          nameFor={agentId => displayAgents.find(agent => agent.agentId === agentId)?.displayName || uiAttribute('助手')}
+          waitingRuns={waitingRuns}
+          pendingApprovalRunIds={pendingApprovalRunIds}
+          stoppingRunIds={stoppingRunIds}
+          onStopRun={onStopRun}
+          expanded={progressExpanded}
+          onExpandedChange={open => { setProgressExpanded(open); if (!open) setAskMode(false) }}
+          questionHint={progressQuestionHint && !progressExpanded}/>
+      </div>}
       {wakeLines.map(line => <p key={`wake:${line.recipientAgentId}`} className="ln-wake-restore" role={line.working ? 'status' : 'alert'} data-state={line.state}>{line.label}</p>)}
       {endedRun?.status === 'failed' && <RunFailure run={endedRun} runs={snapshot?.agentRuns ?? []} agent={displayAgents.find(agent => agent.agentId === endedRun.agentId) ?? null} sending={sending} onRetry={retryHint ? undefined : onRetryRun} retryHint={retryHint} onConfigure={onConfigureRuntime} onOpenRuntimeSetup={onOpenRuntimeSetup} platform={hostPlatform}/>}
       {systemMessages.length > 0 && <details className="ln-system-records"><summary>{t('会话记录')} <span>{systemMessages.length}</span></summary>{systemMessages.map(message => <AgentMarkdown key={message.id} text={message.body}/>)}</details>}
-    </div> : <ThreadResults entries={resultEntries} onArtifact={onArtifact}/>}
+      </>}
+    </div>
+    {hasResults && <ThreadResults entries={resultEntries} onArtifact={onArtifact}
+      id={resultsPanelId} labelledBy={resultsTabId} active={activeSegment === 'results'}/>}
     <div className="ln-composer-area">
-      {segment === 'chat' && showLatest && (showUnreadPill
+      {activeSegment === 'chat' && showLatest && (showUnreadPill
         ? <UnreadPill count={bottomNewCount} onJump={jump} onDismiss={() => setDismissedLatestKey(lastId ?? null)}/>
         : bottomNewCount === 0 && <button type="button" className="ln-jump-latest" title={t('回到最新消息')} aria-label={t('回到最新消息')} onClick={jump}><Icon name="down" size={18}/></button>)}
       {chatNotice && <div role="status" className="ln-composer-hint">{chatNotice} <button type="button" aria-label={t('关闭')} onClick={() => setChatNotice('')}>×</button></div>}
-      {error && <div className="ln-send-error" role="alert" data-slot="send-error"><strong>请求失败，请稍后重试。</strong>{error.trim() && error.trim() !== '请求失败，请稍后重试。' && <small>{error}</small>}{errorDiagnostic && <details className="ln-send-diagnostics"><summary>{t('诊断详情')}</summary><pre>{errorDiagnostic}</pre></details>}<p>你的输入已保留。</p><button type="button" disabled={sending || (!draft.trim() && !files.length)} onClick={sendComposer}>{sending ? '正在重试…' : '重试此回复'}</button></div>}
+      {error && <div className="ln-send-error" role="alert" data-slot="send-error">
+        <strong>{t('请求失败，请稍后重试。')}</strong>
+        {error.trim() && error.trim() !== '请求失败，请稍后重试。' && <small>{error}</small>}
+        {errorDiagnostic && <details className="ln-send-diagnostics"><summary>{t('诊断详情')}</summary><pre>{errorDiagnostic}</pre></details>}
+        {errorRecovery && <details className="ln-send-diagnostics" data-slot="send-recovery">
+          <summary>{t('未发出的原文')}</summary>
+          <pre>{[errorRecovery.text, ...errorRecovery.files.map(file => file.name)].filter(Boolean).join('\n')}</pre>
+        </details>}
+        <p>{t('你的输入已保留。')}</p>
+        {errorRecovery && onRecoverFailed && <button type="button" onClick={onRecoverFailed}>{t('找回原文')}</button>}
+        <button type="button" disabled={sending || (errorRecovery ? !onRetryFailed : !hasDraftContent)}
+          onClick={errorRecovery && onRetryFailed ? onRetryFailed : () => onSend(composerRecipientsForSend(), true)}>
+          {sending ? t('正在重试…') : errorRecovery ? t('重试失败消息') : t('重试此回复')}
+        </button>
+      </div>}
       {deliveryThreadId && onToggleReview
         ? <ApprovalDockBar approvals={snapshot?.approvals ?? []} agents={displayAgents} busy={approvalBusy} expanded={Boolean(reviewExpanded)}
             onToggleExpand={onToggleReview} onBatchApprove={onBatchApprove ?? onToggleReview} onBatchReject={onBatchReject}/>
@@ -1029,7 +1287,22 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
             key={a.id} approval={a} agentName={displayAgents.find(agent=>agent.agentId===a.agentId)?.displayName ?? a.agentId}
             busy={approvalBusy} onResolve={onResolveApproval}/>)}
       {resolvedApproval && <p className="ln-approval-result" data-slot="approval-result" data-state={resolvedApproval.status} aria-label={`${approvalStatusLabel(resolvedApproval.status, resolvedApproval.resolutionCode)}的授权`}><Icon name={resolvedApproval.status === 'approved' ? 'check' : 'blocked'} size={14}/><span>{resolvedApproval.actionSummary}</span><em>{approvalStatusLabel(resolvedApproval.status, resolvedApproval.resolutionCode)}</em></p>}
-      {segment === 'chat' && <form className="ln-composer"
+      {asking && <ForegroundAsk
+          key={foregroundAsk.scope}
+          onClose={closeAsk}
+          controller={foregroundAsk}
+          draft={ordinarySendInFlight ? '' : draft}
+          plainText={!ordinarySendInFlight && plainDraft}
+          canSupplement={canSupplementFromForeground}
+          onSupplement={supplementFromForeground}
+          supplementKey={supplementScopeKey}
+          canStartNewTask={canStartNewTaskFromForeground}
+          onStartNewTask={startNewTaskFromForeground}/>}
+      {activeSegment === 'chat' && !asking && <form className="ln-composer"
+        onKeyDown={event => {
+          if (!parallel || event.key !== 'Escape' || event.defaultPrevented || composing.current || event.nativeEvent.isComposing || event.keyCode === 229) return
+          event.preventDefault(); event.stopPropagation(); cancelParallel()
+        }}
         onDragOver={event => {
           if (Array.from(event.dataTransfer.types).includes('Files')) { event.preventDefault(); event.dataTransfer.dropEffect = 'copy' }
         }}
@@ -1042,17 +1315,70 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
           }
           addPickedAttachments(event.dataTransfer.files, files, onFiles); setChatNotice(''); input.current?.focus()
         }}
-        onPaste={event => { if (pasteAttachments(event.clipboardData, files, onFiles)) { event.preventDefault(); event.stopPropagation() } }} onSubmit={event => { event.preventDefault(); if (!sending && !composing.current && (draft.trim() || files.length)) sendComposer() }}>
+        onPaste={event => { if (pasteAttachments(event.clipboardData, files, onFiles)) { event.preventDefault(); event.stopPropagation() } }} onSubmit={event => { event.preventDefault(); if (!complexBlocked && !composing.current && (draft.trim() || files.length)) sendComposer() }}>
         {quote && onRemoveQuote && <ArtifactQuoteChip quote={quote} onRemove={onRemoveQuote}/>}
         <PendingAttachments files={files} onRemove={onFiles}/>
+        {showClassifiedHint && hint && <div className="ln-composer-hint" data-slot="midturn-suggestion"
+          key={JSON.stringify([deliveryThreadId, activeRun?.id, activeRun?.executionEpoch, hint.kind])}>
+          {hint.kind === 'separate'
+            ? <div>
+                <small>{t('这是另一项任务，建议新开会话；普通发送仍按原规则。')}</small>
+                {onStartNewTask && draft.trim() && <button type="button" className="ln-action" data-testid="midturn-new-task"
+                  onClick={() => { if (!composing.current && input.current?.value === draft) onStartNewTask(draft) }}>{t('另起新任务')}</button>}
+              </div>
+            : hint.kind === 'chat'
+              ? <div>
+                  <small>{t('这是闲聊，可带入前台快问，不会发送。')}</small>
+                  <button type="button" className="ln-action" data-testid="midturn-foreground" onClick={() => {
+                    if (!composing.current && input.current?.value === draft) {
+                      setProgressExpanded(true)
+                      setAskMode(true)
+                      if (!foregroundAsk.pending && !foregroundAsk.text.length) foregroundAsk.setText(draft)
+                    }
+                  }}>{t('带入前台快问')}</button>
+                </div>
+              : <button type="button" data-testid="midturn-action" onClick={() => {
+                  if (!composing.current && input.current?.value === draft) sendComposer()
+                }}>{hint.kind === 'redirect' ? t('发送改向说明（不停止运行）') : t('发送补充到当前执行')}</button>}
+        </div>}
         {mentionOpen && <MentionPopup id="ln-mention-options" options={mentionChoices} activeIndex={mentionActiveIndex} onPick={pickMention} onHover={setMentionIndex}/>}
+        {parallel && <div className="ln-mention-popup" role="group" aria-label={t('选择并行助手')} data-slot="parallel-targets">
+          {activeMembers.map((member, index) => {
+            const picked = parallel.picked.includes(member.agentId)
+            return <button type="button" key={`${member.agentId}:${index}`} role="checkbox" aria-checked={picked}
+              className={`ln-mention-option${picked ? ' is-active' : ''}`} data-agent-id={member.agentId}
+              disabled={invalidParallelRoster} autoFocus={index === 0 && !invalidParallelRoster}
+              onKeyDown={event => moveParallelFocus(event, index)} onClick={() => toggleParallelTarget(member.agentId)}>
+              <span className="ln-mention-option-name">{member.displayName}</span>
+              {picked && <Icon name="check" size={12}/>}
+            </button>
+          })}
+          <p className="ln-composer-hint" role="status">{parallelReason ? parallelReasonText(parallelReason)
+            : t('已选 {0} 位助手，至少选 2 位', parallel.picked.length)}</p>
+          <button type="button" className="ln-action is-primary" data-testid="parallel-confirm"
+            disabled={!parallelTargets} onClick={sendParallel}>{t('并行发送')}</button>
+          <button type="button" className="ln-action" data-testid="parallel-cancel"
+            autoFocus={invalidParallelRoster} onClick={cancelParallel}>{t('取消')}</button>
+        </div>}
+        <footer className="ln-composer-footer"><div className="ln-composer-left">
+          {isGroup && activeMembers.length > 0 && <IconButton icon="at" label={t('提及助手')} onClick={() => insertMention()}/>}
+          {isGroup && activeMembers.length > 1 && <IconButton icon="people" className="ln-parallel-trigger" label={t('并行交给…')} active={!!parallel} onClick={() => {
+            if (composing.current) return
+            if (parallel) { cancelParallel(); return }
+            mentionToken.current = null; setMention(null); setMentionIndex(0)
+            parallelSent.current = false
+            setParallelChoice({ client, context: parallelContext(), picked: [] })
+          }}/>}
+          <input ref={fileInput} type="file" multiple accept={USER_ATTACHMENT_ACCEPT} hidden onChange={event => { addPickedAttachments(event.target.files, files, onFiles); event.target.value = '' }}/>
+          <IconButton icon="plus" label={t('添加附件，也可以直接粘贴图片')} onClick={() => fileInput.current?.click()}/>
+        </div>
         <textarea ref={input} value={draft}
           onChange={event => { onDraft(event.target.value); syncMention(event.target) }}
           aria-label={t('给{0}发消息', speakerName)} placeholder={t('给 {0} 发消息', speakerName)} rows={1}
           aria-expanded={mentionOpen ? true : undefined} aria-controls={mentionOpen ? 'ln-mention-options' : undefined}
           aria-activedescendant={mentionOpen ? `ln-mention-options-option-${mentionActiveIndex}` : undefined}
-          onCompositionStart={() => { composing.current = true; mentionToken.current = null; setMention(null); setMentionIndex(0) }}
-          onCompositionEnd={event => { composing.current = false; syncMention(event.currentTarget) }}
+          onCompositionStart={() => { composing.current = true; setImeComposing(true); mentionToken.current = null; setMention(null); setMentionIndex(0) }}
+          onCompositionEnd={event => { composing.current = false; setImeComposing(false); syncMention(event.currentTarget) }}
           onClick={event => syncMention(event.currentTarget)}
           onKeyUp={event => { if (event.key.startsWith('Arrow') || event.key === 'Home' || event.key === 'End') syncMention(event.currentTarget) }}
           onBlur={() => { mentionToken.current = null; setMention(null); setMentionIndex(0) }}
@@ -1079,14 +1405,12 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
               event.currentTarget.form?.requestSubmit()
             }
           }}/>
-        <footer className="ln-composer-footer"><div className="ln-composer-left">
-          {isGroup && activeMembers.length > 0 && <IconButton icon="at" label={t('提及助手')} onClick={() => insertMention()}/>}
-          <input ref={fileInput} type="file" multiple accept={USER_ATTACHMENT_ACCEPT} hidden onChange={event => { addPickedAttachments(event.target.files, files, onFiles); event.target.value = '' }}/>
-          <IconButton icon="plus" label={t('添加附件，也可以直接粘贴图片')} onClick={() => fileInput.current?.click()}/>
+          {foregroundAskEligible && <button type="button" data-testid="foreground-open" className="ln-action"
+            title={t('前台快问')} onClick={() => { if (!composing.current) setAskMode(true) }}>{t('快问')}</button>}
           {client && modelAgent && onRuntimeSaved && onModelCatalogRetry &&
             <ComposerModelPicker key={JSON.stringify([item?.threadId ?? item?.id, modelAgent.agentId])} client={client} agent={modelAgent}
               permissions={computerAgents} catalog={modelCatalog} theme={theme} onSaved={onRuntimeSaved} onRetry={onModelCatalogRetry}/>}
-        </div><button className="ln-send-button" type="submit" aria-label={sendLabel} title={!draft.trim() && !files.length ? t('先输入消息或添加附件') : sendLabel} disabled={sending || (!draft.trim() && !files.length)}>{sending ? <span className="ln-spinner"/> : <Icon name="up" size={17}/>}</button></footer>
+        <button className="ln-send-button" type="submit" aria-label={sendLabel} title={!hasDraftContent ? (sending ? t('正在发送') : t('先输入消息或添加附件')) : sendLabel} disabled={!hasDraftContent || complexBlocked}>{(sending && !hasDraftContent) || complexBlocked ? <span className="ln-spinner"/> : <Icon name="up" size={17}/>}</button></footer>
       </form>}
     </div>
     <ContextActionMenu open={!!chatMenu && menuItems.length > 0} anchor={chatMenu?.point ?? null}

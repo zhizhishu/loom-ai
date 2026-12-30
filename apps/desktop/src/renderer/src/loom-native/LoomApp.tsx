@@ -7,8 +7,9 @@ import { attentionFactsFromApprovals, summarizeAttention } from './attention'
 import { BotBoard } from './BotBoard'
 import { PendingInbox } from './PendingInbox'
 import type { AgentRunView, ActionApprovalView, LocalAttachmentOwnerLocator, StoredCommandResult,WorkspaceSelection } from '@contracts'
-import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
+import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import type { BusinessEnvironment } from '../business-environment'
 import type { ArtifactSelection, ConversationItem, InspectorTab, InspectorMode, WorkItem } from './types'
 import { useLoomData } from './useLoomData'
@@ -16,23 +17,24 @@ import { usePiQuestions } from './pi-questions'
 import { Sidebar } from './Sidebar'
 import { ConversationView } from './ConversationView'
 import { Inspector, attentionFactsFromWork, flattenWork } from './Inspector'
-import { refreshArtifactSelection } from './artifact-service'
 import { withQuote, type ArtifactQuote } from './artifact-quote'
 import { SharePortProvider } from './share-dialog'
 import { Avatar } from './Avatar'
-import { Icon, IconButton } from './icons'
+import { Icon, IconButton, type IconName } from './icons'
 import './native.css'
 import './product.css'
 import { ConfirmDialog, FormMessage, SurfaceDialog } from './Controls'
-import { panelFor, modeFor, readPanelPreference } from './workspace-panel'
+import { canDockArtifact, panelFor, modeFor, readerSelection, readPanelPreference } from './workspace-panel'
 import { searchWorkspace } from './workspace-search'
 import { WorkspaceSearch } from './WorkspaceSearch'
+import { QuickAsk } from './QuickAsk'
+import { clearQuickAskDraft, createQuickAskHandoff, emptyQuickAskDrafts, quickAskAgents, quickAskShortcutMatches, writeQuickAskDraft } from './quick-ask'
 import type { WorkspaceDestination } from './workspace-destinations'
 import { PanelResizeHandle } from './PanelResizeHandle'
 import type { SettingsLeaveGuard } from './settings-navigation'
-import { guardedSettingsTask } from './settings-navigation'
+import { guardedSettingsTask, ownerAdminPort, settingsPortKey } from './settings-navigation'
 import { ProfileMenu } from './ProfileMenu'
-import { readStoredSettingsSection, type SettingsSectionId } from './settings-sections'
+import { readStoredSettingsSection, settingsStorage, type SettingsSectionId } from './settings-sections'
 import { RunStatusDialog } from './RunStatusDialog'
 import { RunActivityHistory } from './RunningActivity'
 import { storedPanelWidth, fittedPanelWidths, inspectorNeedsOverlay, type PanelSide, type PanelWidths } from './panel-resize'
@@ -45,11 +47,29 @@ import { formatThreadTitle } from '../camp-title'
 import { displayAgentCopy } from '../seed-copy'
 import { useAppUpdates } from '../useAppUpdates'
 import { UpdateRailBadge, updateApiForShell } from './UpdateRailBadge'
-import { readThreadSnapshot, type SendRecipients } from './service'
+import { createThreadForAgent, readThreadSnapshot, type SendRecipients, type SteerTarget } from './service'
 import { readRuntimeSetup, type RuntimeSetupRead } from './runtime-setup-service'
 import type { RuntimeSaved } from './ComposerModelPicker'
-import type { MemberRuntimeConfiguration } from '@contracts'
+import type { MemberRuntimeConfiguration, ThreadSnapshot } from '@contracts'
 import { composerRecipients } from './group-mentions'
+import {
+  addOutgoing,
+  bindOutgoingThread,
+  confirmOutgoing,
+  createSendQueue,
+  enqueueSendQueue,
+  hasInFlightOutgoing,
+  hasVisibleOutgoing,
+  mergeRecoveredDraft,
+  reconcileOutgoing,
+  removeOutgoing,
+  startOutgoing,
+  unconfirmedInFlightIds,
+  visibleOutgoingForItem,
+  type FailedOriginal,
+  type OutgoingSend,
+  type SendQueue
+} from './outgoing-sends'
 
 // Keep a chunk-load failure inside its own surface. A retry imports only code;
 // it neither reloads the shell (and its drafts) nor repeats a workspace action.
@@ -76,34 +96,43 @@ const ArtifactView = lazySurface<Parameters<typeof import('./ArtifactView').Arti
 const AutomationWorkspace = lazySurface<Parameters<typeof import('./AutomationWorkspace').AutomationWorkspace>[0]>(() => import('./AutomationWorkspace').then(module => ({ default: module.AutomationWorkspace })))
 
 // Load optional editors only when opened; keep them mounted after first use so
-// transport-unknown drafts cannot be discarded by closing a modal.
-const AssistantStudio = lazy(() => import('./AssistantStudio').then(v => ({default:v.AssistantStudio})))
-const CapabilityLibrary = lazy(() => import('./CapabilityLibrary').then(v => ({default:v.CapabilityLibrary})))
-const RoomDialog = lazy(() => import('./RoomDialog').then(v => ({default:v.RoomDialog})))
-const RoomMembersDialog = lazy(() => import('./RoomDialog').then(v => ({default:v.RoomMembersDialog})))
+// transport-unknown drafts cannot be discarded by closing a modal. A failed chunk
+// still surfaces its own retry surface; ordinary loading never pushes the page.
+const AssistantStudio = lazySurface<Parameters<typeof import('./AssistantStudio').AssistantStudio>[0]>(() => import('./AssistantStudio').then(v => ({default:v.AssistantStudio})))
+const CapabilityLibrary = lazySurface<Parameters<typeof import('./CapabilityLibrary').CapabilityLibrary>[0]>(() => import('./CapabilityLibrary').then(v => ({default:v.CapabilityLibrary})))
+const RoomDialog = lazySurface<Parameters<typeof import('./RoomDialog').RoomDialog>[0]>(() => import('./RoomDialog').then(v => ({default:v.RoomDialog})))
+const RoomMembersDialog = lazySurface<Parameters<typeof import('./RoomDialog').RoomMembersDialog>[0]>(() => import('./RoomDialog').then(v => ({default:v.RoomMembersDialog})))
 
 type Props = { environment: BusinessEnvironment; remoteConnection?: ReactNode; onLogout?(): void; initialStartupSnapshot?: unknown; startupStartedAtMs?: number;
   /** Web only: the linked section and the hook that keeps `?section=` in step; Desktop passes neither. */
   initialSettingsSection?: SettingsSectionId | null; onSettingsSectionChange?(section: SettingsSectionId | null): void }
+type ArtifactRoute = {
+  selection: ArtifactSelection
+  focusQuote?: ArtifactQuote
+  client: BusinessEnvironment['client']
+  originId: string | null
+  source: 'chat' | 'inspector' | 'search' | 'run'
+  opener: HTMLElement | null
+  docked: boolean
+}
 type Draft = { text: string; files: File[]; quote?: ArtifactQuote | null }
-type SendFailure = { message: string; diagnostic: string | null }
-type PendingSend = { origin: string; submitted: Draft; consume: boolean; created: string | null; copied: boolean }
+type SendFailure = { message: string; diagnostic: string | null; recovery?: FailedOriginal; recoveries?: FailedOriginal[] }
 export type ComposerState = {
   drafts: ReadonlyMap<string, Draft>
   errors: ReadonlyMap<string, SendFailure>
-  pending: PendingSend | null
 }
 type ComposerEvent =
   | { type: 'edit'; key: string; patch: Partial<Draft> }
   | { type: 'hydrate'; key: string; text: string }
-  | { type: 'dismiss'; key: string }
-  | { type: 'submit'; key: string; draft: Draft; consume: boolean }
-  | { type: 'created'; threadId: string }
-  | { type: 'resolve' }
-  | { type: 'reject'; failure: SendFailure }
+  | { type: 'clear-error'; key: string }
+  | { type: 'adopt'; threadId: string; from: string }
+  | { type: 'fail'; key: string; failure: SendFailure; recovery?: FailedOriginal }
+  | { type: 'recover'; key: string }
+  | { type: 'consume-recovery'; key: string; original: FailedOriginal }
+  | { type: 'consume-command'; threadId: string; commandId: string }
 
 export function emptyComposer(): ComposerState {
-  return { drafts: new Map(), errors: new Map(), pending: null }
+  return { drafts: new Map(), errors: new Map() }
 }
 
 /** Selection is deliberately not an input. A send owns only its submit key and a
@@ -116,38 +145,91 @@ export function transitionComposer(state: ComposerState, event: ComposerEvent): 
       : { ...(entry ?? { text: '', files: [] }), ...event.patch }
     return { ...state, drafts: new Map(state.drafts).set(event.key, draft) }
   }
-  if (event.type === 'submit' || event.type === 'dismiss') {
-    if (event.type === 'submit' && state.pending) return state
+  if (event.type === 'clear-error') {
+    const current = state.errors.get(event.key)
+    // Failed originals parked beside a later draft must survive until recovered.
+    if (!current || current.recovery || current.recoveries?.length) return state
     const errors = new Map(state.errors)
     errors.delete(event.key)
-    return { ...state, errors, pending: event.type === 'dismiss' ? state.pending
-      : { origin: event.key, submitted: event.draft, consume: event.consume, created: null, copied: false } }
+    return { ...state, errors }
   }
-  const pending = state.pending
-  if (!pending) return state
-  if (event.type === 'created') {
-    if (pending.created !== null || !event.threadId.trim()) return state
-    const origin = state.drafts.get(pending.origin)
+  if (event.type === 'adopt') {
+    const origin = state.drafts.get(event.from)
+    const drafts = new Map(state.drafts)
+    const errors = new Map(state.errors)
+    let changed = false
     // Even an explicitly emptied destination draft belongs to its editor.
-    const copy = state.drafts.has(event.threadId) ? undefined : origin
-    return { ...state, drafts: copy ? new Map(state.drafts).set(event.threadId, copy) : state.drafts,
-      pending: { ...pending, created: event.threadId, copied: !!copy } }
+    if (origin && !state.drafts.has(event.threadId)) {
+      drafts.set(event.threadId, origin)
+      drafts.set(event.from, { text: '', files: [], quote: null })
+      changed = true
+    }
+    const originError = errors.get(event.from)
+    if (originError) {
+      const targetError = errors.get(event.threadId)
+      if (!targetError) {
+        errors.set(event.threadId, originError)
+      } else {
+        const originParked = originError.recoveries ?? (originError.recovery ? [originError.recovery] : [])
+        const targetParked = targetError.recoveries ?? (targetError.recovery ? [targetError.recovery] : [])
+        const parked = [...originParked, ...targetParked]
+        errors.set(event.threadId, parked.length
+          ? { message: originError.message, diagnostic: originError.diagnostic, recovery: parked[0], recoveries: parked }
+          : originError)
+      }
+      errors.delete(event.from)
+      changed = true
+    }
+    return changed ? { ...state, drafts, errors } : state
   }
-  if (event.type === 'reject') {
-    const key = pending.created ?? pending.origin
-    return { ...state, pending: null, errors: new Map(state.errors).set(key, event.failure) }
+  if (event.type === 'fail') {
+    const previous = state.errors.get(event.key)
+    const parked = [...(previous?.recoveries ?? (previous?.recovery ? [previous.recovery] : []))]
+    if (event.recovery) parked.push(event.recovery)
+    // Failed originals keep their exact files/quotes/@/frozen targets and stay parked;
+    // the editor draft is never overwritten or silently merged here.
+    const failure: SendFailure = parked.length
+      ? { ...event.failure, recovery: parked[0], recoveries: parked }
+      : event.failure
+    return { ...state, errors: new Map(state.errors).set(event.key, failure) }
   }
-  if (!pending.consume) return { ...state, pending: null }
-  const drafts = new Map(state.drafts)
-  const clearSent = (key: string) => {
-    const entry = drafts.get(key)
-    // Object identity also protects a user who edited away and back to identical text.
-    if (entry === pending.submitted) drafts.set(key, { text: '', files: [], quote: null })
-    else if (entry?.quote && entry.quote === pending.submitted.quote) drafts.set(key, { ...entry, quote: null })
+  if (event.type === 'recover') {
+    const failure = state.errors.get(event.key)
+    const parked = failure?.recoveries ?? (failure?.recovery ? [failure.recovery] : [])
+    if (!failure || !parked.length) return state
+    const [first, ...rest] = parked
+    const current = state.drafts.get(event.key)
+    const empty = !current || (!current.text.trim() && current.files.length === 0 && !current.quote)
+    let nextDraft: Draft
+    if (empty) {
+      nextDraft = { text: first!.text, files: [...first!.files], quote: first!.quote ?? null }
+    } else {
+      const pureCurrent = current.files.length === 0 && !current.quote
+      const pureOriginal = first!.files.length === 0 && !first!.quote && !first!.recipients && !first!.steerTargets?.length
+      // Only explicit pure-text local merging is allowed; complex failed content
+      // never silently mixes into a later draft.
+      if (!pureCurrent || !pureOriginal) return state
+      nextDraft = mergeRecoveredDraft(current, first!)
+    }
+    const nextFailure: SendFailure = { message: failure.message, diagnostic: failure.diagnostic }
+    if (rest.length) { nextFailure.recovery = rest[0]; nextFailure.recoveries = rest }
+    return { ...state, drafts: new Map(state.drafts).set(event.key, nextDraft), errors: new Map(state.errors).set(event.key, nextFailure) }
   }
-  clearSent(pending.origin)
-  if (pending.copied && pending.created !== null) clearSent(pending.created)
-  return { ...state, drafts, pending: null }
+  if (event.type === 'consume-recovery' || event.type === 'consume-command') {
+    const key = event.type === 'consume-command' ? event.threadId : event.key
+    const failure = state.errors.get(key)
+    if (!failure) return state
+    const parked = failure.recoveries ?? (failure.recovery ? [failure.recovery] : [])
+    // A retry owns its captured draft; an inbox receipt owns only this thread's command.
+    const remaining = parked.filter(item => event.type === 'consume-command'
+      ? item.commandId !== event.commandId : item !== event.original)
+    if (remaining.length === parked.length) return state
+    const errors = new Map(state.errors)
+    if (!remaining.length) errors.delete(key)
+    else errors.set(key, { ...failure, recovery: remaining[0], recoveries: remaining })
+    return { ...state, errors }
+  }
+  return state
 }
 
 function sendFailure(error: unknown): SendFailure {
@@ -162,8 +244,7 @@ type ThreadAction = { threadId: string; title: string } & (
   { kind: 'hide' } | { kind: 'rename' | 'delete'; expectedVersion: number }
 )
 
-/** PiBot-style React/Vite application frame with a new Mikka-reference component
- * tree. Only the authenticated adapter, domain types and animated avatar are shared. */
+/** Secondary destinations share the workspace menu, not a permanent third column. */
 export function RailBottom({ children }: { children: React.ReactNode }) {
   return <div className="ln-rail-bottom">{children}</div>
 }
@@ -278,6 +359,8 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
   const data = useLoomData(environment)
   const shellUpdates = useAppUpdates(updateApiForShell(environment))
   const piQuestions = usePiQuestions(environment.client)
+  const currentClient = useRef(environment.client)
+  useLayoutEffect(() => { currentClient.current = environment.client }, [environment.client])
   const [modelCatalogEpoch, setModelCatalogEpoch] = useState(0)
   const [runtimeCatalog, setRuntimeCatalog] = useState<{ client: BusinessEnvironment['client']; value: RuntimeSetupRead } | null>(null)
   const [modelReceipts, setModelReceipts] = useState<{ client: BusinessEnvironment['client']; rows: Map<string, { version: number; runtime: MemberRuntimeConfiguration }> } | null>(null)
@@ -290,6 +373,7 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
   }, [data.agents, environment.client, modelReceipts])
   const onRuntimeSaved: RuntimeSaved = async (agentId, runtime, version) => {
     const client = environment.client
+    if (currentClient.current !== client) return
     setModelReceipts(prev => {
       const rows = new Map(prev?.client === client ? prev.rows : [])
       if ((rows.get(agentId)?.version ?? -1) < version) rows.set(agentId, { version, runtime })
@@ -310,14 +394,21 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
     return()=>window.removeEventListener('loom-outbox-changed',count)
   },[data.conversations])
 
-  const [sidebarOpen, setSidebarOpen] = useState(() => window.innerWidth > 800)
-  const [inspectorOpen, setInspectorOpen] = useState(() => window.innerWidth > 800)
+  // Adapted from rokbot packages/web-ui/src/components/workspace/WorkspacePage.tsx
+  // Copyright (c) 2026 rokbot contributors (MIT). Desktop collapse and phone navigation are independent.
+  const [compact, setCompact] = useState(() => window.innerWidth <= 800)
+  const [desktopSidebar, setDesktopSidebar] = useState(true)
+  const [mobileList, setMobileList] = useState(false)
+  const sidebarOpen = compact ? mobileList : desktopSidebar
+  const setSidebarOpen = compact ? setMobileList : setDesktopSidebar
+  const [inspectorOpen, setInspectorOpen] = useState(false)
+  const [artifactRoute, setArtifactRoute] = useState<ArtifactRoute | null>(null)
+  const readerDocked = artifactRoute?.docked === true
   useEffect(() => {
-    const narrow = window.matchMedia('(max-width: 520px)')
-    const collapseForNarrow = () => { if (narrow.matches) setInspectorOpen(false) }
-    collapseForNarrow()
-    narrow.addEventListener('change', collapseForNarrow)
-    return () => narrow.removeEventListener('change', collapseForNarrow)
+    const narrow = window.matchMedia('(max-width: 800px)')
+    const changeLayout = () => { setCompact(narrow.matches); setMobileList(false) }
+    narrow.addEventListener('change', changeLayout)
+    return () => narrow.removeEventListener('change', changeLayout)
   }, [])
   const [expanded, setExpanded] = useState(false)
   const frameRef = useRef<HTMLElement>(null)
@@ -340,18 +431,43 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
       frame.toggleAttribute('data-inspector-overlay',overlay)
       const sizes = fittedPanelWidths(frame.clientWidth,panelWidths,sidebarOpen,inspectorOpen && !overlay)
       frame.style.setProperty('--ln-sidebar-width',String(sizes.sidebar)+'px')
-      frame.style.setProperty('--ln-inspector-width',String(overlay ? (expanded ? frame.clientWidth : panelWidths.inspector) : sizes.inspector)+'px')
+      // Resizing an open reader onto a small screen must not reload its iframe or expose a sliver of chat.
+      frame.style.setProperty('--ln-inspector-width',String(overlay ? (expanded || readerDocked ? frame.clientWidth : panelWidths.inspector) : sizes.inspector)+'px')
     }
     fit()
     const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(fit) : null
     observer?.observe(frame)
     window.addEventListener('resize',fit)
     return () => { observer?.disconnect();window.removeEventListener('resize',fit) }
-  },[panelWidths,sidebarOpen,inspectorOpen,expanded])
+  },[panelWidths,sidebarOpen,inspectorOpen,expanded,readerDocked])
   const [inspectorMode, setInspectorMode] = useState<InspectorMode>(() => { try { return modeFor(readPanelPreference(sessionStorage.getItem('loom.workspace.panel'))) } catch { return 'work' } })
   const [tab, setTab] = useState<InspectorTab>('details')
   const [theme, setTheme] = useState<'day' | 'night'>(() => sessionStorage.getItem('loom.native.theme') === 'night' ? 'night' : 'day')
   const [modal, setModal] = useState<'search' | 'history' | null>(null)
+  const [quickAskOpen, setQuickAskOpen] = useState(false)
+  const [quickAskDrafts, setQuickAskDrafts] = useState(emptyQuickAskDrafts)
+  const [quickAskBusy, setQuickAskBusy] = useState(false)
+  const [quickAskError, setQuickAskError] = useState<string | null>(null)
+  const quickAskOpener = useRef<HTMLElement | null>(null)
+  const [quickAskSystemShortcut, setQuickAskSystemShortcut] = useState<{ supported: boolean; enabled: boolean; busy: boolean; refusal: 'conflict' | 'rejected' | 'unsupported' | null }>({ supported: false, enabled: false, busy: false, refusal: null })
+  const quickAskSystemEnabledRef = useRef(false)
+  const [quickAskFloat, setQuickAskFloat] = useState<{ supported: boolean; enabled: boolean; busy: boolean; refusal: 'rejected' | null }>({ supported: false, enabled: false, busy: false, refusal: null })
+  const quickAskFloatEnabledRef = useRef(false)
+  const quickAskFloatBusyRef = useRef(false)
+  // A pending creation and its recoverable files belong to one connection only.
+  const quickAskHandoff = useMemo(createQuickAskHandoff, [environment.client])
+  const handoffOwner = useRef(quickAskHandoff)
+  useLayoutEffect(() => {
+    if (handoffOwner.current !== quickAskHandoff) {
+      handoffOwner.current = quickAskHandoff
+      quickAskOpener.current = null
+      setQuickAskOpen(false)
+      setQuickAskDrafts(emptyQuickAskDrafts())
+      setQuickAskBusy(false)
+      setQuickAskError(null)
+    }
+    return () => quickAskHandoff.invalidate()
+  }, [quickAskHandoff])
   const [newRoom, setNewRoom] = useState(false)
   const [settingsSection, setSettingsSection] = useState<SettingsSectionId | null>(initialSettingsSection)
   // Re-read the passive catalogue when leaving settings (probe/provider changes), not for every draft or render.
@@ -369,7 +485,7 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
   const [automationDirty, setAutomationDirty] = useState(false)
   const [pendingAutomationLeave, setPendingAutomationLeave] = useState<(() => void) | null>(null)
   const openAutomations = () => leaveSettings(() => safeInspectorAction(() => {
-    setSettingsSection(null); setCapabilityDirty(false); setCanvasOpen(false); setAutomationsOpen(true)
+    setSettingsSection(null); setCapabilityDirty(false); setCanvasOpen(false); setMobileList(false); setAutomationsOpen(true)
   }))
   // The page's unsaved edits guard the same navigations the settings page does.
   const leaveAutomations = (action: () => void) => { if (automationsOpen && automationDirty) setPendingAutomationLeave(() => action); else action() }
@@ -379,22 +495,35 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
     leaveAutomations(() => { setAutomationsOpen(false); setAutomationDirty(false); setCanvasOpen(true); setExpanded(false) })
   }))
   useEffect(() => {
+    if (!showChatCatalog) return
     let alive = true
     void readMcpConnections(environment.client).then(read => {
       if (alive && read.status === 'ready') setHasMcpConnection(read.connections.length > 0)
     })
     return () => { alive = false }
-  }, [environment.client, settingsSection])
-  // Same guard as the inspector (`safeInspectorAction`): unsaved capability edits ask before the settings page covers them.
-  const openSettings = (id?: SettingsSectionId) => leaveAutomations(() => safeInspectorAction(() => { setAutomationDirty(false); setAutomationsOpen(false); setCapabilityDirty(false); setCanvasOpen(false); setSettingsSection(id ?? readStoredSettingsSection(typeof localStorage === 'undefined' ? null : localStorage)) }))
+  }, [environment.client, showChatCatalog])
+  const settingsOpener = useRef<HTMLElement | null>(null)
+  const settingsSurface = useRef<HTMLDivElement>(null)
+  // A direct settings link must not start the underlying workspace until first use.
+  const [workspaceStarted, setWorkspaceStarted] = useState(!initialSettingsSection)
+  useEffect(() => { if (!settingsSection) setWorkspaceStarted(true) }, [settingsSection])
+  const openSettings = (id?: SettingsSectionId) => leaveAutomations(() => safeInspectorAction(() => {
+    if (!settingsSection) {
+      const opener = document.activeElement
+      settingsOpener.current = opener instanceof HTMLElement ? opener : null
+      // Tear down a remote control session or an editor the user chose to discard.
+      if (capabilityDirty || (inspectorOpen && panelFor(inspectorMode, tab) === 'computer')) closeInspector()
+    }
+    setAutomationDirty(false); setAutomationsOpen(false); setCapabilityDirty(false); setCanvasOpen(false)
+    setSettingsSection(id ?? settingsSection ?? readStoredSettingsSection(settingsStorage()))
+  }))
   // The page owns the section; the Web entry mirrors it into `?section=` and clears it again.
   useEffect(() => { onSettingsSectionChange?.(settingsSection) }, [settingsSection, onSettingsSectionChange])
   const [runSurfaceOpen, setRunSurfaceOpen] = useState(false)
   const runSurfaceOpener = useRef<HTMLElement | null>(null)
   const [roomInitialWorkspace,setRoomInitialWorkspace] = useState<WorkspaceSelection|null>(null)
   const [roomMode, setRoomMode] = useState<'assistant' | 'group' | 'work'>('group')
-  // 两个 ＋ 分工：左侧 rail 那个新建助手（对话框的「新建助手」页），
-  // 会话列表头那个新建群聊；共用一个弹窗，只换 mode。没有第三个入口。
+  // 菜单里新建助手，会话列表头的 ＋ 新建群聊；共用一个弹窗，只换 mode。
   const beginAssistant = () => { setRoomInitialWorkspace(null);setRoomMode('assistant'); setNewRoom(true) }
   const beginConversation = () => { setRoomInitialWorkspace(null);setRoomMode('group'); setNewRoom(true) }
   const beginWork = () => { setRoomInitialWorkspace(null);setRoomMode('work'); setNewRoom(true) }
@@ -426,11 +555,17 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
 
   const [dockSelection, setDockSelection] = useState<{ threadId: string | null; taskId: string | null } | null>(null)
   const [capabilityEpoch, setCapabilityEpoch] = useState(0)
-  const onCapabilitiesChanged = () => { setCapabilityEpoch(value => value + 1); void data.refresh().catch(report) }
   const [capabilityDirty, setCapabilityDirty] = useState(false)
+  useEffect(() => {
+    if (compact && !capabilityDirty && !readerDocked) setInspectorOpen(false)
+  }, [compact])
   const [pendingInspectorAction, setPendingInspectorAction] = useState<(() => void) | null>(null)
   const safeInspectorAction = (action: () => void) => { if (capabilityDirty) setPendingInspectorAction(() => action); else action() }
-  const openCreatedConversation: typeof data.openConversation = (...args) => guardedSettingsTask(leaveSettings, () => { setSettingsSection(null); setCanvasOpen(false); return data.openConversation(...args) })
+  const openCreatedConversation: typeof data.openConversation = (...args) => guardedSettingsTask(leaveSettings, () => {
+    setSettingsSection(null); setCanvasOpen(false); setMobileList(false)
+    if (!capabilityDirty) closeInspector()
+    return data.openConversation(...args)
+  })
   const manageAssistant = (agentId?: string, create = false) => {
     const activeElement = document.activeElement
     studioRestoreFocus.current = activeElement instanceof HTMLElement ? activeElement : null
@@ -444,13 +579,18 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
   }
   const [query, setQuery] = useState('')
   const searchInput = useRef<HTMLInputElement>(null)
-  const [artifact, setArtifact] = useState<ArtifactSelection | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [approvalBusy, setApprovalBusy] = useState(false)
   const [stoppingRunIds, setStoppingRunIds] = useState<readonly string[]>([])
   const [composer, setComposer] = useState(emptyComposer)
   const composerRef = useRef(composer)
-  const sending = composer.pending !== null
+  const [outgoing, setOutgoing] = useState<readonly OutgoingSend[]>([])
+  const outgoingRef = useRef<readonly OutgoingSend[]>([])
+  const updateOutgoing = (next: readonly OutgoingSend[]) => {
+    if (next === outgoingRef.current) return
+    outgoingRef.current = next
+    setOutgoing(next)
+  }
   const selectionHistory = useRef<ConversationItem[]>([])
   const historyIndex = useRef(-1)
   const [, updateHistory] = useState(0)
@@ -478,16 +618,81 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
   }, [environment.client, selectedThreadId, grantEpoch, reviewOpen])
   const roomGrants = grantState?.thread === selectedThreadId && grantState?.client === environment.client ? grantState : null
   const grants = roomGrants?.rows.filter(g => g.expiresAt === null || g.expiresAt * 1000 > Date.now()) ?? []
+  const closeInspector = () => {
+    setArtifactRoute(null); setRightDetail(null); setInspectorOpen(false); setExpanded(false); setCapabilityDirty(false)
+  }
   const showDetail = (file: ChatDeliveredFile|null) => {
     if (!selectedThreadId) return
     safeInspectorAction(() => {
       setCapabilityDirty(false)
+      if (readerDocked) { setArtifactRoute(null); setExpanded(false) }
       setRightDetail({threadId:selectedThreadId,file}); setInspectorOpen(true)
     })
   }
   const toggleReview = () => { if (inspectorOpen && detail && !detail.file) setRightDetail(null); else showDetail(null) }
-  const currentArtifact = useMemo(() => artifact === null ? null : refreshArtifactSelection(artifact, data.bundles), [artifact, data.bundles])
+  // Reject a stale route during render, before the new client can read the previous host's IDs.
+  const artifact = artifactRoute && artifactRoute.client === environment.client && artifactRoute.originId === data.selectedId
+    && (!artifactRoute.docked || (inspectorOpen && !canvasOpen && !automationsOpen && selectedThreadId === artifactRoute.selection.bundle.mission.threadId))
+    ? artifactRoute : null
+  // Do not transiently mount the old asset tiles on a different client while clearing the route.
+  const showInspector = inspectorOpen && (!artifactRoute || !!artifact)
+  useLayoutEffect(() => {
+    if (artifactRoute && !artifact) {
+      setArtifactRoute(null)
+      if (artifactRoute.docked || artifactRoute.client !== environment.client) {
+        setRightDetail(null); setInspectorOpen(false); setExpanded(false)
+      }
+    }
+  }, [artifactRoute, artifact, environment.client])
+  const currentArtifact = useMemo(() => artifact && readerSelection(artifact.selection, data.bundles), [artifact, data.bundles])
+  const openArtifact = (selection: ArtifactSelection, source: ArtifactRoute['source'] = 'chat', focusQuote?: ArtifactQuote) => {
+    const opener = source === 'run' ? runSurfaceOpener.current : source === 'search'
+      ? document.querySelector('.ln-search-trigger') : document.activeElement
+    safeInspectorAction(() => {
+      if (currentClient.current !== environment.client) return
+      if (focusQuote && latestSnapshotRef.current?.thread.id !== selection.bundle.mission.threadId) return
+      const hasRoom = !compact && !canvasOpen && !automationsOpen && !settingsSection
+        && !inspectorNeedsOverlay(frameRef.current?.clientWidth || window.innerWidth, panelWidths, sidebarOpen)
+      const docked = canDockArtifact(readerSelection(selection, data.bundles), selectedThreadId, hasRoom)
+      if (docked) {
+        setRightDetail(null); setMobileList(false); setInspectorOpen(true); setExpanded(false); setCapabilityDirty(false)
+        // Returning from a document must never implicitly reconnect the remote desktop.
+        if (panelFor(inspectorMode, tab) === 'computer') setInspectorMode('assets')
+      } else if (readerDocked || capabilityDirty || (inspectorOpen && panelFor(inspectorMode, tab) === 'computer')) closeInspector()
+      setArtifactRoute({ selection, source, docked, focusQuote, client: environment.client, originId: data.selectedId,
+        opener: opener instanceof HTMLElement && opener !== document.body ? opener : null })
+    })
+  }
+  const closeArtifact = (back = false) => {
+    if (!artifact?.docked) { setArtifactRoute(null); return }
+    if (back) {
+      setArtifactRoute(null); setExpanded(false)
+      if (artifact.source !== 'inspector') { setInspectorMode('assets'); setDockSelection(null) }
+    } else closeInspector()
+    requestAnimationFrame(() => {
+      const frame = frameRef.current
+      if (!frame || frame.inert || currentClient.current !== artifact.client
+        || latestSnapshotRef.current?.thread.id !== artifact.selection.bundle.mission.threadId
+        || document.querySelector('[role="dialog"], [role="alertdialog"]')) return
+      const { bundle, artifact: file } = artifact.selection
+      const target = back
+        ? Array.from(frame.querySelectorAll<HTMLElement>('.ln-asset-row')).find(row =>
+            row.dataset.missionId === bundle.mission.missionId && row.dataset.artifactId === file.artifactId)
+          ?? frame.querySelector<HTMLElement>('.ln-dock-tabs [aria-selected="true"]')
+        : artifact.opener?.isConnected ? artifact.opener : frame.querySelector<HTMLElement>('.ln-chat-work-toggle')
+      target?.focus({ preventScroll: !back })
+    })
+  }
   const activeAgent = data.agents.find(agent => agent.agentId === (active?.agentId || data.snapshot?.thread.defaultLeadAgentId)) ?? null
+  const quickAskActiveMembers = data.snapshot?.thread.id === active?.threadId
+    ? data.snapshot?.members.filter(member => member.membershipStatus === 'active') ?? []
+    : []
+  const quickAskSingleAgentId = active?.threadId && quickAskActiveMembers.length === 1
+    && quickAskActiveMembers[0]?.agentId === activeAgent?.agentId ? activeAgent?.agentId ?? null : null
+  const settingsAgent = quickAskSingleAgentId
+    ? runtimeAgents.find(row => row.agentId === quickAskSingleAgentId && !row.removedAt && row.presence !== 'removed') : undefined
+  const quickAskContextRef = useRef({ client: environment.client, threadId: quickAskSingleAgentId ? active?.threadId ?? null : null, agentId: quickAskSingleAgentId })
+  quickAskContextRef.current = { client: environment.client, threadId: quickAskSingleAgentId ? active?.threadId ?? null : null, agentId: quickAskSingleAgentId }
   // 群里叠成员头像用的是「已经读过的」成员名单：挂一行不发请求（Mikka CachedGroupAvatar，
   // `components/nav/group-avatar.tsx:44-47`）。没读过的群仍退回标题首字母。
   const [groupRosters, setGroupRosters] = useState<Record<string, readonly string[]>>({})
@@ -505,6 +710,20 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
   const draftKey = data.selectedId || 'new'
   const draft: Draft = composer.drafts.get(draftKey) ?? { text: '', files: [] }
   const composerError = composer.errors.get(draftKey)
+  const recoverBlocked = Boolean(composerError?.recovery && (() => {
+    const recovery = composerError.recovery!
+    const empty = !draft.text.trim() && draft.files.length === 0 && !draft.quote
+    const pureCurrent = draft.files.length === 0 && !draft.quote
+    const pureOriginal = recovery.files.length === 0 && !recovery.quote && !recovery.recipients && !recovery.steerTargets?.length
+    return !empty && !(pureCurrent && pureOriginal)
+  })())
+  const latestSnapshotRef = useRef<ThreadSnapshot | null>(data.snapshot)
+  latestSnapshotRef.current = data.snapshot
+  const visibleOutgoing = useMemo(() => visibleOutgoingForItem(outgoing, active, data.snapshot), [outgoing, active, data.snapshot])
+  const pendingConfirmationIds = useMemo(() => unconfirmedInFlightIds(outgoing, data.snapshot), [outgoing, data.snapshot])
+  // Only queued/sending rows are in flight; confirmed rows awaiting their snapshot
+  // echo stay visible but do not disable attachments, quotes or retries.
+  const sending = visibleOutgoing.some(entry => entry.status !== 'confirmed')
   const work = useMemo(() => flattenWork(data.bundles, piQuestions.questions), [data.bundles, piQuestions.questions])
   // 顶栏「等待你」计数走注意力预算（attention.ts）：只数预算内、真正需要你处理
   // 的条目——已交回结论待验收的工作、等回答的提问，以及当前会话待确认的授权
@@ -515,12 +734,23 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
     ...attentionFactsFromWork(work),
     ...attentionFactsFromApprovals(data.snapshot?.approvals ?? [], data.snapshot?.thread.id ?? null, active?.missionId ?? data.snapshot?.thread.missionId ?? null)
   ]).count
-  const report = (error: unknown) => setNotice(error instanceof Error ? error.message : String(error))
+  const report = useCallback((error: unknown) => setNotice(error instanceof Error ? error.message : String(error)), [])
+  const { refresh } = data
+  const onCapabilitiesChanged = useCallback(() => {
+    // A settings save may refresh capabilities underneath an open archive. Keep its reader mounted.
+    if (!readerDocked) setCapabilityEpoch(value => value + 1)
+    void refresh().catch(report)
+  }, [refresh, report, readerDocked])
   // Leaving the settings page goes through its unsaved-changes guard (SettingsPage `guardSettingsLeave`).
   const settingsLeaveGuard = useRef<SettingsLeaveGuard | null>(null)
   const registerSettingsLeave = useRef((guard: SettingsLeaveGuard | null) => { settingsLeaveGuard.current = guard }).current
   const leaveSettings: SettingsLeaveGuard = (action, keep) => { const guard = settingsSection ? settingsLeaveGuard.current : null; if (guard) guard(action, keep); else action() }
-  const select = (item: ConversationItem, remember = true, taskId: string | null = null) => leaveSettings(() => { void selectNow(item, remember, taskId) })
+  const closeSettings = () => leaveSettings(() => setSettingsSection(null))
+  // Ordinary thread navigation returns to chat. Explicit work-result navigation uses selectNow directly.
+  const select = (item: ConversationItem, remember = true, taskId: string | null = null) => leaveSettings(() => {
+    closeInspector()
+    void selectNow(item, remember, taskId)
+  })
   const selectNow = async (item: ConversationItem, remember: boolean, taskId: string | null) => {
     setSettingsSection(null)
     setCanvasOpen(false)
@@ -530,7 +760,7 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
       selectionHistory.current = [...selectionHistory.current.slice(0, historyIndex.current + 1), item]
       historyIndex.current = selectionHistory.current.length - 1; updateHistory(value => value + 1)
     }
-    if (window.innerWidth <= 800) setSidebarOpen(false)
+    setMobileList(false)
     try { await data.select(item) } catch (error) { report(error) }
   }
   // Selecting any conversation is a page change: automation and inspector drafts ask first, then the settings guard runs.
@@ -543,6 +773,7 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
     if (conversation) { openItem(conversation, true, taskId); return }
     leaveSettings(() => leaveAutomations(() => safeInspectorAction(() => {
       setSettingsSection(null); setAutomationsOpen(false); setAutomationDirty(false); setCapabilityDirty(false); setCanvasOpen(false)
+      closeInspector(); setMobileList(false)
       setDockSelection({ threadId, taskId })
       void data.openConversation(threadId).catch(report)
     })))
@@ -554,7 +785,7 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
       setAutomationsOpen(false); setAutomationDirty(false); setCapabilityDirty(false); setCanvasOpen(false)
       setMembersThreadId(item.threadId!)
       if (item.threadId !== data.snapshot?.thread.id) select(item)
-      else if (window.innerWidth <= 800) setSidebarOpen(false)
+      else setMobileList(false)
     }))
   }
   const showMembers = () => { if (active?.threadId) setMembersThreadId(active.threadId) }
@@ -579,7 +810,6 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
   const deleteConversation = async (threadId: string, expectedVersion: number) => {
     await data.deleteThread(threadId, expectedVersion)
     setDockSelection(previous => previous?.threadId === threadId ? null : previous)
-    updateComposer({ type: 'dismiss', key: threadId })
     // 前进、后退不能重新打开已删对话。
     const history = selectionHistory.current
     historyIndex.current -= history.slice(0, historyIndex.current + 1).filter(item => item.threadId === threadId).length
@@ -635,22 +865,153 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
   }
   useEffect(() => { hydrateDraft(draftKey) }, [draftKey, environment.client])
   const patchDraft = (patch: Partial<Draft>) => updateComposer({ type: 'edit', key: draftKey, patch })
-  const submit = async (key: string, submitted: Draft, recipients?: SendRecipients, consume = true) => {
-    if (composerRef.current.pending) return false
-    updateComposer({ type: 'submit', key, draft: submitted, consume })
+  const sendQueues = useRef(new Map<string, SendQueue>())
+  const localSendId = useRef(0)
+  useEffect(() => {
+    const snapshot = data.snapshot
+    if (!snapshot || !outgoingRef.current.length) return
+    const ids = new Set(snapshot.messages.map(message => message.id))
+    updateOutgoing(reconcileOutgoing(outgoingRef.current, snapshot.thread.id, ids))
+  }, [data.snapshot])
+
+  const failRecovery = (entry: OutgoingSend, commandId?: string): FailedOriginal | undefined => entry.consume
+    ? { ...entry.draft, ...(entry.recipients ? { recipients: entry.recipients } : {}),
+        ...(entry.steerTargets?.length ? { steerTargets: entry.steerTargets } : {}),
+        ...(commandId ? { commandId } : {}) } : undefined
+
+  const stopQueuedSend = (entry: OutgoingSend, queue: SendQueue): void => {
+    updateOutgoing(removeOutgoing(outgoingRef.current, entry.localId))
+    const key = entry.threadId ?? queue.threadId ?? entry.originKey
+    const base = failRecovery(entry)
+    const recovery = base ? { ...base, distinctAttempt: true } : undefined
+    updateComposer({ type: 'fail', key, failure: { message: t('前一条消息未成功发送，本条未发送。请先处理前一条消息。'), diagnostic: null }, ...(recovery ? { recovery } : {}) })
+  }
+
+  const executeSend = async (
+    entry: OutgoingSend, queue: SendQueue, queuedBehind: boolean, distinct: boolean,
+    consumeRecovery?: { original: FailedOriginal }
+  ): Promise<boolean> => {
     try {
-      await data.send(withQuote(submitted.text, submitted.quote), submitted.files, recipients, threadId => {
-        hydrateDraft(threadId)
-        updateComposer({ type: 'created', threadId })
-      })
-      updateComposer({ type: 'resolve' })
+      const result = await data.send(
+        withQuote(entry.draft.text, entry.draft.quote ?? null),
+        entry.draft.files,
+        entry.recipients,
+        createdThreadId => {
+          queue.threadId = createdThreadId
+          const threadKey = `thread:${createdThreadId}`
+          if (sendQueues.current.get(threadKey) !== queue) {
+            sendQueues.current.set(threadKey, queue)
+            queue.keys.add(threadKey)
+          }
+          updateOutgoing(bindOutgoingThread(outgoingRef.current, entry.originKey, createdThreadId))
+          updateComposer({ type: 'adopt', threadId: createdThreadId, from: entry.originKey })
+        },
+        {
+          itemId: entry.itemId,
+          threadId: entry.threadId ?? queue.threadId,
+          agentId: entry.agentId,
+          freshSteer: queuedBehind,
+          distinctAttempt: distinct,
+          freshDraft: true,
+          steerTargets: entry.steerTargets,
+          onPrepared: snapshot => {
+            const ids = snapshot ? snapshot.messages.map(message => message.id) : []
+            updateOutgoing(startOutgoing(outgoingRef.current, entry.localId, ids))
+          }
+        }
+      )
+      if (result.threadMessageId) {
+        let next = confirmOutgoing(outgoingRef.current, entry.localId, result.threadMessageId)
+        // Echo may already be in the snapshot before the receipt: close this row by
+        // exact id immediately so a later snapshot missing the id cannot revive it.
+        const latest = latestSnapshotRef.current
+        if (latest && latest.thread.id === result.threadId) {
+          next = reconcileOutgoing(next, result.threadId, new Set(latest.messages.map(message => message.id)))
+        }
+        updateOutgoing(next)
+      } else updateOutgoing(removeOutgoing(outgoingRef.current, entry.localId))
+      if (consumeRecovery) updateComposer({ type: 'consume-recovery', key: result.threadId, original: consumeRecovery.original })
       return true
     } catch (error) {
-      updateComposer({ type: 'reject', failure: sendFailure(error) })
+      updateOutgoing(removeOutgoing(outgoingRef.current, entry.localId))
+      const key = entry.threadId ?? queue.threadId ?? entry.originKey
+      const commandId = typeof (error as { commandId?: unknown })?.commandId === 'string' ? (error as { commandId: string }).commandId : undefined
+      const recovery = failRecovery(entry, commandId)
+      updateComposer({ type: 'fail', key, failure: sendFailure(error), ...(recovery ? { recovery } : {}) })
       return false
     }
   }
-  const send = (recipients?: SendRecipients) => { void submit(draftKey, draft, recipients) }
+
+  // Runs synchronously up to enqueue so a double Enter/click cannot consume the draft
+  // twice; the returned promise reports the real receipt outcome to callers that await it.
+  const submit = async (key: string, submitted: Draft, recipients?: SendRecipients, consume = true, options?: { distinctAttempt?: boolean; explicitRetry?: boolean; steerTargets?: readonly SteerTarget[]; consumeRecovery?: { original: FailedOriginal } }): Promise<boolean> => {
+    // A stale render or a second Enter/click must not consume the same draft twice.
+    // Object identity also keeps two identical texts as two distinct sends.
+    if (consume && composerRef.current.drafts.get(key) !== submitted) return false
+    if (!submitted.text.trim() && submitted.files.length === 0) return false
+    const item = data.conversations.find(entry => entry.id === key) ?? (active?.id === key ? active : null)
+    if (!consume && hasInFlightOutgoing(outgoingRef.current, item, latestSnapshotRef.current)) return false
+    const threadId = item?.threadId ?? null
+    const targetKey = threadId ? `thread:${threadId}` : `item:${item?.id ?? key}`
+    const hasAddressing = Boolean(recipients && (recipients.memberAgentIds !== undefined || recipients.allMembers !== undefined || recipients.mentions !== undefined))
+    const plainText = !hasAddressing && submitted.files.length === 0 && !submitted.quote
+    let queue = sendQueues.current.get(targetKey)
+    // Complex sends (attachments/quotes/mentions/groups) keep the single-send contract;
+    // only plain single-chat text may queue behind an earlier send.
+    if (!plainText && ((queue?.count ?? 0) > 0 || hasInFlightOutgoing(outgoingRef.current, item, latestSnapshotRef.current))) return false
+    if (!queue) {
+      queue = createSendQueue(threadId)
+      sendQueues.current.set(targetKey, queue)
+    }
+    const activeQueue: SendQueue = queue
+    activeQueue.keys.add(targetKey)
+    if (activeQueue.threadId) {
+      const threadKey = `thread:${activeQueue.threadId}`
+      if (sendQueues.current.get(threadKey) !== activeQueue) {
+        sendQueues.current.set(threadKey, activeQueue)
+        activeQueue.keys.add(threadKey)
+      }
+    }
+    const queuedBehind = activeQueue.count > 0 || hasVisibleOutgoing(outgoingRef.current, item, latestSnapshotRef.current)
+    // Ordinary editor sends are new intent even when the body repeats an earlier
+    // unknown command; only explicit user retries may reuse that commandId.
+    const distinct = options?.distinctAttempt === true || options?.explicitRetry !== true
+    const baseRecipients: SendRecipients | undefined = hasAddressing ? {
+      ...(recipients?.memberAgentIds !== undefined ? { memberAgentIds: recipients.memberAgentIds } : {}),
+      ...(recipients?.allMembers !== undefined ? { allMembers: recipients.allMembers } : {}),
+      ...(recipients?.mentions !== undefined ? { mentions: recipients.mentions } : {})
+    } : undefined
+    const recipientTargets = (recipients as { steerTargets?: unknown } | undefined)?.steerTargets
+    const capturedSteerTargets = options?.steerTargets
+      ?? (Array.isArray(recipientTargets) ? recipientTargets as readonly SteerTarget[] : undefined)
+    const entry: OutgoingSend = {
+      localId: `out-${++localSendId.current}`,
+      originKey: key,
+      itemId: item?.id ?? null,
+      threadId,
+      agentId: baseRecipients?.memberAgentIds?.[0] ?? item?.agentId ?? (data.snapshot?.thread.id === threadId ? data.snapshot.thread.defaultLeadAgentId : null) ?? null,
+      draft: { text: submitted.text, files: [...submitted.files], quote: submitted.quote ?? null },
+      recipients: baseRecipients,
+      steerTargets: capturedSteerTargets,
+      consume,
+      status: 'queued',
+      threadMessageId: null,
+      baselineIds: [],
+      createdAt: new Date().toISOString()
+    }
+    if (consume) updateComposer({ type: 'edit', key, patch: { text: '', files: [], quote: null } })
+    updateComposer({ type: 'clear-error', key })
+    updateOutgoing(addOutgoing(outgoingRef.current, entry))
+    return enqueueSendQueue(activeQueue, () => executeSend(entry, activeQueue, queuedBehind, distinct, options?.consumeRecovery), {
+      onStopped: () => stopQueuedSend(entry, activeQueue),
+      onIdle: () => {
+        for (const queueKey of activeQueue.keys) {
+          if (sendQueues.current.get(queueKey) === activeQueue) sendQueues.current.delete(queueKey)
+        }
+      }
+    })
+  }
+  const send = (recipients?: SendRecipients, explicitRetry = false) => { void submit(draftKey, draft, recipients, true, { explicitRetry }) }
   /** 失败块里的「重试」：把上一条用户消息再发一次（Mikka 失败块同样是重新发起这一轮，不是只换个按钮）。
    *  输入框里的草稿不属于这次重试，因此不清空。 */
   /** 重试的收件人从**当前**这条正文与**当前**成员名册重算：不带跨线程 ref，刷新/切会话都不会拿别的群收件人。 */
@@ -663,21 +1024,109 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
     return roster.length > 1 ? composerRecipients(body, roster) : undefined
   }
   const retryLastRun = () => {
-    if (sending) return
+    if (sending || hasInFlightOutgoing(outgoingRef.current, active, latestSnapshotRef.current)) return
     const last = data.snapshot?.messages.filter(message => (message.authorType === 'user' || message.authorType === 'external_principal') && !message.withdrawn).at(-1)
     if (!last?.body.trim()) return
     const notice = '【重试】先检查已有成果，不重复外部操作。'
     const text = last.body.startsWith(notice) ? last.body : `${notice}\n\n${last.body}`
-    void submit(draftKey, { text, files: [] }, retryRecipients(last.body), false)
+    void submit(draftKey, { text, files: [] }, retryRecipients(last.body), false, { explicitRetry: true })
   }
   // An OpenUI card's button continues the conversation with its own words instead of the composer's draft.
   const sendPrompt = async (text: string) => {
     if (!text.trim()) return false
     return submit(draftKey, { text, files: [] }, undefined, false)
   }
+  const retryingFailed = useRef(new Set<string>())
+  const retryFailed = (key: string) => {
+    if (retryingFailed.current.has(key)) return
+    const failure = composerRef.current.errors.get(key)
+    const failed = failure?.recovery ?? failure?.recoveries?.[0]
+    if (!failed) return
+    retryingFailed.current.add(key)
+    void submit(key, { text: failed.text, files: failed.files, quote: failed.quote ?? null }, failed.recipients, false, {
+      explicitRetry: true,
+      distinctAttempt: failed.distinctAttempt === true,
+      steerTargets: failed.steerTargets,
+      consumeRecovery: { original: failed }
+    }).finally(() => { retryingFailed.current.delete(key) })
+  }
+  const setQuickAskDraft = (agentId: string, text: string) => {
+    setQuickAskDrafts(current => writeQuickAskDraft(current, agentId, text))
+  }
+  const handoffQuickAsk = async (
+    input: { agentId: string; text: string; files?: readonly File[] },
+    options: { clearQuickAskDraft?: boolean; context?: { client: BusinessEnvironment['client']; threadId?: string | null; agentId: string } } = {}
+  ) => {
+    if (handoffOwner.current !== quickAskHandoff || quickAskHandoff.busy) return
+    const client = options.context?.client ?? environment.client
+    const expectedThreadId = options.context?.threadId ?? null
+    const expectedAgentId = options.context?.agentId ?? input.agentId
+    const files = input.files ? [...input.files] : []
+    const fromQuickAsk = !options.context
+    setQuickAskBusy(true)
+    setQuickAskError(null)
+    try {
+      const result = await quickAskHandoff.handoff(input, quickAskAgents(data.agents), {
+        createThread: agentId => createThreadForAgent(client, agentId),
+        fillDraft: (threadId, text, attachedFiles) => {
+          // Only the brand-new thread's key receives the handoff draft and its
+          // confirmed files. The current thread's draft/files/quote are untouched.
+          updateComposer({ type: 'edit', key: threadId, patch: attachedFiles?.length ? { text, files: [...attachedFiles] } : { text } })
+        },
+        clearDraft: (agentId, expectedText) => {
+          setQuickAskDrafts(current => clearQuickAskDraft(current, agentId, expectedText))
+        },
+        openConversation: threadId => openCreatedConversation(threadId)
+      }, {
+        clearQuickAskDraft: options.clearQuickAskDraft !== false,
+        scopeKey: client,
+        isCurrent: () => {
+          const current = quickAskContextRef.current
+          if (current.client !== client) return false
+          if (expectedThreadId && (current.threadId !== expectedThreadId || current.agentId !== expectedAgentId)) return false
+          return true
+        }
+      })
+      if (handoffOwner.current !== quickAskHandoff) return
+      if (result.status === 'done') {
+        setQuickAskOpen(false)
+        return
+      }
+      if (result.status === 'stale' || result.status === 'busy') return
+      if (result.status === 'invalid') {
+        setNotice(result.message)
+        if (fromQuickAsk) setQuickAskError(result.message)
+        return
+      }
+      if (result.status === 'create-failed') {
+        if (fromQuickAsk) setQuickAskError(result.message)
+        else setNotice(result.message)
+        return
+      }
+      if (fromQuickAsk) setQuickAskOpen(false)
+      setNotice(result.message)
+      void Promise.resolve().then(() => data.refresh?.()).catch(() => undefined)
+    } catch {
+      if (handoffOwner.current !== quickAskHandoff) return
+      const message = t('会话创建结果暂时不可用，请重试。')
+      setNotice(message)
+      if (fromQuickAsk) setQuickAskError(message)
+    } finally {
+      if (handoffOwner.current === quickAskHandoff) setQuickAskBusy(false)
+    }
+  }
+  const startNewTaskFromDraft = (text: string) => {
+    if (!text.trim()) return
+    const context = quickAskContextRef.current
+    if (!context.threadId || !context.agentId) return
+    void handoffQuickAsk({ agentId: context.agentId, text }, {
+      clearQuickAskDraft: false,
+      context: { client: context.client, threadId: context.threadId, agentId: context.agentId }
+    })
+  }
   const openWork = (mode: InspectorMode = 'work', item?: WorkItem) => leaveSettings(() => safeInspectorAction(() => { setSettingsSection(null)
     leaveAutomations(() => {
-      setAutomationsOpen(false); setCanvasOpen(false); setCapabilityDirty(false); setRightDetail(null); setInspectorMode(mode); setInspectorOpen(true); setExpanded(false)
+      setAutomationsOpen(false); setCanvasOpen(false); setMobileList(false); setCapabilityDirty(false); setArtifactRoute(null); setRightDetail(null); setInspectorMode(mode); setInspectorOpen(true); setExpanded(false)
       if (!item) return
       const conversation = data.conversations.find(row => row.threadId === item.mission.threadId)
       if (conversation) void selectNow(conversation, true, item.task.taskId)
@@ -688,20 +1137,130 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
     })
   }))
 
+  // Quick ask only opens from a clean workspace surface: never over unsaved
+  // settings/capability edits or another dialog, and never while IME is composing.
+  const quickAskUnavailable = Boolean(modal !== null || newRoom || studioOpen || libraryOpen || membersThreadId !== null
+    || boardOpen || pendingOpen || runSurfaceOpen || threadAction !== null || artifact !== null
+    || pendingInspectorAction !== null || pendingAutomationLeave !== null || settingsSection !== null
+    || automationsOpen || capabilityDirty)
+  const openQuickAsk = (opener?: HTMLElement | null): boolean => {
+    if (quickAskOpen || quickAskUnavailable) return false
+    if (typeof document !== 'undefined' && Array.from(document.querySelectorAll('[data-slot="dialog"], [role="dialog"], [role="alertdialog"]')).some(dialog => dialog.getAttribute('data-state') !== 'closed')) return false
+    quickAskOpener.current = opener ?? (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement ? document.activeElement : null)
+    setQuickAskError(null)
+    setQuickAskOpen(true)
+    return true
+  }
+  const quickAskActionRef = useRef({ open: quickAskOpen, openQuickAsk })
+  quickAskActionRef.current = { open: quickAskOpen, openQuickAsk }
+  const quickAskShortcutBridge = environment.desktop?.quickAskShortcut
+  const quickAskFloatBridge = environment.desktop?.quickAskFloat
+  const quickAskShortcutEpoch = useRef(0)
+  const quickAskSystemBusyRef = useRef(false)
+  useEffect(() => {
+    const bridge = quickAskShortcutBridge
+    const floatBridge = quickAskFloatBridge
+    setQuickAskSystemShortcut({ supported: false, enabled: false, busy: false, refusal: null })
+    setQuickAskFloat({ supported: false, enabled: false, busy: false, refusal: null })
+    if (!bridge) return
+    const epoch = ++quickAskShortcutEpoch.current
+    // One subscription wakes the existing dialog when either opt-in is live.
+    const unsubscribe = bridge.onRequested(() => {
+      if (epoch === quickAskShortcutEpoch.current && (quickAskSystemEnabledRef.current || quickAskFloatEnabledRef.current)) quickAskActionRef.current.openQuickAsk()
+    })
+    void bridge.get().then(state => {
+      if (epoch !== quickAskShortcutEpoch.current || quickAskSystemBusyRef.current) return
+      quickAskSystemEnabledRef.current = state.enabled
+      setQuickAskSystemShortcut({ supported: state.supported, enabled: state.enabled, busy: false, refusal: state.reason ?? null })
+    }).catch(() => undefined)
+    if (floatBridge) {
+      void floatBridge.get().then(state => {
+        if (epoch !== quickAskShortcutEpoch.current || quickAskFloatBusyRef.current) return
+        const enabled = state.supported && state.enabled
+        quickAskFloatEnabledRef.current = enabled
+        setQuickAskFloat({ supported: state.supported, enabled, busy: false, refusal: null })
+      }).catch(() => undefined)
+    }
+    return () => {
+      quickAskShortcutEpoch.current++
+      unsubscribe()
+      if (quickAskSystemEnabledRef.current || quickAskSystemBusyRef.current) void bridge.setEnabled(false).catch(() => undefined)
+      quickAskSystemEnabledRef.current = false
+      quickAskSystemBusyRef.current = false
+      if (floatBridge && (quickAskFloatEnabledRef.current || quickAskFloatBusyRef.current)) void floatBridge.setEnabled(false).catch(() => undefined)
+      quickAskFloatEnabledRef.current = false
+      quickAskFloatBusyRef.current = false
+    }
+  }, [quickAskShortcutBridge, quickAskFloatBridge, environment.client])
+  const setQuickAskSystemEnabled = async (enabled: boolean) => {
+    const bridge = quickAskShortcutBridge
+    if (!bridge || quickAskSystemBusyRef.current) return
+    const epoch = quickAskShortcutEpoch.current
+    quickAskSystemBusyRef.current = true
+    setQuickAskSystemShortcut(current => ({ ...current, busy: true, refusal: null }))
+    try {
+      const state = await bridge.setEnabled(enabled)
+      if (epoch !== quickAskShortcutEpoch.current) return
+      quickAskSystemEnabledRef.current = state.enabled
+      setQuickAskSystemShortcut({ supported: state.supported, enabled: state.enabled, busy: false, refusal: state.reason ?? null })
+    } catch {
+      if (epoch !== quickAskShortcutEpoch.current) return
+      quickAskSystemEnabledRef.current = false
+      setQuickAskSystemShortcut(current => ({ ...current, enabled: false, busy: false, refusal: 'rejected' }))
+    } finally {
+      if (epoch === quickAskShortcutEpoch.current) quickAskSystemBusyRef.current = false
+    }
+  }
+  const setQuickAskFloatEnabled = async (enabled: boolean) => {
+    const bridge = quickAskFloatBridge
+    if (!bridge || quickAskFloatBusyRef.current || !quickAskFloat.supported) return
+    const epoch = quickAskShortcutEpoch.current
+    quickAskFloatBusyRef.current = true
+    setQuickAskFloat(current => ({ ...current, busy: true, refusal: null }))
+    try {
+      const state = await bridge.setEnabled(enabled)
+      if (epoch !== quickAskShortcutEpoch.current) return
+      const active = state.supported && state.enabled
+      quickAskFloatEnabledRef.current = active
+      setQuickAskFloat({ supported: state.supported, enabled: active, busy: false, refusal: active === enabled ? null : 'rejected' })
+    } catch {
+      if (epoch !== quickAskShortcutEpoch.current) return
+      quickAskFloatEnabledRef.current = false
+      setQuickAskFloat(current => ({ ...current, enabled: false, busy: false, refusal: 'rejected' }))
+    } finally {
+      if (epoch === quickAskShortcutEpoch.current) quickAskFloatBusyRef.current = false
+    }
+  }
+  const closeQuickAsk = () => {
+    quickAskHandoff.invalidate()
+    setQuickAskOpen(false)
+    setQuickAskError(null)
+  }
   // The shortcut listener outlives any single render; read the live settings
   // entry so `Cmd/Ctrl+,` cannot reopen with a stale settings/draft closure.
   const openSettingsRef = useRef(openSettings)
   openSettingsRef.current = openSettings
   useEffect(() => {
     document.title = 'LOOM'
+    const platform = typeof navigator !== 'undefined' ? navigator.platform : ''
     const handler = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return
+      if (event.key.toLowerCase() === 'k' && event.shiftKey && (event.metaKey || event.ctrlKey) && !event.altKey) {
+        if (quickAskShortcutMatches(event, platform) && quickAskActionRef.current.openQuickAsk()) event.preventDefault()
+        return
+      }
+      if (quickAskActionRef.current.open) return
+      if (document.querySelector('[role="dialog"]:not(.ln-settings-surface):not([data-state="closed"]), [role="alertdialog"]:not([data-state="closed"])')) return
+      if (settingsSurface.current && (event.metaKey || event.ctrlKey) && [',', 'b'].includes(event.key.toLowerCase())) {
+        event.preventDefault(); return
+      }
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); setQuery(''); setModal('search') }
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'b') { event.preventDefault(); setSidebarOpen(value => !value) }
       if ((event.metaKey || event.ctrlKey) && event.key === ',') { event.preventDefault(); openSettingsRef.current() }
     }
     window.addEventListener('keydown', handler)
     return () => window.removeEventListener('keydown', handler)
-  }, [])
+  }, [setSidebarOpen])
   useEffect(() => { sessionStorage.setItem('loom.native.theme', theme) }, [theme])
   useEffect(() => { try { sessionStorage.setItem('loom.workspace.panel', panelFor(inspectorMode, tab)) } catch { /* View remains usable without storage. */ } }, [inspectorMode, tab])
   const openAttachment = async (messageId: string, attachmentId: string) => {
@@ -797,15 +1356,18 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
     // Re-read the work bundle: the Lead may have written a plan without changing the Mission shell.
     void data.refresh().catch(report)
   }
+  const openThreads = (createIfEmpty = false) => leaveSettings(() => leaveAutomations(() => safeInspectorAction(() => {
+    setSettingsSection(null); setAutomationsOpen(false); setAutomationDirty(false); setCanvasOpen(false)
+    closeInspector(); setSidebarOpen(true)
+    if (createIfEmpty && !active) beginConversation()
+  })))
   const openDestination = (destination: WorkspaceDestination) => {
     if (destination.kind === 'settings') {
       if (destination.id !== settingsSection) leaveSettings(() => openSettings(destination.id))
       return
     }
     switch (destination.id) {
-      case 'threads': return leaveSettings(() => leaveAutomations(() => safeInspectorAction(() => {
-        setSettingsSection(null); setAutomationsOpen(false); setCanvasOpen(false); setExpanded(false); setSidebarOpen(true)
-      })))
+      case 'threads': return openThreads()
       case 'automations': return openAutomations()
       case 'canvas': return openCanvas()
       case 'work': return openWork()
@@ -817,57 +1379,168 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
   }
   const surfaceLoading = <span role="status" className="ln-loading">{t('正在加载…')}</span>
   const shortcutKey = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl'
+  const menuTrigger = useRef<HTMLButtonElement>(null)
+  const menuAction = useRef<(() => void) | null>(null)
+  const menuItem = (icon: IconName, label: string, action: () => void, { active = false, disabled = false, badge = 0 } = {}) =>
+    <DropdownMenu.Item asChild disabled={disabled} onSelect={() => { menuAction.current = action }}>
+      <button type="button" className={`ln-profile-menu-item${active ? ' is-active' : ''}`} data-icon={icon}
+        aria-label={label} aria-current={active ? 'page' : undefined} disabled={disabled}>
+        <Icon name={icon} size={16}/><span>{label}</span>{badge > 0 && <small aria-label={t('待发送 {0} 条', badge)}>{badge}</small>}
+      </button>
+    </DropdownMenu.Item>
+  const menuLabel = railLabel('主要页面', 'Main pages')
+  const canBack = historyIndex.current > 0
+  const canForward = historyIndex.current < selectionHistory.current.length - 1
+  const reader = artifact && currentArtifact && <Suspense fallback={surfaceLoading}>
+    <ArtifactView key={JSON.stringify([artifact.selection.bundle.mission.missionId, artifact.selection.artifact.artifactId,
+      artifact.selection.artifact.sha256, artifact.selection.candidate?.candidateId])}
+      theme={theme} fallbackFocus={artifact.opener} selection={currentArtifact.selection} contextAvailable={currentArtifact.contextAvailable}
+      focusQuote={currentArtifact.contextAvailable ? artifact.focusQuote : null}
+      dock={artifact.docked ? { expanded, onExpand: () => setExpanded(value => !value), onBack: () => closeArtifact(true),
+        returnOnEscape: artifact.source === 'inspector' } : undefined}
+      onQuote={quote => {
+        const threadId = artifact.selection.bundle.mission.threadId
+        hydrateDraft(threadId)
+        updateComposer({ type: 'edit', key: threadId, patch: { quote } })
+        // Keep the existing transcript and draft when quoting into the already visible chat.
+        const composer = artifact.docked && frameRef.current?.querySelector<HTMLTextAreaElement>('.ln-composer textarea')
+        if (composer) {
+          closeInspector()
+          requestAnimationFrame(() => {
+            if (composer.isConnected && currentClient.current === artifact.client && latestSnapshotRef.current?.thread.id === threadId) {
+              composer.focus({ preventScroll: true })
+            }
+          })
+        } else {
+          setArtifactRoute(null)
+          openConversationById(threadId)
+        }
+      }} onClose={() => closeArtifact()} onRefresh={data.refresh}/>
+  </Suspense>
+  const startNewTaskProps = { onStartNewTask: startNewTaskFromDraft }
+  const storage = settingsStorage()
   return <SharePortProvider port={environment.shares ?? null} theme={theme}><div className={`ln-app ${expanded && inspectorOpen ? 'ln-inspector-expanded' : ''}`} data-theme={theme} data-loom-frontend="native-v2">
     <BotBoard open={boardOpen} agents={data.agents} conversations={data.conversations} missions={data.missions} bundles={data.bundles} error={data.error} refresh={data.refresh} theme={theme} onClose={()=>setBoardOpen(false)} onCreate={()=>{setBoardOpen(false);manageAssistant(undefined,true)}} onDetails={row=>{setBoardOpen(false);manageAssistant(row.key,false)}} onOpen={card=>{
       // 协作面板只读：跳到工作项所在的群与任务；candidateId 只喂看板本地「已看」标记，不在这里写状态。
       setBoardOpen(false)
       if(card.threadId) openConversationById(card.threadId, card.taskId)
     }}/>
-    <PendingInbox open={pendingOpen} client={environment.client} threadIds={Array.from(new Set(data.conversations.flatMap(c=>c.threadId?[c.threadId]:[])))} theme={theme} onClose={()=>setPendingOpen(false)}/>
-    <header className="ln-topbar" aria-label="LOOM 窗口栏">
-      <div className="ln-window-left"><div className="ln-traffic-lights" aria-hidden="true"><i/><i/><i/></div><IconButton icon="left" label={t('后退')} disabled={historyIndex.current <= 0} onClick={() => navigate(-1)}/><IconButton icon="right" label={t('前进')} disabled={historyIndex.current >= selectionHistory.current.length - 1} onClick={() => navigate(1)}/></div>
+    <PendingInbox open={pendingOpen} client={environment.client} threadIds={Array.from(new Set(data.conversations.flatMap(c=>c.threadId?[c.threadId]:[])))} theme={theme} onClose={()=>setPendingOpen(false)}
+      onAccepted={(threadId, commandId) => updateComposer({ type: 'consume-command', threadId, commandId })}/>
+    <header className="ln-topbar" aria-label="LOOM 窗口栏" inert={Boolean(settingsSection)}>
+      <div className="ln-window-left">
+        <DropdownMenu.Root>
+          <DropdownMenu.Trigger asChild>
+            <button ref={menuTrigger} type="button" className="ln-icon-button" data-testid="workspace-menu-toggle" aria-label={menuLabel} title={menuLabel}>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+            </button>
+          </DropdownMenu.Trigger>
+          <DropdownMenu.Portal>
+            <div className="ln-portal" data-theme={theme}>
+              <DropdownMenu.Content className="ln-rail ln-profile-menu" aria-label={menuLabel} align="start" sideOffset={6} collisionPadding={8}
+                style={{ maxHeight: 'var(--radix-dropdown-menu-content-available-height)', overflowY: 'auto' }}
+                onCloseAutoFocus={event => {
+                  // Let Esc use Radix's default restoration. A dialog must capture the persistent opener, not a removed row.
+                  const action = menuAction.current
+                  if (!action) return
+                  menuAction.current = null
+                  event.preventDefault()
+                  menuTrigger.current?.focus({ preventScroll: true })
+                  action()
+                }}>
+                {menuItem('home', railLabel('对话','Threads'), () => openThreads(true), { active: !settingsSection && !automationsOpen && !canvasOpen })}
+                {menuItem('plus', t('新建助手'), beginAssistant)}
+                {menuItem('people', t('管理助手'), () => manageAssistant(activeAgent?.agentId))}
+                {menuItem('dashboard', t('协作面板'), () => setBoardOpen(true))}
+                {menuItem('branch', t('运行与成果'), openRunSurface)}
+                {menuItem('canvas', t('无限画布'), openCanvas, { active: canvasOpen })}
+                <RailBottom>
+                  {pendingCount > 0 && menuItem('inbox', t('待发送'), () => setPendingOpen(true), { badge: pendingCount })}
+                  {menuItem('files', railLabel('工作目录','Workspace folders'), () => leaveSettings(() => openSettings('workspace')), { active: settingsSection === 'workspace' })}
+                  {ownerAdminPort(environment.admin) && menuItem('lock', t('用户与权限'), () => leaveSettings(() => openSettings('users')), { active: settingsSection === 'users' })}
+                  {compact && menuItem('left', t('后退'), () => navigate(-1), { disabled: !canBack })}
+                  {compact && menuItem('right', t('前进'), () => navigate(1), { disabled: !canForward })}
+                </RailBottom>
+              </DropdownMenu.Content>
+            </div>
+          </DropdownMenu.Portal>
+        </DropdownMenu.Root>
+        {!compact && <><IconButton icon="left" label={t('后退')} disabled={!canBack} onClick={() => navigate(-1)}/><IconButton icon="right" label={t('前进')} disabled={!canForward} onClick={() => navigate(1)}/></>}
+      </div>
       <button type="button" className="ln-search-trigger" onClick={() => { setQuery(''); setModal('search') }}><Icon name="search" size={14}/><span>{t('搜索工作空间')}</span><kbd>{shortcutKey} K</kbd></button>
-      <div className="ln-window-actions"><button className="ln-top-work" type="button" title={t('等待你处理的工作')} aria-label={t('等待你处理的工作')} onClick={() => openWork()}><Icon name="chat" size={15}/>{attentionCount > 0 && <span>{attentionCount}</span>}</button></div>
+      <div className="ln-window-actions">
+      <UpdateRailBadge snapshot={shellUpdates.snapshot} onOpen={() => leaveSettings(() => openSettings('about'))}/>
+      <button type="button" className={`ln-icon-button ${quickAskOpen ? 'is-active' : ''}`} data-icon="sparkle" data-testid="quick-ask-trigger" aria-label={t('快问')} title={`${t('快问')} (${shortcutKey} Shift+K)`} aria-haspopup="dialog" aria-expanded={quickAskOpen} aria-keyshortcuts="Control+Shift+K Meta+Shift+K" disabled={quickAskUnavailable} onClick={event => { if (quickAskOpen) closeQuickAsk(); else openQuickAsk(event.currentTarget) }}><Icon name="sparkle"/></button>
+      <button className="ln-top-work" type="button" title={t('等待你处理的工作')} aria-label={t('等待你处理的工作')} onClick={() => openWork()}><Icon name="bell" size={16}/>{attentionCount > 0 && <span>{attentionCount}</span>}</button>
+      <ProfileMenu theme={theme} shortcutKey={shortcutKey} cloudUser={environment.cloudPeople?.current ?? null} onSettings={() => openSettings()} onHistory={() => setModal('history')}
+        onLogout={onLogout && (() => leaveSettings(() => leaveAutomations(() => safeInspectorAction(onLogout))))}/>
+      </div>
     </header>
-    <div className="ln-window-body"><nav className="ln-rail" aria-label="主要页面">
-      {/* rail 的 ＋ 只开「新建助手」；会话列表头的 ＋ 才是新建群聊。 */}
-      <IconButton icon="plus" label={t('新建')} onClick={beginAssistant}/>
-      <IconButton icon="home" label={railLabel('对话','Threads')} active={!studioOpen && !settingsSection && !automationsOpen && !canvasOpen} onClick={() => leaveSettings(() => { setSettingsSection(null); leaveAutomations(() => { setAutomationsOpen(false); setCanvasOpen(false); setExpanded(false); setSidebarOpen(true); if (!active) beginConversation() }) })}/>
-      <IconButton icon="people" label={t('管理助手')} active={studioOpen} onClick={() => manageAssistant(activeAgent?.agentId)}/>
-      <IconButton icon="dashboard" label={t('协作面板')} active={boardOpen} onClick={() => setBoardOpen(true)}/>
-      <IconButton icon="branch" label={t('运行与成果')} active={runSurfaceOpen} onClick={openRunSurface}/>
-      <IconButton icon="canvas" label={t('无限画布')} active={canvasOpen} onClick={openCanvas}/>
-      <IconButton icon="files" label={railLabel('工作目录','Workspace folders')} active={settingsSection === 'workspace'} onClick={() => leaveSettings(() => openSettings('workspace'))}/>
-      <RailBottom>{pendingCount>0&&<><IconButton icon="inbox" label={t('待发送')} active={pendingOpen} onClick={() => setPendingOpen(true)}/><small aria-label={t('待发送 {0} 条', pendingCount)}>{pendingCount}</small></>}{environment.admin && <IconButton icon="lock" label={t('用户与权限')} active={settingsSection === 'users'} onClick={() => leaveSettings(() => openSettings('users'))}/>}<UpdateRailBadge snapshot={shellUpdates.snapshot} onOpen={() => leaveSettings(() => openSettings('about'))}/><ProfileMenu theme={theme} shortcutKey={shortcutKey} cloudUser={environment.cloudPeople?.current ?? null} onSettings={() => openSettings()} onHistory={() => setModal('history')} onLogout={onLogout}/></RailBottom>
-    </nav>
-      <section ref={frameRef} className="ln-frame" aria-label={t('LOOM 工作空间')}>
-        {settingsSection ? <Suspense fallback={surfaceLoading}><SettingsPage section={settingsSection} onLeaveGuard={registerSettingsLeave} onSection={setSettingsSection} environment={environment} agents={data.agents} theme={theme} onTheme={setTheme} threadId={active?.threadId ?? undefined} onLogout={onLogout} onRefreshWorkspace={() => { void data.refresh().catch(report) }} onManageAssistants={() => manageAssistant(activeAgent?.agentId)} onStartWorkspace={root => { setSettingsSection(null); beginWorkIn(root) }} onChanged={onCapabilitiesChanged}/></Suspense>
-        : canvasOpen ? <Suspense fallback={surfaceLoading}><InfiniteCanvasWorkspace environment={environment} theme={theme}/></Suspense>
-        : <>{sidebarOpen && <Sidebar firstRunThreadId={data.firstRunThreadId} agents={data.agents} items={data.conversations} selectedId={data.selectedId} loading={data.loading} groupRosters={groupRosters} hidden={data.hidden} onRestoreHidden={threadId => { void data.setHidden(threadId, false) }} onSelect={openThread} onCreate={() => leaveAutomations(beginConversation)} onCollapse={() => setSidebarOpen(false)} onEditAssistant={manageAssistant}
+    <div className="ln-window-body">
+      <section ref={frameRef} className="ln-frame" data-sidebar-open={sidebarOpen && !canvasOpen} aria-label={t('LOOM 工作空间')} inert={Boolean(settingsSection)}>
+        {(workspaceStarted || !settingsSection) && (canvasOpen ? <Suspense fallback={surfaceLoading}><InfiniteCanvasWorkspace environment={environment} theme={theme}/></Suspense>
+        : <>{sidebarOpen && <Sidebar compactLayout={compact} firstRunThreadId={data.firstRunThreadId} agents={data.agents} items={data.conversations} selectedId={data.selectedId} loading={data.loading} groupRosters={groupRosters} hidden={data.hidden} onRestoreHidden={threadId => { void data.setHidden(threadId, false) }} onSelect={openThread} onCreate={() => leaveAutomations(beginConversation)} onCollapse={() => setSidebarOpen(false)} onEditAssistant={manageAssistant}
           theme={theme} onManageMembers={manageMembers} onReorder={data.reorderConversations}
           onRenameConversation={item => void prepareThreadAction('rename', item)}
           onHideConversation={item => void prepareThreadAction('hide', item)}
           onDeleteConversation={item => void prepareThreadAction('delete', item)}
           automationsOpen={automationsOpen} onOpenAutomations={openAutomations}/>}{sidebarOpen && <PanelResizeHandle side="sidebar" frame={frameRef} widths={panelWidths} sidebarOpen={sidebarOpen} inspectorOpen={inspectorOpen} onResize={resizePanel}/> }
-        {!automationsOpen && <SetupChecklist agents={data.agents} hasWorkspaceDefault={typeof localStorage !== 'undefined' && readWorkspaceDefault(localStorage) !== null} hasMcpConnection={hasMcpConnection} onOpenSettings={openSettings} onCreateAssistant={() => manageAssistant(undefined, true)}/>}
+        {!automationsOpen && <SetupChecklist agents={data.agents} hasWorkspaceDefault={storage !== null && readWorkspaceDefault(storage) !== null} hasMcpConnection={hasMcpConnection} onOpenSettings={openSettings} onCreateAssistant={() => manageAssistant(undefined, true)}/>}
         {automationsOpen ? <Suspense fallback={surfaceLoading}><AutomationWorkspace theme={theme} environment={environment} agents={data.agents} onDirtyChange={setAutomationDirty} onOpenThread={id => openConversationById(id)}/></Suspense> : <>
-        <ConversationView reviewExpanded={Boolean(inspectorOpen && detail && !detail.file)} onToggleReview={toggleReview} onBatchApprove={()=>void decidePending('approve')} onBatchReject={()=>void decidePending('reject')} onOpenDelivery={showDetail} client={environment.client} runtimeCatalog={runtimeCatalog?.client === environment.client ? runtimeCatalog.value : null} onModelCatalogRetry={() => setModelCatalogEpoch(value => value + 1)} onRuntimeSaved={onRuntimeSaved} onCapabilitiesChanged={onCapabilitiesChanged} firstRunThreadId={data.firstRunThreadId} item={active} agents={runtimeAgents} snapshot={data.snapshot} bundles={data.bundles} loading={data.loading} sending={sending} draft={draft.text} files={draft.files} quote={draft.quote ?? null} onRemoveQuote={() => patchDraft({ quote: null })} error={composerError?.message ?? piQuestions.error} errorDiagnostic={composerError?.diagnostic ?? null} questions={piQuestions.questions} onAnswerQuestion={piQuestions.answer} onDraft={text => patchDraft({ text })} onFiles={files => patchDraft({ files })} onSend={recipients => { void send(recipients) }} onPrompt={sendPrompt} onRetryRun={retryLastRun} onStopRun={run => { void stopRun(run) }} stoppingRunIds={stoppingRunIds} onConfigureRuntime={() => manageAssistant(activeAgent?.agentId)} onOpenRuntimeSetup={() => openSettings('runtime')} onProfile={() => manageAssistant(activeAgent?.agentId)} onWorkspaceManager={() => openSettings('workspace')} theme={theme} onEditAssistant={manageAssistant} onManageMembers={showMembers} onArtifact={setArtifact} onShowSidebar={() => setSidebarOpen(true)} sidebarHidden={!sidebarOpen} onShowWork={() => openWork()} inspectorHidden={!inspectorOpen} onAttachment={(messageId,attachmentId) => { void openAttachment(messageId,attachmentId) }} onPreviewAttachment={previewAttachment} approvalBusy={approvalBusy} onResolveApproval={(approvalId,optionId) => { void resolveApproval(approvalId,optionId) }} onOpenTaskCitation={openTaskCitation} computerAgents={environment.workbench?.computer.agents ?? null}/>
-        {inspectorOpen && <PanelResizeHandle side="inspector" frame={frameRef} widths={panelWidths} sidebarOpen={sidebarOpen} inspectorOpen={inspectorOpen} onResize={resizePanel}/>}
-        {inspectorOpen && <Inspector key={capabilityEpoch} detail={detail}
+        <ConversationView {...startNewTaskProps} reviewExpanded={Boolean(inspectorOpen && detail && !detail.file)} onToggleReview={toggleReview} onBatchApprove={()=>void decidePending('approve')} onBatchReject={()=>void decidePending('reject')} onOpenDelivery={showDetail} client={environment.client} runtimeCatalog={runtimeCatalog?.client === environment.client ? runtimeCatalog.value : null} onModelCatalogRetry={() => setModelCatalogEpoch(value => value + 1)} onRuntimeSaved={onRuntimeSaved} onCapabilitiesChanged={onCapabilitiesChanged} firstRunThreadId={data.firstRunThreadId} item={active} agents={runtimeAgents} snapshot={data.snapshot} bundles={data.bundles} loading={data.loading} sending={sending} draft={draft.text} files={draft.files} quote={draft.quote ?? null} onRemoveQuote={() => patchDraft({ quote: null })} error={composerError?.message ?? piQuestions.error} errorDiagnostic={composerError?.diagnostic ?? null} questions={piQuestions.questions} onAnswerQuestion={piQuestions.answer} onDraft={text => patchDraft({ text })} onFiles={files => patchDraft({ files })} outgoing={visibleOutgoing} pendingConfirmationIds={pendingConfirmationIds} errorRecovery={composerError?.recovery ?? null} onRecoverFailed={recoverBlocked ? undefined : () => updateComposer({ type: 'recover', key: draftKey })} onRetryFailed={() => retryFailed(draftKey)} onSend={(recipients, explicitRetry) => { void send(recipients, explicitRetry) }} onPrompt={sendPrompt} onRetryRun={retryLastRun} onStopRun={run => { void stopRun(run) }} stoppingRunIds={stoppingRunIds} onConfigureRuntime={() => manageAssistant(activeAgent?.agentId)} onOpenRuntimeSetup={() => openSettings('runtime')} onProfile={() => manageAssistant(activeAgent?.agentId)} onWorkspaceManager={() => openSettings('workspace')} theme={theme} onEditAssistant={manageAssistant} onManageMembers={showMembers} onArtifact={openArtifact}
+          onSourceQuote={(selection, value) => openArtifact(selection, 'chat', value)} onShowSidebar={() => setSidebarOpen(true)} sidebarHidden={!sidebarOpen} onShowWork={() => openWork()} inspectorHidden={!inspectorOpen} onAttachment={(messageId,attachmentId) => { void openAttachment(messageId,attachmentId) }} onPreviewAttachment={previewAttachment} approvalBusy={approvalBusy} onResolveApproval={(approvalId,optionId) => { void resolveApproval(approvalId,optionId) }} onOpenTaskCitation={openTaskCitation} computerAgents={environment.workbench?.computer.agents ?? null}/>
+        {showInspector && <PanelResizeHandle side="inspector" frame={frameRef} widths={panelWidths} sidebarOpen={sidebarOpen} inspectorOpen={inspectorOpen} onResize={resizePanel}/>}
+        {showInspector && <Inspector key={capabilityEpoch} detail={detail} reader={readerDocked ? reader : null}
           allowNodeModeChange={Boolean(selectedThreadId && data.snapshot?.members.filter(m => m.membershipStatus === 'active').length === 1 &&
             data.snapshot.members.some(m => m.membershipStatus === 'active' && m.agentId === activeAgent?.agentId))} approvals={approvals} approvalBusy={approvalBusy} onShowReview={()=>showDetail(null)}
           onResolve={resolveApproval} onBatch={decidePending} grants={grants} onGrant={roomGrants && !roomGrants.error ? addGrant : undefined}
-          onRevoke={revokeGrant} grantsError={roomGrants?.error} onReloadGrants={() => reloadGrants(v => v + 1)} onBack={()=>setRightDetail(null)} questions={piQuestions.questions} selectedTaskId={dockSelection?.threadId === (active?.threadId ?? null) ? dockSelection?.taskId ?? null : null} onTaskSelect={taskId => setDockSelection({ threadId: active?.threadId ?? null, taskId })} threadId={active?.threadId} conversationTitle={activeTitle} onCreateWork={beginWork} onConnectDevice={() => openSettings('devices')} workbench={environment.workbench} client={environment.client} theme={theme} onManageAssistant={manageAssistant} onCapabilityDirty={setCapabilityDirty} onLibrary={() => safeInspectorAction(() => { setCapabilityDirty(false); setLibraryOpen(true) })} agents={inspectorAgents} bundles={data.bundles} agent={activeAgent ? displayAgentCopy(activeAgent) : null} mode={inspectorMode} tab={tab} onTab={value => safeInspectorAction(() => { setTab(value); setCapabilityDirty(false) })} onMode={value => safeInspectorAction(() => { setInspectorMode(value); setCapabilityDirty(false) })} onClose={() => safeInspectorAction(() => { setRightDetail(null); setInspectorOpen(false); setExpanded(false); setCapabilityDirty(false) })} onExpand={() => setExpanded(value => !value)} expanded={expanded} onArtifact={setArtifact} loading={data.loading} onOpenConversation={threadId => openConversationById(threadId)}/>}</>}</>}</section>
+          onRevoke={revokeGrant} grantsError={roomGrants?.error} onReloadGrants={() => reloadGrants(v => v + 1)} onBack={()=>setRightDetail(null)} questions={piQuestions.questions} selectedTaskId={dockSelection?.threadId === (active?.threadId ?? null) ? dockSelection?.taskId ?? null : null} onTaskSelect={taskId => setDockSelection({ threadId: active?.threadId ?? null, taskId })} threadId={active?.threadId} conversationTitle={activeTitle} onCreateWork={beginWork} onConnectDevice={() => openSettings('devices')} workbench={environment.workbench} client={environment.client} theme={theme} onManageAssistant={manageAssistant} onCapabilityDirty={setCapabilityDirty} onLibrary={() => safeInspectorAction(() => { setCapabilityDirty(false); setLibraryOpen(true) })} agents={inspectorAgents} bundles={data.bundles} agent={activeAgent ? displayAgentCopy(activeAgent) : null} mode={inspectorMode} tab={tab} onTab={value => safeInspectorAction(() => { setTab(value); setCapabilityDirty(false) })} onMode={value => safeInspectorAction(() => { setInspectorMode(value); setCapabilityDirty(false) })} onClose={() => safeInspectorAction(closeInspector)} onExpand={() => setExpanded(value => !value)} expanded={expanded} onArtifact={selection => openArtifact(selection, 'inspector')} loading={data.loading} onOpenConversation={threadId => openConversationById(threadId)}/>}</>}</>)}
+      </section>
     </div>
+    {settingsSection && <Dialog.Root open onOpenChange={open => { if (!open) closeSettings() }}>
+      <Dialog.Overlay className="ln-settings-shade"/>
+      <Dialog.Content className="ln-settings-surface" aria-describedby={undefined} data-slot="dialog"
+        onOpenAutoFocus={event => {
+          event.preventDefault()
+          settingsSurface.current?.querySelector<HTMLElement>('[data-testid="settings-close"]')?.focus({ preventScroll: true })
+        }}
+        onEscapeKeyDown={event => {
+          if (event.isComposing || event.keyCode === 229) { event.preventDefault(); return }
+          const toggle = settingsSurface.current?.querySelector<HTMLButtonElement>('.ln-settings-toggle[aria-expanded="true"]')
+          if (toggle) {
+            event.preventDefault()
+            settingsSurface.current?.querySelector<HTMLButtonElement>('[data-settings-dismiss]')?.click()
+          }
+        }}
+        ref={settingsSurface} onCloseAutoFocus={event => {
+          event.preventDefault()
+          const opener = settingsOpener.current
+          settingsOpener.current = null
+          if (!document.querySelector('[role="dialog"]:not([data-state="closed"]), [role="alertdialog"]:not([data-state="closed"])')) {
+            const fallback = menuTrigger.current?.closest('header')?.querySelector<HTMLElement>('.ln-user-button')
+            ;(opener?.isConnected && opener !== document.body ? opener : fallback ?? menuTrigger.current)?.focus({ preventScroll: true })
+          }
+        }}>
+        <Dialog.Title className="ln-sr-only">{t('设置')}</Dialog.Title>
+        <Dialog.Close asChild><button type="button" className="ln-icon-button" data-testid="settings-close" aria-label={t('关闭设置')}><Icon name="close" size={17}/></button></Dialog.Close>
+        <Suspense fallback={surfaceLoading}>
+          <SettingsPage key={settingsPortKey(environment.client)} section={settingsSection} onLeaveGuard={registerSettingsLeave}
+            onSection={setSettingsSection} environment={environment} agents={runtimeAgents} theme={theme} onTheme={setTheme}
+            threadId={selectedThreadId ?? undefined} onLogout={onLogout} onRefreshWorkspace={() => { void data.refresh().catch(report) }}
+            modelAgent={settingsAgent} onRuntimeSaved={onRuntimeSaved} onManageAssistants={() => manageAssistant(activeAgent?.agentId)}
+            onStartWorkspace={root => { setSettingsSection(null); beginWorkIn(root) }} onChanged={onCapabilitiesChanged}/>
+        </Suspense>
+      </Dialog.Content>
+    </Dialog.Root>}
     {(notice || data.error) && <div className="ln-notice" role="alert"><span>{notice || data.error}</span><IconButton icon="refresh" label="重试读取" onClick={() => { setNotice(null); void data.refresh().catch(report) }}/><IconButton icon="close" label="关闭提示" onClick={() => setNotice(null)}/></div>}
-    {visitedPanels.studio&&<Suspense fallback={<span role="status" className="ln-loading">正在打开助手编辑…</span>}><AssistantStudio threadId={active?.threadId ?? undefined} onCreatedConversation={openCreatedConversation} catalogEpoch={capabilityEpoch} open={studioOpen} environment={environment} agents={runtimeAgents} onRuntimeSaved={onRuntimeSaved} initialAgentId={studioAgent} initialCreate={studioCreate} theme={theme} onClose={closeStudio} onRefresh={data.refresh} onLibrary={() => setLibraryOpen(true)} onCreateRoom={() => { setStudioOpen(false); setRoomMode('group'); setNewRoom(true) }}/></Suspense>}
-    {visitedPanels.room&&<Suspense fallback={<span role="status" className="ln-loading">正在打开新工作…</span>}><RoomDialog open={newRoom} initialMode={roomMode} initialWorkspace={roomInitialWorkspace} environment={environment} agents={data.agents} initialAgentId={activeAgent?.agentId} theme={theme} onClose={() => setNewRoom(false)} onCreated={openCreatedConversation}/></Suspense>}
+    {visitedPanels.studio&&<Suspense fallback={null}><AssistantStudio threadId={active?.threadId ?? undefined} onCreatedConversation={openCreatedConversation} catalogEpoch={capabilityEpoch} open={studioOpen} environment={environment} agents={runtimeAgents} onRuntimeSaved={onRuntimeSaved} initialAgentId={studioAgent} initialCreate={studioCreate} theme={theme} onClose={closeStudio} onRefresh={data.refresh} onLibrary={() => setLibraryOpen(true)} onCreateRoom={() => { setStudioOpen(false); setRoomMode('group'); setNewRoom(true) }}/></Suspense>}
+    {visitedPanels.room&&<Suspense fallback={null}><RoomDialog open={newRoom} initialMode={roomMode} initialWorkspace={roomInitialWorkspace} environment={environment} agents={data.agents} initialAgentId={activeAgent?.agentId} theme={theme} onClose={() => setNewRoom(false)} onCreated={openCreatedConversation}/></Suspense>}
     {visitedPanels.members && <Suspense fallback={null}><RoomMembersDialog open={membersOpen} environment={environment} agents={runtimeAgents}
       snapshot={data.snapshot} theme={theme} onClose={() => setMembersThreadId(null)} onRefresh={data.refresh}
       onEditAssistant={agentId => { setMembersThreadId(null); manageAssistant(agentId) }}
       onQuickCreateAssistant={() => { setMembersThreadId(null); manageAssistant(undefined, true) }}
       onDeleteRoom={deleteConversation}/></Suspense>}
-    {visitedPanels.library&&<Suspense fallback={<span role="status" className="ln-loading">正在打开能力库…</span>}><CapabilityLibrary open={libraryOpen} environment={environment} theme={theme} onClose={() => setLibraryOpen(false)} onChanged={onCapabilitiesChanged}/></Suspense>}
+    {visitedPanels.library&&<Suspense fallback={null}><CapabilityLibrary open={libraryOpen} environment={environment} theme={theme} onClose={() => setLibraryOpen(false)} onChanged={onCapabilitiesChanged}/></Suspense>}
     {pendingInspectorAction && <ConfirmDialog open theme={theme} danger title={t('改动还没保存')} cancelLabel={t('继续编辑')} confirmLabel={t('放弃修改并关闭')} onCancel={() => setPendingInspectorAction(null)}
       onConfirm={() => { setPendingInspectorAction(null); setCapabilityDirty(false); pendingInspectorAction() }}/>}
     {pendingAutomationLeave && <ConfirmDialog open theme={theme} danger title={t('改动还没保存')} cancelLabel={t('继续编辑')} confirmLabel={t('放弃修改并关闭')} onCancel={() => setPendingAutomationLeave(null)}
@@ -901,19 +1574,28 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
     <RunStatusDialog open={runSurfaceOpen} port={environment.client} bundle={selectedRunBundle} thread={data.snapshot} agents={data.agents} theme={theme}
       onRefreshWork={data.refresh}
       onClose={() => setRunSurfaceOpen(false)} onCreateWork={() => { setRunSurfaceOpen(false); beginWork() }}
-      onArtifact={selection => { setRunSurfaceOpen(false); setArtifact(selection) }}/>
-    {artifact && <Suspense fallback={surfaceLoading}><ArtifactView key={`${artifact.bundle.mission.missionId}:${artifact.artifact.artifactId}:${artifact.candidate?.candidateId ?? "none"}`} theme={theme} fallbackFocus={runSurfaceOpener.current} selection={currentArtifact?.selection ?? artifact} contextAvailable={currentArtifact?.contextAvailable ?? false} onQuote={quote => {
-      const threadId = artifact.bundle.mission.threadId
-      setArtifact(null)
-      hydrateDraft(threadId)
-      updateComposer({ type: 'edit', key: threadId, patch: { quote } })
-      openConversationById(threadId)
-    }} onClose={() => setArtifact(null)} onRefresh={data.refresh}/></Suspense>}
+      onArtifact={selection => { setRunSurfaceOpen(false); openArtifact(selection, 'run') }}/>
+    <QuickAsk open={quickAskOpen} theme={theme} agents={data.agents} initialAgentId={activeAgent?.agentId ?? null} connection={environment.client}
+      drafts={quickAskDrafts} onDraft={setQuickAskDraft} onClose={closeQuickAsk}
+      onSubmit={input => { void handoffQuickAsk(input) }} busy={quickAskBusy} error={quickAskError} returnFocus={quickAskOpener.current}
+      systemShortcut={quickAskShortcutBridge && quickAskSystemShortcut.supported ? {
+        enabled: quickAskSystemShortcut.enabled,
+        busy: quickAskSystemShortcut.busy,
+        refusal: quickAskSystemShortcut.refusal === 'unsupported' ? null : quickAskSystemShortcut.refusal,
+        onSetEnabled: enabled => { void setQuickAskSystemEnabled(enabled) }
+      } : undefined}
+      floatingEntry={quickAskShortcutBridge && quickAskFloatBridge && quickAskFloat.supported ? {
+        enabled: quickAskFloat.enabled,
+        busy: quickAskFloat.busy,
+        refusal: quickAskFloat.refusal,
+        onSetEnabled: enabled => { void setQuickAskFloatEnabled(enabled) }
+      } : undefined}/>
+    {!readerDocked && reader}
     <Dialog.Root open={modal !== null} onOpenChange={open => { if (!open) setModal(null) }}><Dialog.Portal><div className="ln-portal" data-theme={theme}><Dialog.Overlay className="ln-modal-backdrop ln-nested-backdrop"/><Dialog.Content className={`ln-dialog${modal === 'search' ? ' ln-search-dialog' : ''}`} aria-describedby={undefined}
       onOpenAutoFocus={event => { if (searchInput.current) { event.preventDefault(); searchInput.current.focus() } }}><header><Dialog.Title>{modal === 'search' ? t('搜索') : t('会话活动')}</Dialog.Title><Dialog.Close asChild><button type="button" className="ln-icon-button" aria-label={t('关闭')}><Icon name="close"/></button></Dialog.Close></header>
       {modal === 'search' && searchResults && <WorkspaceSearch inputRef={searchInput} results={searchResults} query={query} onQuery={setQuery} onClose={() => setModal(null)}
         onDestination={openDestination} onConversation={openThread} onAssistant={manageAssistant}
-        onWork={item => openWork('work', item)} onArtifact={selection => safeInspectorAction(() => setArtifact(selection))}/>}
+        onWork={item => openWork('work', item)} onArtifact={selection => openArtifact(selection, 'search')}/>}
       {modal === 'history' && <div className="ln-dialog-results"><RunActivityHistory runs={data.snapshot?.agentRuns ?? []} agents={data.agents} sending={sending} onRetry={retryLastRun}/></div>}
     </Dialog.Content></div></Dialog.Portal></Dialog.Root>
   </div>

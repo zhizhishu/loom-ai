@@ -1,16 +1,20 @@
+// @vitest-environment happy-dom
 // 出处只引用本机真核对过的 PiBot@6741737b8c0f0bfc45b92f1dcb0bb4d074f28666（web/src/ClientUpdateSection.tsx:70-77）
 // 与 Mikka@250d245159ca82b8879ffa5fc7b0c5a2d78e2f1d；无上游对应的行为（如自动检查标签、版本读取失败行）本仓自定。
 import { languageTestApi } from './interface-language-test-api'
-import { createElement } from 'react'
+import { act, createElement } from 'react'
+import { createRoot } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AppUpdateRelease, AppUpdateSnapshot, GeneralPreferencesApi } from '@contracts'
 import { changeInterfaceLanguage } from './interface-language'
-import { AboutReadError, AboutUpdatesSettingsView, UpdateCheckControls } from './AboutUpdatesSettings'
+import { AboutReadError, AboutUpdatesSettingsView, UpdateCheckControls, resolveWebBuildCommit } from './AboutUpdatesSettings'
 import { mergeServerUpdateSnapshot, readInstalledVersion, remoteAboutLoading } from './RemoteAboutSettings'
 import { displayReleaseNotes } from './release-notes-display'
 import { SafeMarkdown } from './SafeMarkdown'
 import type { AppUpdateActionError } from './useAppUpdates'
+
+;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 const release: AppUpdateRelease = {
   version: '0.0.3',
@@ -52,6 +56,7 @@ function render(value: AppUpdateSnapshot | null, options: {
   canUpdate?: boolean
   onRetryRead?: () => void
   versionReadFailed?: boolean
+  webBuildCommit?: string | null
 } = {}): string {
   return renderToStaticMarkup(createElement(AboutUpdatesSettingsView, {
     snapshot: value,
@@ -63,6 +68,7 @@ function render(value: AppUpdateSnapshot | null, options: {
     product: options.product ?? 'desktop',
     onRetryRead: options.onRetryRead,
     versionReadFailed: options.versionReadFailed,
+    webBuildCommit: options.webBuildCommit,
     onCheck: () => undefined,
     onSetAutoCheck: async () => true,
     onDownload: () => undefined,
@@ -106,25 +112,102 @@ describe('AboutUpdatesSettingsView', () => {
     expect(markup).toMatch(/data-installed-version="true">v?0\.0\.2<\/span>/)
   })
 
-  it('toggles the saved setting and checks manually with automatic checks off', () => {
-    const onCheck = vi.fn(), onSetAutoCheck = vi.fn(async () => undefined)
-    const controls = UpdateCheckControls({autoCheck:false,disabled:false,checkDisabled:false,onCheck,onSetAutoCheck})
-    // 开关是 SettingsPrimitives 的 SettingSwitch：它只报 checked 变化，保存由调用方负责。
-    const [toggle, check] = controls.props.children
-    toggle.props.onChange(true)
+  it('toggles the saved setting with automatic checks off and no duplicate check action', () => {
+    const onSetAutoCheck = vi.fn(async () => undefined)
+    const controls = UpdateCheckControls({autoCheck:false,disabled:false,onSetAutoCheck})
+    // 自动检查行只保留 SettingSwitch：它只报 checked 变化，保存由调用方负责。
+    expect(controls.props.label).toBe('自动检查更新')
+    controls.props.onChange(true)
     expect(onSetAutoCheck).toHaveBeenCalledWith(true)
-    expect(check.props.disabled).toBe(false)
-    check.props.onClick()
-    expect(onCheck).toHaveBeenCalledOnce()
   })
-  it('renders an accessible default-off switch and an independent check-now action', () => {
+  it('renders an accessible default-off switch and no duplicate immediate check in the auto-check row', () => {
     expect(render(snapshot({autoCheck:false}))).toContain('aria-checked="false"')
     const enabled=render(snapshot({autoCheck:true}))
     expect(enabled).toContain('role="switch"')
     expect(enabled).toContain('aria-label="自动检查更新"')
     expect(enabled).toContain('aria-checked="true"')
-    expect(render(snapshot({autoCheck:false}))).toContain('立即检查')
+    expect(render(snapshot({autoCheck:false}))).not.toContain('立即检查')
     expect(render(snapshot(),{actionError:'save'})).toContain('保存失败')
+  })
+
+  it('keeps the check result when auto-check save or prompt dismiss fails', () => {
+    const saved = render(snapshot({ status: 'up_to_date', autoCheck: false }), { actionError: 'save' })
+    expect(saved).toContain('data-update-status="up_to_date"')
+    expect(saved).toContain('当前已是最新版本')
+    expect(saved).not.toContain('更新操作未完成')
+    expect(saved).toContain('自动检查设置保存失败，请重试')
+    const dismissed = render(snapshot({ status: 'available', availableRelease: release }), { actionError: 'dismiss' })
+    expect(dismissed).toContain('新版本 v0.0.3 可用')
+    expect(dismissed).not.toContain('更新操作未完成')
+    const download = render(snapshot({ status: 'available', availableRelease: release }), { actionError: 'download' })
+    expect(download).toContain('还没确认下载是否开始')
+  })
+
+  it('keeps only the working version retry when Server has no bridge and version read failed', () => {
+    const onRetryRead = vi.fn()
+    const failed = render(null, {
+      product: 'server', canUpdate: false, loadError: false,
+      versionReadFailed: true, onRetryRead
+    })
+    expect(failed).toContain('data-update-read-error="true"')
+    expect(failed).toContain('版本信息读取失败')
+    expect(failed).not.toContain('无法读取更新状态')
+    expect(failed).not.toContain('class="about-update-actions"')
+    expect(failed).not.toContain('id="about-update-status"')
+    expect(failed.match(/<button/g)).toHaveLength(1)
+    expect(failed.match(/>重试<\/button>/g)).toHaveLength(1)
+    const retry = findElement(AboutReadError({ onRetry: onRetryRead }), element => element.type === 'button')
+    ;(retry!.props as { onClick(): void }).onClick()
+    expect(onRetryRead).toHaveBeenCalledOnce()
+    // 有桥时的更新状态读取失败仍然必须显示，不被读版本错误吞掉。
+    const bridged = render(null, {
+      product: 'server', canUpdate: true, loadError: true,
+      versionReadFailed: true, onRetryRead
+    })
+    expect(bridged).toContain('无法读取更新状态')
+    expect(bridged).toContain('class="about-update-actions"')
+    expect(bridged).toContain('data-update-read-error="true"')
+  })
+
+  it('exposes exactly one working manual check entry and keeps download/install recheck available', async () => {
+    const onCheck = vi.fn(), onDownload = vi.fn(), onInstall = vi.fn()
+    const host = document.createElement('div')
+    document.body.append(host)
+    const root = createRoot(host)
+    const view = (value: AppUpdateSnapshot) => createElement(AboutUpdatesSettingsView, {
+      snapshot: value, canUpdate: true, loading: false, loadError: false, actionError: null,
+      onCheck, onDownload, onInstall, onSetAutoCheck: async () => true
+    })
+    const labels = (): string[] => [...host.querySelectorAll('button')].map(button => button.textContent?.trim() ?? '')
+    const clickLabel = async (label: string): Promise<void> => {
+      await act(async () => {
+        const button = [...host.querySelectorAll<HTMLButtonElement>('button')].find(item => item.textContent?.trim() === label)
+        expect(button).toBeTruthy()
+        button!.click()
+      })
+    }
+
+    await act(async () => { root.render(view(snapshot({ status: 'idle', autoCheck: false }))) })
+    expect(labels().filter(label => label === '检查更新' || label === '重新检查')).toEqual(['检查更新'])
+    expect(labels()).not.toContain('立即检查')
+    expect(host.querySelectorAll('button[role="switch"]')).toHaveLength(1)
+    await clickLabel('检查更新')
+    expect(onCheck).toHaveBeenCalledOnce()
+
+    await act(async () => { root.render(view(snapshot({ status: 'available', availableRelease: release, autoCheck: false }))) })
+    expect(labels().filter(label => label === '重新检查')).toHaveLength(1)
+    expect(labels().filter(label => label === '下载更新')).toHaveLength(1)
+    await clickLabel('重新检查')
+    expect(onCheck).toHaveBeenCalledTimes(2)
+    expect(onDownload).not.toHaveBeenCalled()
+
+    await act(async () => { root.render(view(snapshot({ status: 'ready_to_install', availableRelease: release, autoCheck: false }))) })
+    expect(labels().filter(label => label === '重新检查')).toHaveLength(1)
+    await clickLabel('重新检查')
+    expect(onCheck).toHaveBeenCalledTimes(3)
+    expect(onInstall).not.toHaveBeenCalled()
+    await act(async () => { root.unmount() })
+    host.remove()
   })
   it('shows an honest read error with a real retry on a read-only host', () => {
     const onRetryRead = vi.fn()
@@ -286,6 +369,7 @@ describe('AboutUpdatesSettingsView', () => {
     // 没有更新桥接：版本照常，状态如实说“这里不能用自动更新”。
     const noBridge = mergeServerUpdateSnapshot(null, installed, false)!
     expect(noBridge.currentVersion).toBe('0.9.9')
+    expect(noBridge.currentRelease).toBeNull()
     expect(noBridge.status).toBe('check_failed')
     expect(noBridge.failureReason).toBe('updater_unavailable')
     expect(render(noBridge, { product: 'server', canUpdate: false })).toContain('data-installed-version="true">v0.9.9</span>')
@@ -302,41 +386,99 @@ describe('AboutUpdatesSettingsView', () => {
     expect(mergeServerUpdateSnapshot(null, null, false)).toBeNull()
   })
 
-  it('只在本机日志的版本与采纳的 currentVersion 相等时回填', () => {
-    const installed = snapshot({
-      currentVersion: '0.1.0',
-      currentRelease: {
-        version: '0.1.0',
-        releaseName: 'LOOM v0.1.0',
-        releaseDate: null,
-        releaseNotes: '# LOOM v0.1.0\n\n- 0.1.0 日志'
-      }
+  it('Server 只采用版本匹配的真实 currentRelease，桌面日志同号也不混装且无日志不画空面板', async () => {
+    const desktopNotes = '# LOOM v0.1.0\n\n- 桌面首装日志'
+    const desktopMetadata = { version: '0.1.0', releaseDate: '2026-11-30T00:00:00.000Z' }
+    const installed = await readInstalledVersion(async () => ({ version: '0.1.0' }), {
+      notes: desktopNotes, metadata: desktopMetadata
     })
-    // (a) 匹配回填：server 快照没给 currentRelease、版本同为 0.1.0 → 采用本机带版本的真实日志。
-    const matched = mergeServerUpdateSnapshot(
+    expect(installed.currentRelease).toEqual({
+      version: '0.1.0', releaseName: 'LOOM v0.1.0',
+      releaseDate: desktopMetadata.releaseDate, releaseNotes: desktopNotes
+    })
+    // (a) Server 同号但未提供 currentRelease：不回填桌面日志，也不画空面板或伪造发布日期。
+    const sameNumber = mergeServerUpdateSnapshot(
       snapshot({ currentVersion: '0.1.0', currentRelease: null }), installed, true
     )!
-    expect(matched.currentVersion).toBe('0.1.0')
-    expect(matched.currentRelease).toEqual(installed.currentRelease)
-    // 带前导 v 的 currentVersion 与不带前缀的日志版本同口径归一化（同 AboutUpdatesSettings 的 /^v/iu）。
-    const prefixed = mergeServerUpdateSnapshot(
-      snapshot({ currentVersion: 'v0.1.0', currentRelease: null }), installed, true
-    )!
-    expect(prefixed.currentVersion).toBe('v0.1.0')
-    expect(prefixed.currentRelease).toEqual(installed.currentRelease)
-    // (b) 不匹配不回填：server 报 0.1.1，本机日志是 0.1.0 → currentRelease 诚实缺席。
+    expect(sameNumber.currentVersion).toBe('0.1.0')
+    expect(sameNumber.currentRelease).toBeNull()
+    const sameMarkup = render(sameNumber, { product: 'server' })
+    expect(sameMarkup).toContain('data-installed-version="true">v0.1.0</span>')
+    expect(sameMarkup).not.toContain('about-release-section')
+    expect(sameMarkup).not.toContain('桌面首装日志')
+    expect(sameMarkup).not.toContain('2026年11月30日')
+    // (b) 版本不同同样不回填。
     const mismatched = mergeServerUpdateSnapshot(
       snapshot({ currentVersion: '0.1.1', currentRelease: null }), installed, true
     )!
     expect(mismatched.currentVersion).toBe('0.1.1')
     expect(mismatched.currentRelease).toBeNull()
-    // server 回报的 currentRelease 仍然优先，不受本机日志版本影响。
+    // (c) 真实 Server currentRelease 版本匹配才显示（带前导 v 同口径归一化）。
     const serverRelease: AppUpdateRelease = {
-      version: '0.1.1', releaseName: 'Server 0.1.1', releaseDate: null, releaseNotes: null
+      version: '0.1.0', releaseName: 'Server 0.1.0', releaseDate: '2026-10-01T00:00:00.000Z',
+      releaseNotes: '# LOOM v0.1.0\n\n- 服务器真实日志'
     }
-    expect(mergeServerUpdateSnapshot(
-      snapshot({ currentVersion: '0.1.1', currentRelease: serverRelease }), installed, true
-    )!.currentRelease).toEqual(serverRelease)
+    const real = mergeServerUpdateSnapshot(
+      snapshot({ currentVersion: 'v0.1.0', currentRelease: serverRelease }), installed, true
+    )!
+    expect(real.currentRelease).toEqual(serverRelease)
+    const realMarkup = render(real, { product: 'server' })
+    expect(realMarkup).toContain('data-app-update-release-version="0.1.0"')
+    expect(realMarkup).toContain('服务器真实日志')
+    expect(realMarkup).not.toContain('桌面首装日志')
+    // (d) Server currentRelease 版本不匹配则不采用，但 availableRelease 原样保留。
+    const available = { ...release, version: '0.1.2' }
+    const withAvailable = mergeServerUpdateSnapshot(
+      snapshot({ currentVersion: '0.1.1', currentRelease: serverRelease, availableRelease: available }), installed, true
+    )!
+    expect(withAvailable.currentRelease).toBeNull()
+    expect(withAvailable.availableRelease).toEqual(available)
+    const availableMarkup = render(withAvailable, { product: 'server' })
+    expect(availableMarkup).toContain('data-app-update-release-version="0.1.2"')
+    expect(availableMarkup).not.toContain('服务器真实日志')
+    // (e) 无内置 notes/metadata：Server 合并后不采用本机 currentRelease，不画空面板。
+    const bare = await readInstalledVersion(async () => ({ version: '0.1.0' }))
+    const bareMerged = mergeServerUpdateSnapshot(
+      snapshot({ currentVersion: '0.1.0', currentRelease: null }), bare, true
+    )!
+    expect(bareMerged.currentRelease).toBeNull()
+    const bareMarkup = render(bareMerged, { product: 'server' })
+    expect(bareMarkup).not.toContain('about-release-section')
+    expect(bareMarkup).not.toContain('更新日志')
+    // (f) Server 匹配版本但没有可用日志的 currentRelease 也不画空面板。
+    const metadataOnly = mergeServerUpdateSnapshot(
+      snapshot({ currentVersion: '0.1.0', currentRelease: {
+        version: '0.1.0', releaseName: 'Server 0.1.0',
+        releaseDate: '2026-10-01T00:00:00.000Z', releaseNotes: null
+      } }), bare, true
+    )!
+    expect(metadataOnly.currentRelease?.version).toBe('0.1.0')
+    const metadataMarkup = render(metadataOnly, { product: 'server' })
+    expect(metadataMarkup).not.toContain('about-release-section')
+    expect(metadataMarkup).not.toContain('更新日志')
+    expect(metadataMarkup).not.toContain('2026年10月1日')
+  })
+
+  it('validates build commit and shows the web build commit only beside a Server version', () => {
+    const full = '0123456789abcdef0123456789abcdef01234567'
+    expect(resolveWebBuildCommit('01234567')).toBe('01234567')
+    for (const invalid of [undefined, null, '', '0123456', '012345678', 'ABCDEF12', 'zzzzzzzz', full]) {
+      expect(resolveWebBuildCommit(invalid)).toBeNull()
+    }
+    const server = snapshot({ currentVersion: '0.1.0', currentRelease: null })
+    const valid = render(server, { product: 'server', webBuildCommit: '01234567' })
+    expect(valid).toContain('data-installed-version="true">v0.1.0</span>')
+    expect(valid).toContain('data-web-build-commit="01234567"')
+    expect(valid).toContain('网页构建')
+    expect(valid).toContain('01234567')
+    expect(valid).not.toContain(full)
+    const invalid = render(server, { product: 'server', webBuildCommit: 'not-a-sha' })
+    expect(invalid).not.toContain('网页构建')
+    expect(invalid).not.toContain('data-web-build-commit')
+    const absent = render(server, { product: 'server' })
+    expect(absent).not.toContain('网页构建')
+    const desktop = render(snapshot(), { product: 'desktop', webBuildCommit: '01234567' })
+    expect(desktop).not.toContain('网页构建')
   })
 
   it('never turns an unknown installed version into a new version', () => {

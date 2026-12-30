@@ -347,7 +347,7 @@ test('official loom-host + two real guarded Pi writes -> production Web LoomApp 
     await browser.wait(`Boolean(${rowSelector})`, 60_000)
     const noticeBeforeOpen = await browser.evaluate(`document.querySelector('.ln-notice')?.innerText ?? null`)
     await browser.click(rowSelector)
-    await browser.wait(`document.querySelector('.ln-artifact-dialog') !== null`, 30_000)
+    await browser.wait(`document.querySelector('.ln-artifact-reader') !== null`, 30_000)
     // The dialog body is loom.artifact.preview over HTTP: the exact archived Pi bytes, not a fixture.
     await browser.wait(`document.querySelector('.ln-artifact-document')?.innerText.includes(${JSON.stringify(MARKERS[0])})`, 30_000)
     assert.equal(await browser.evaluate(`document.querySelector('.ln-artifact-doc-title').innerText.trim()`),

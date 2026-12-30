@@ -98,6 +98,18 @@ async fn owner_sees_a_cold_desktop_and_cannot_issue_a_ticket_until_running() {
             .status(),
         409
     );
+    let (left, right) = tokio::join!(
+        client
+            .post(format!("{url}/ticket"))
+            .bearer_auth(&owner)
+            .send(),
+        client
+            .post(format!("{url}/ticket"))
+            .bearer_auth(&owner)
+            .send()
+    );
+    assert_eq!(left.unwrap().status(), 409);
+    assert_eq!(right.unwrap().status(), 409);
     assert!(
         !data.join("builtin-computer").exists(),
         "no profile or desktop created by status/ticket"

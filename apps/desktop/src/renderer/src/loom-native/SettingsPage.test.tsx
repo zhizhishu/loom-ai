@@ -6,7 +6,7 @@ import { renderToPipeableStream, renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it } from 'vitest'
 import { changeInterfaceLanguage } from '../interface-language'
 import { languageTestApi } from '../interface-language-test-api'
-import { SETTINGS_NAV_PANEL_ID, SettingsSidebar, settingsNavEscape } from './SettingsSidebar'
+import { SETTINGS_NAV_PANEL_ID, SettingsSidebar, settingsItemUpToSearch, settingsNavEscape, settingsSearchKeyAction } from './SettingsSidebar'
 import { SettingRow, SettingsSection } from './SettingsPrimitives'
 import { visibleSettingsSections } from './settings-sections'
 import { formatDeviceTime, PairedDeviceRow, pairedDevicesPort, type PairedDeviceView } from './PairedDevicesSection'
@@ -78,6 +78,35 @@ describe('settings page parts', () => {
     expect(source).toContain('if (!settingsNavEscape(open, event.key)) return')
     expect(source).toContain('aria-controls={SETTINGS_NAV_PANEL_ID}')
   })
+  it('moves focus between multi-result search and the visible sections with arrow keys', () => {
+    // 单结果 Enter 仍是直接选中；多结果时上下键才进入列表，普通按键不抢。
+    expect(settingsSearchKeyAction('Enter', 1)).toBe('select')
+    expect(settingsSearchKeyAction('Enter', 0)).toBeNull()
+    expect(settingsSearchKeyAction('Enter', 2)).toBeNull()
+    expect(settingsSearchKeyAction('ArrowDown', 2)).toBe('first')
+    expect(settingsSearchKeyAction('ArrowUp', 2)).toBe('last')
+    expect(settingsSearchKeyAction('ArrowDown', 1)).toBeNull()
+    expect(settingsSearchKeyAction('ArrowUp', 0)).toBeNull()
+    expect(settingsSearchKeyAction('a', 2)).toBeNull()
+    // 只有第一个可见分区 ArrowUp 回到搜索；方向键只移焦点，选择仍走 onSelect。
+    expect(settingsItemUpToSearch('ArrowUp', true)).toBe(true)
+    expect(settingsItemUpToSearch('ArrowUp', false)).toBe(false)
+    expect(settingsItemUpToSearch('ArrowDown', true)).toBe(false)
+    const source = readFileSync(new URL('./SettingsSidebar.tsx', import.meta.url), 'utf8')
+    expect(source).toContain('if (event.nativeEvent.isComposing || event.keyCode === 229) return')
+    expect(source).toContain('const action = settingsSearchKeyAction(event.key, matches.length)')
+    expect(source).toContain("if (action === 'select') { event.preventDefault(); onSelect(matches[0].id); return }")
+    expect(source).toContain("querySelectorAll<HTMLElement>('.ln-settings-item')")
+    expect(source).toContain('target.focus()')
+    expect(source).toContain("settingsItemUpToSearch(event.key, first === event.currentTarget)")
+    expect(source).toContain("panel?.querySelector<HTMLElement>('input')?.focus()")
+    expect(source).toContain('onClick={() => onSelect(section.id)}')
+    // 方向键只在已渲染的面板条目里找；没有管理端口时无权分区根本不在 DOM 中。
+    const desktop = renderToStaticMarkup(createElement(SettingsSidebar, {
+      sections: visibleSettingsSections(), current: 'devices', query: '', onQuery() {}, onSelect() {}
+    }))
+    expect(desktop).not.toContain('data-settings-section="users"')
+  })
   it('narrows the list and shows the empty state', () => {
     expect(sidebar('设备', { open: true }).match(/class="ln-settings-item/g)).toHaveLength(1)
     expect(sidebar('登录设备', { open: true }).match(/class="ln-settings-item/g)).toHaveLength(1)
@@ -100,6 +129,16 @@ describe('settings page parts', () => {
     expect(html).toContain('浅色或深色')
     expect(html).toContain('切换')
     expect(html).not.toMatch(/style="[^"]*(border-radius|background)/)
+  })
+  it('renders an optional details slot after the row controls without moving them', () => {
+    const html = renderToStaticMarkup(createElement(SettingRow, {
+      title: '主题', description: '浅色或深色',
+      details: createElement('div', { id: 'row-detail', className: 'diagnostics-details', hidden: true }, '详情'),
+      children: createElement('button', null, '切换')
+    }))
+    expect(html).toContain('<div class="ln-settings-row-control"><button>切换</button></div><div id="row-detail" class="diagnostics-details" hidden="">详情</div>')
+    const plain = renderToStaticMarkup(createElement(SettingRow, { title: '主题', children: createElement('button', null, '切换') }))
+    expect(plain).not.toContain('diagnostics-details')
   })
 })
 
@@ -301,6 +340,18 @@ describe('settings page', () => {
     expect(source).toContain('const active = availableSettingsSection(section, { admin: adminPort !== undefined })')
     expect(source).toContain('onSection(DEFAULT_SETTINGS_SECTION)')
   })
+  it('does not expose admin navigation or a users deep link for a member or an unidentified owner', () => {
+    for (const viewer of [{ role: 'member', userId: 'member' }, { role: 'owner', userId: ' ' }] as const) {
+      const admin = { viewer }
+      const html = page('users', new Proxy(desktopEnvironment(), {
+        get: (target, key) => key === 'admin' ? admin : Reflect.get(target, key)
+      }))
+      expect(html).toContain('aria-label="设置：偏好设置"')
+      expect(html).not.toContain('多用户管理')
+      expect(html).not.toContain('发信邮箱')
+      expect(html.match(/class="ln-settings-item/g)).toHaveLength(9)
+    }
+  })
   it('renders the admin console on its own page for an owner with an admin port', () => {
     const html = page('users', adminEnvironment())
     expect(h1(html)).toBe(1)
@@ -381,6 +432,13 @@ describe('settings section error boundary', () => {
     expect(sidebar).toBeGreaterThan(0)
     expect(sidebar).toBeLessThan(body)
     expect(body).toBeLessThan(boundary)
+  })
+  it('remounts the scrolling body per section without resetting the sidebar or same-section retries', () => {
+    const source = readFileSync(new URL('./SettingsPage.tsx', import.meta.url), 'utf8')
+    expect(source).toContain('<main key={active} className="ln-settings-body"')
+    expect(source.indexOf('<SettingsSidebar')).toBeLessThan(source.indexOf('<main key={active} className="ln-settings-body"'))
+    // 同分区重试只重挂错误边界，正文滚动容器保持原样。
+    expect(source).toContain('<SectionErrorBoundary key={`${active}:${retryEpoch}`}')
   })
 })
 

@@ -1,8 +1,11 @@
 import { describe, expect, it, vi } from 'vitest'
 import type {
+  AdapterCapabilitySnapshot,
   AdapterInstallation,
+  AdapterProbeAttempt,
   ProductRuntimeAvailability,
   RuntimeDiscoveryObservation,
+  RuntimeFailureView,
   RuntimeStatus
 } from '@contracts'
 import {
@@ -85,6 +88,66 @@ function installation(over: Partial<AdapterInstallation> = {}): AdapterInstallat
     updatedAt: NOW,
     ...over
   }
+}
+
+function snapshot(over: Partial<AdapterCapabilitySnapshot> = {}): AdapterCapabilitySnapshot {
+  return {
+    reportedVersion: 'saved-0.0.1',
+    executableFingerprint: 'sha256:synthetic',
+    authenticationStatus: 'saved_status',
+    probeStatus: 'ready',
+    permissionSchemaVersion: 1,
+    permissionSchemaDigest: 'sha256:schema',
+    capabilities: [],
+    protocols: [],
+    models: [],
+    permissionOptions: [],
+    observedAt: NOW,
+    lastAttemptedAt: '2026-11-12T00:00:00.000Z',
+    lastSuccessfulProbeAt: '2026-11-12T00:00:00.000Z',
+    staleAt: null,
+    lastError: null,
+    nativeSessionCompatibilityKey: null,
+    ...over
+  }
+}
+
+function probeAttempt(over: Partial<AdapterProbeAttempt> = {}): AdapterProbeAttempt {
+  return {
+    id: 'attempt-synthetic',
+    installationId: 'installation-synthetic',
+    status: 'failed',
+    failureClass: 'transient',
+    diagnosticCode: 'attempt_diag',
+    candidatePath: '/synthetic/bin/codex',
+    executableFingerprint: 'sha256:synthetic',
+    attemptedAt: '2026-11-11T00:00:00.000Z',
+    retryAfter: null,
+    failure: failure(),
+    ...over
+  }
+}
+
+function failure(over: Partial<RuntimeFailureView> = {}): RuntimeFailureView {
+  return {
+    runtimeKind: 'codex-cli',
+    origin: 'runtime',
+    phase: 'execution',
+    code: 'synthetic_failure',
+    summary: 'synthetic summary',
+    detail: null,
+    retryable: true,
+    ...over
+  }
+}
+
+/** 旧 Core 的 availability 行可能连 failure 键都没有。 */
+function legacyAvailability(input: ProductRuntimeAvailability): ProductRuntimeAvailability {
+  const copy: Partial<ProductRuntimeAvailability> = { ...input }
+  delete copy.failure
+  delete copy.lastAttemptedAt
+  delete copy.lastSuccessfulProbeAt
+  return copy as ProductRuntimeAvailability
 }
 
 type RuntimeStatusForTest = Partial<RuntimeStatus> & {
@@ -419,6 +482,327 @@ describe('readRuntimeSetup', () => {
     expect(codex.deploymentSelected).toBe(true)
     expect(codex.setupState).toBe('platform_unsupported')
   })
+
+  it('honours explicit null reportedVersion/failure/lastAttemptedAt instead of stale discovery or snapshot', async () => {
+    const read = await readRuntimeSetup(rpc(reader({
+      status: status({
+        runtimeAvailability: [availability({
+          status: 'found_uninspected',
+          checking: false,
+          reportedVersion: null,
+          failure: null,
+          lastAttemptedAt: null,
+          lastSuccessfulProbeAt: null,
+          discovery: discovery({ reportedVersion: 'stale-discovery-0.1.0' })
+        })]
+      }),
+      installations: [installation({
+        snapshot: snapshot({ reportedVersion: 'stale-snapshot-0.0.1', lastAttemptedAt: '2026-11-10T00:00:00.000Z' }),
+        lastProbeAttempt: probeAttempt({
+          status: 'failed',
+          failureClass: 'authentication_required',
+          failure: failure({ phase: 'authentication', code: 'stale_auth_failure' })
+        })
+      })]
+    })))
+    const card = cardOf(read, 'codex-cli') as {
+      reportedVersion: string | null
+      check: {
+        progress: { kind: string }
+        lastAttemptedAt: string | null
+        lastSuccessfulProbeAt: string | null
+        failure: RuntimeFailureView | null
+      }
+      authentication: { required: boolean, verified: boolean }
+      setupState: string
+    }
+    expect(card.reportedVersion).toBeNull()
+    expect(card.check.failure).toBeNull()
+    expect(card.check.lastAttemptedAt).toBeNull()
+    expect(card.check.lastSuccessfulProbeAt).toBeNull()
+    expect(card.check.progress).toEqual({ kind: 'pending', checking: false })
+    expect(card.authentication.required).toBe(false)
+    expect(card.authentication.verified).toBe(false)
+    expect(card.setupState).toBe('found_unverified')
+  })
+
+  it('keeps valid legacy failures but drops one superseded by a later same-fingerprint success', async () => {
+    const legacy = legacyAvailability(availability({
+      status: 'found_uninspected',
+      diagnosticCode: 'legacy_diag',
+      discovery: discovery({ diagnosticCode: null })
+    }))
+    const kept = await readRuntimeSetup(rpc(reader({
+      status: status({ runtimeAvailability: [legacy] }),
+      installations: [installation({ lastProbeAttempt: probeAttempt() })]
+    })))
+    const keptCard = cardOf(kept, 'codex-cli') as {
+      check: {
+        progress: { kind: string, status?: string, attemptedAt?: string }
+        lastAttemptedAt: string | null
+        failure: RuntimeFailureView | null
+      }
+      versionSupport: string
+    }
+    expect(keptCard.check.failure?.code).toBe('synthetic_failure')
+    expect(keptCard.check.progress).toMatchObject({ kind: 'attempted', status: 'failed', attemptedAt: '2026-11-11T00:00:00.000Z' })
+    expect(keptCard.check.lastAttemptedAt).toBe('2026-11-11T00:00:00.000Z')
+    expect(keptCard.versionSupport).toBe('unverified')
+
+    const superseded = await readRuntimeSetup(rpc(reader({
+      status: status({ runtimeAvailability: [legacy] }),
+      installations: [installation({
+        snapshot: snapshot({ lastAttemptedAt: '2026-11-13T01:00:00.000Z', lastSuccessfulProbeAt: '2026-11-13T01:00:00.000Z' }),
+        lastProbeAttempt: probeAttempt({
+          failureClass: 'authentication_required',
+          failure: failure({ phase: 'authentication', code: 'old_auth' })
+        })
+      })]
+    })))
+    const supersededCard = cardOf(superseded, 'codex-cli') as {
+      check: { progress: unknown, lastAttemptedAt: string | null, failure: RuntimeFailureView | null }
+      authentication: { required: boolean, verified: boolean }
+      versionSupport: string
+    }
+    expect(supersededCard.check.failure).toBeNull()
+    expect(supersededCard.check.progress).toEqual({ kind: 'pending', checking: false })
+    expect(supersededCard.check.lastAttemptedAt).toBe('2026-11-13T01:00:00.000Z')
+    expect(supersededCard.authentication).toEqual({ required: false, verified: false, status: 'saved_status' })
+    expect(supersededCard.versionSupport).toBe('unverified')
+  })
+
+  it('keeps checking:true pending and never upgrades found/light_ready or saved results to verified', async () => {
+    const inFlight = await readRuntimeSetup(rpc(reader({
+      status: status({ runtimeAvailability: [availability({ status: 'found_uninspected', checking: true })] }),
+      installations: [installation({
+        snapshot: snapshot({ lastSuccessfulProbeAt: NOW }),
+        lastProbeAttempt: probeAttempt({ status: 'ready', failureClass: 'none', failure: null, attemptedAt: NOW })
+      })]
+    })))
+    const inFlightCard = cardOf(inFlight, 'codex-cli') as {
+      setupState: string
+      versionSupport: string
+      authentication: { verified: boolean }
+      check: { progress: unknown }
+    }
+    expect(inFlightCard.setupState).toBe('check_pending')
+    expect(inFlightCard.check.progress).toEqual({ kind: 'pending', checking: true })
+    expect(inFlightCard.authentication.verified).toBe(false)
+    expect(inFlightCard.versionSupport).toBe('unverified')
+
+    const readyButChecking = await readRuntimeSetup(rpc(reader({
+      status: status({ runtimeAvailability: [availability({ status: 'ready', checking: true })] }),
+      installations: [installation({ lastProbeAttempt: probeAttempt({ status: 'ready', failureClass: 'none', failure: null }) })]
+    })))
+    const readyCard = cardOf(readyButChecking, 'codex-cli') as {
+      setupState: string
+      authentication: { verified: boolean }
+      versionSupport: string
+    }
+    expect(readyCard.setupState).toBe('check_pending')
+    expect(readyCard.authentication.verified).toBe(false)
+    expect(readyCard.versionSupport).toBe('unverified')
+
+    const savedOnly = await readRuntimeSetup(rpc(reader({
+      status: status({ runtimeAvailability: [availability({ status: 'light_ready', checking: false })] }),
+      installations: [installation({
+        snapshot: snapshot({ probeStatus: 'ready', lastSuccessfulProbeAt: NOW }),
+        lastProbeAttempt: probeAttempt({ status: 'ready', failureClass: 'none', failure: null, attemptedAt: NOW })
+      })]
+    })))
+    const savedCard = cardOf(savedOnly, 'codex-cli') as {
+      setupState: string
+      authentication: { verified: boolean }
+      versionSupport: string
+      check: { progress: unknown }
+    }
+    expect(savedCard.setupState).toBe('found_unverified')
+    expect(savedCard.authentication.verified).toBe(false)
+    expect(savedCard.versionSupport).toBe('unverified')
+    expect(savedCard.check.progress).not.toMatchObject({ kind: 'attempted', status: 'ready' })
+  })
+
+  it('keeps platform, policy, disabled and missing ahead of a pending check and prevents verified', async () => {
+    const missing = await readRuntimeSetup(rpc(reader({
+      status: status({ runtimeAvailability: [availability({ status: 'missing', checking: true })] }),
+      installations: []
+    })))
+    const missingCard = cardOf(missing, 'codex-cli') as { setupState: string, authentication: { verified: boolean } }
+    expect(missingCard.setupState).toBe('missing')
+    expect(missingCard.authentication.verified).toBe(false)
+
+    const disabled = await readRuntimeSetup(rpc(reader({
+      status: status({ runtimeAvailability: [availability({ status: 'disabled', checking: true })] })
+    })))
+    const disabledCard = cardOf(disabled, 'codex-cli') as { setupState: string, authentication: { verified: boolean } }
+    expect(disabledCard.setupState).toBe('disabled')
+    expect(disabledCard.authentication.verified).toBe(false)
+
+    for (const admission of ['disabled', 'not_qualified'] as const) {
+      const refused = await readRuntimeSetup(rpc(reader({
+        status: status({
+          runtimeAvailability: [availability({ status: 'ready', checking: false })],
+          runtimePlatformAdmission: PRODUCT_RUNTIME_KINDS.map((runtimeKind) => ({
+            runtimeKind,
+            platform: 'windows-x64',
+            status: runtimeKind === 'codex-cli' ? admission : 'qualified',
+            reasonCode: null,
+            evidenceRevision: null
+          }))
+        }),
+        installations: [installation({
+          lastProbeAttempt: probeAttempt({ status: 'ready', failureClass: 'none', failure: null })
+        })]
+      })))
+      const refusedCard = cardOf(refused, 'codex-cli') as { setupState: string, authentication: { verified: boolean } }
+      expect(refusedCard.setupState).toBe(admission === 'disabled' ? 'policy_disabled' : 'platform_unsupported')
+      expect(refusedCard.authentication.verified).toBe(false)
+    }
+  })
+
+  it('matches the availability installationId by id and kind instead of taking the first row of that kind', async () => {
+    const custom = installation({
+      id: 'installation-custom',
+      commandName: 'custom-codex',
+      pathState: 'path_missing',
+      snapshot: snapshot({ reportedVersion: 'custom-9.9.9', lastSuccessfulProbeAt: NOW }),
+      modelCatalog: { status: 'fresh', observedAt: NOW, revalidateAfter: NOW, expiresAt: NOW },
+      lastProbeAttempt: probeAttempt({
+        installationId: 'installation-custom',
+        failureClass: 'authentication_required',
+        failure: failure({ phase: 'authentication', code: 'custom_auth' })
+      })
+    })
+    const current = installation({
+      id: 'installation-current',
+      commandName: 'current-codex',
+      snapshot: snapshot({ reportedVersion: 'current-1.2.3' }),
+      modelCatalog: { status: 'unavailable', observedAt: null, revalidateAfter: null, expiresAt: null },
+      lastProbeAttempt: null
+    })
+    const read = await readRuntimeSetup(rpc(reader({
+      status: status({
+        runtimeAvailability: [availability({
+          installationId: 'installation-current',
+          reportedVersion: 'current-1.2.3',
+          failure: null,
+          lastAttemptedAt: null
+        })]
+      }),
+      // custom 排在同种的第一条，不能把它的快照、配置或失败冒充当前引擎。
+      installations: [custom, current]
+    })))
+    const card = cardOf(read, 'codex-cli') as {
+      commandName: string | null
+      reportedVersion: string | null
+      check: { failure: unknown, lastAttemptedAt: string | null }
+      authentication: { required: boolean }
+      modelCatalog: { cacheStatus: string }
+      installation: { installationId: string | null, pathState: string, configured: boolean }
+      setupState: string
+    }
+    expect(card.commandName).toBe('current-codex')
+    expect(card.reportedVersion).toBe('current-1.2.3')
+    expect(card.check.failure).toBeNull()
+    expect(card.check.lastAttemptedAt).toBeNull()
+    expect(card.authentication.required).toBe(false)
+    expect(card.modelCatalog.cacheStatus).toBe('unavailable')
+    expect(card.installation).toMatchObject({ installationId: 'installation-current', pathState: 'valid' })
+    expect(card.setupState).toBe('found_unverified')
+
+    // 同 id、不同 kind 的条目也不能匹配。
+    const wrongKind = await readRuntimeSetup(rpc(reader({
+      status: status({
+        runtimeAvailability: [availability({ installationId: 'installation-current' })]
+      }),
+      installations: [custom, installation({ ...current, id: 'installation-current', adapterKind: 'pi' })]
+    })))
+    const wrongKindCard = cardOf(wrongKind, 'codex-cli') as { commandName: string | null, installation: { installationId: string | null } }
+    expect(wrongKindCard.commandName).toBeNull()
+    expect(wrongKindCard.installation.installationId).toBe('installation-current')
+  })
+
+  it('does not borrow another installation for explicit null or empty installationId, but keeps the legacy absent-field fallback', async () => {
+    const custom = installation({
+      id: 'installation-custom',
+      commandName: 'custom-codex',
+      installationClass: 'custom',
+      snapshot: snapshot({ reportedVersion: 'custom-9.9.9' }),
+      lastProbeAttempt: probeAttempt({ installationId: 'installation-custom' })
+    })
+    for (const installationId of [null, ''] as const) {
+      const read = await readRuntimeSetup(rpc(reader({
+        status: status({ runtimeAvailability: [availability({ installationId, reportedVersion: null })] }),
+        installations: [custom]
+      })))
+      const card = cardOf(read, 'codex-cli') as {
+        commandName: string | null
+        reportedVersion: string | null
+        check: { failure: unknown, lastAttemptedAt: string | null }
+        installation: { installationId: string | null, pathState: string, configured: boolean }
+        setupState: string
+      }
+      expect(card.commandName).toBeNull()
+      expect(card.reportedVersion).toBeNull()
+      expect(card.check.failure).toBeNull()
+      expect(card.check.lastAttemptedAt).toBeNull()
+      expect(card.installation).toMatchObject({ installationId, pathState: 'unknown', configured: false })
+      expect(card.setupState).toBe('found_unverified')
+    }
+
+    // 旧 Core 不带 installationId 字段：仍按引擎取第一条兼容。
+    const legacy = { ...availability({ status: 'found_uninspected' }) }
+    delete (legacy as Partial<ProductRuntimeAvailability>).installationId
+    const legacyRead = await readRuntimeSetup(rpc(reader({
+      status: status({ runtimeAvailability: [legacy, availability({ runtimeKind: 'pi' })] }),
+      installations: [installation({ id: 'installation-legacy', adapterKind: 'codex-cli', commandName: 'legacy-codex' })]
+    })))
+    const legacyCard = cardOf(legacyRead, 'codex-cli') as {
+      commandName: string | null
+      installation: { installationId: string | null }
+    }
+    expect(legacyCard.commandName).toBe('legacy-codex')
+    expect(legacyCard.installation.installationId).toBe('installation-legacy')
+  })
+
+  it('keeps a current Core failure and binds its time to the diagnostic attempt', async () => {
+    const at = '2026-11-13T02:00:00.000Z'
+    const read = await readRuntimeSetup(rpc(reader({
+      status: status({
+        runtimeAvailability: [availability({
+          status: 'needs_attention',
+          checking: false,
+          failure: failure({ phase: 'authentication', code: 'current_auth_failure', retryable: false }),
+          diagnosticCode: 'current_diag',
+          lastAttemptedAt: at
+        })]
+      }),
+      installations: [installation({ snapshot: snapshot({ lastSuccessfulProbeAt: '2026-11-12T00:00:00.000Z' }) })]
+    })))
+    const card = cardOf(read, 'codex-cli') as {
+      setupState: string
+      authentication: { required: boolean, verified: boolean }
+      check: {
+        progress: unknown
+        failure: RuntimeFailureView | null
+        lastAttemptedAt: string | null
+        lastSuccessfulProbeAt: string | null
+      }
+    }
+    expect(card.setupState).toBe('needs_attention')
+    expect(card.check.failure?.code).toBe('current_auth_failure')
+    expect(card.check.lastAttemptedAt).toBe(at)
+    expect(card.check.lastSuccessfulProbeAt).toBe('2026-11-12T00:00:00.000Z')
+    expect(card.check.progress).toEqual({
+      kind: 'attempted',
+      status: 'failed',
+      failureClass: 'authentication_required',
+      diagnosticCode: 'current_diag',
+      attemptedAt: at
+    })
+    expect(card.authentication.required).toBe(true)
+    expect(card.authentication.verified).toBe(false)
+  })
 })
 
 describe('explicit runtime actions', () => {
@@ -455,6 +839,14 @@ describe('explicit runtime actions', () => {
     expect(request).toHaveBeenCalledWith('runtime.product.check', { runtimeKind: 'pi' })
     expect(outcome.status).toBe('ok')
 
+    for (const wrong of [{ runtimeKind: 'codex-cli' }, { completed: false }, { ready: false }, { status: 'other' }]) {
+      const mismatched = vi.fn().mockResolvedValue({
+        scheduled: true, completed: true, ready: true, outcome: 'ready', status: 'ready', runtimeKind: 'pi', ...wrong
+      })
+      expect(await probeProductRuntime(rpc(mismatched), 'pi')).toMatchObject({
+        status: 'rejected', code: 'local.runtime_status_schema_unsupported'
+      })
+    }
     const odd = vi.fn().mockResolvedValue({ ready: 'yes' })
     expect(await probeProductRuntime(rpc(odd), 'pi')).toMatchObject({
       status: 'rejected',

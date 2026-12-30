@@ -80,6 +80,33 @@ struct Running {
     started_ms: u64,
     last_ms: u64,
     activity: Instant,
+    operations: usize,
+}
+
+struct OperationGuard {
+    service: Weak<BuiltinComputer>,
+    generation: u64,
+}
+
+impl Drop for OperationGuard {
+    fn drop(&mut self) {
+        let Some(service) = self.service.upgrade() else {
+            return;
+        };
+        let mut inner = service.lock();
+        if let Some(run) = inner
+            .running
+            .as_mut()
+            .filter(|run| run.generation == self.generation)
+        {
+            run.operations = run.operations.saturating_sub(1);
+        }
+    }
+}
+
+fn touch_running(run: &mut Running) {
+    run.last_ms = now_ms();
+    run.activity = Instant::now();
 }
 
 #[derive(Clone)]
@@ -175,8 +202,12 @@ impl BuiltinComputer {
         if !self.available || self.closed.load(Ordering::Acquire) {
             return Err("builtin_unavailable");
         }
-        if let Some(run) = &self.lock().running {
-            return Ok((run.generation, false));
+        {
+            let mut inner = self.lock();
+            if let Some(run) = inner.running.as_mut() {
+                touch_running(run);
+                return Ok((run.generation, false));
+            }
         }
         self.starting.store(true, Ordering::Release);
         let launched = launch(&self.root);
@@ -202,6 +233,7 @@ impl BuiltinComputer {
             started_ms: time,
             last_ms: time,
             activity: Instant::now(),
+            operations: 0,
         });
         Ok((generation, true))
     }
@@ -212,7 +244,8 @@ impl BuiltinComputer {
         if let Some(generation) = idle_generation {
             if !inner.running.as_ref().is_some_and(|r| {
                 r.generation == generation
-                    && (r.activity.elapsed() >= self.idle || !owns_listener(&r.target))
+                    && ((r.activity.elapsed() >= self.idle && r.operations == 0)
+                        || !owns_listener(&r.target))
             }) {
                 return false;
             }
@@ -254,6 +287,13 @@ impl BuiltinComputer {
                 expires: now + TICKET_TTL,
             },
         );
+        if let Some(run) = inner
+            .running
+            .as_mut()
+            .filter(|run| run.generation == generation)
+        {
+            touch_running(run);
+        }
         Some((key, browser))
     }
 
@@ -300,7 +340,16 @@ impl BuiltinComputer {
         {
             return None;
         }
-        inner.tickets.remove(key).map(|t| t.admission)
+        let ticket = inner.tickets.remove(key)?;
+        let generation = ticket.admission.generation;
+        if let Some(run) = inner
+            .running
+            .as_mut()
+            .filter(|run| run.generation == generation)
+        {
+            touch_running(run);
+        }
+        Some(ticket.admission)
     }
 
     fn target(&self, generation: u64) -> Option<Target> {
@@ -320,9 +369,31 @@ impl BuiltinComputer {
         else {
             return false;
         };
-        run.last_ms = now_ms();
-        run.activity = Instant::now();
+        touch_running(run);
         true
+    }
+
+    fn begin_operation(
+        self: &Arc<Self>,
+        generation: u64,
+        refresh: bool,
+    ) -> Option<(Target, OperationGuard)> {
+        let mut inner = self.lock();
+        let run = inner
+            .running
+            .as_mut()
+            .filter(|run| run.generation == generation)?;
+        let target = run.target.clone();
+        run.operations = run.operations.saturating_add(1);
+        let guard = OperationGuard {
+            service: Arc::downgrade(self),
+            generation,
+        };
+        drop(inner);
+        if !owns_listener(&target) || (refresh && !self.touch(generation)) {
+            return None;
+        }
+        Some((target, guard))
     }
 }
 
@@ -356,7 +427,7 @@ pub(super) async fn start(
                         if run.generation != generation {
                             break;
                         }
-                        let exp = run.activity.elapsed() >= s.idle;
+                        let exp = run.activity.elapsed() >= s.idle && run.operations == 0;
                         let alive = if ticks == 9 {
                             owns_listener(&run.target)
                         } else {
@@ -806,24 +877,19 @@ struct BuiltinProvider {
 }
 
 impl BuiltinProvider {
-    fn active_target(&self) -> Result<Target, ComputerFailure> {
+    fn active_target(&self) -> Result<(Target, OperationGuard), ComputerFailure> {
         let Some(service) = self.service.upgrade() else {
             return Err(ComputerFailure::BackendUnavailable);
         };
-        let target = service
-            .target(self.generation)
-            .ok_or(ComputerFailure::BackendUnavailable)?;
-        if !owns_listener(&target) {
-            return Err(ComputerFailure::BackendUnavailable);
-        }
-        service.touch(self.generation);
-        Ok(target)
+        service
+            .begin_operation(self.generation, true)
+            .ok_or(ComputerFailure::BackendUnavailable)
     }
 }
 
 impl Provider for BuiltinProvider {
     fn info(&self) -> Result<DeviceInfo, ComputerFailure> {
-        let _ = self.active_target()?;
+        let (_target, _operation) = self.active_target()?;
         Ok(DeviceInfo {
             id: BUILTIN_DEVICE_ID.to_owned(),
             platform: "linux".to_owned(),
@@ -837,12 +903,12 @@ impl Provider for BuiltinProvider {
     }
 
     fn capture(&self, max_width: u32, max_height: u32) -> Result<Frame, ComputerFailure> {
-        let target = self.active_target()?;
+        let (target, _operation) = self.active_target()?;
         capture_rfb_png(&target, max_width, max_height)
     }
 
     fn input(&self, command: &InputCommand) -> Result<(), ComputerFailure> {
-        let target = self.active_target()?;
+        let (target, _operation) = self.active_target()?;
         inject_x11_input(&target, command)
     }
 
@@ -850,13 +916,12 @@ impl Provider for BuiltinProvider {
         let Some(service) = self.service.upgrade() else {
             return Ok(());
         };
-        let Some(target) = service.target(self.generation) else {
+        // Release is often the cleanup that precedes an idle stop; count it as
+        // an operation without refreshing the idle clock that selected it.
+        let Some((target, _operation)) = service.begin_operation(self.generation, false) else {
             // Process group is already stopped; no held keys can remain.
             return Ok(());
         };
-        if !owns_listener(&target) {
-            return Ok(());
-        }
         release_x11_input(&target)
     }
 }
@@ -1520,6 +1585,7 @@ mod tests {
             started_ms: 1,
             last_ms: 1,
             activity: Instant::now(),
+            operations: 0,
         });
         let issue = || async {
             let r = client
@@ -1639,6 +1705,8 @@ mod tests {
                 .status(),
             401
         );
+        // Prove the forwarded bridge frame, not ticket issue/consume, refreshes activity.
+        service.lock().running.as_mut().unwrap().last_ms = 1;
         // Two synthetic bytes in one complete masked client binary frame.
         socket
             .write_all(&[0x82, 0x82, 1, 2, 3, 4, b'o' ^ 1, b'k' ^ 2])
@@ -1733,6 +1801,90 @@ mod tests {
         assert_eq!(&frame.png[12..16], b"IHDR");
         assert_eq!(u32::from_be_bytes(frame.png[16..20].try_into().unwrap()), 4);
         assert_eq!(u32::from_be_bytes(frame.png[20..24].try_into().unwrap()), 2);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn idle_sleep_waits_for_active_operation_and_respects_generation() {
+        let root = fs::canonicalize(std::env::temp_dir())
+            .unwrap()
+            .join(format!("loom-rfb-idle-{}", uuid::Uuid::new_v4()));
+        let peers = root.join("peers");
+        fs::create_dir_all(&peers).unwrap();
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let mut manager = BuiltinComputer::new(&root);
+        manager.idle = Duration::from_millis(25);
+        let service = Arc::new(manager);
+        let target = Target {
+            port,
+            listener_pid: std::process::id(),
+            pgid: None,
+            permits: peers,
+            auth: root.join("Xauthority"),
+            home: root.join("home"),
+        };
+        let provider: Arc<dyn Provider> = Arc::new(BuiltinProvider {
+            service: Arc::downgrade(&service),
+            generation: 1,
+        });
+        let computer = Arc::new(Computer::with_provider(provider, service.epoch.clone()));
+        service.lock().running = Some(Running {
+            _children: Box::new(()),
+            target,
+            computer,
+            generation: 1,
+            started_ms: 1,
+            last_ms: 1,
+            activity: Instant::now(),
+            operations: 0,
+        });
+        let stale = || Instant::now() - Duration::from_secs(1);
+        service.lock().running.as_mut().unwrap().activity = stale();
+        // Release-style guard counts as an operation without extending idle.
+        let operation = service.begin_operation(1, false).unwrap();
+        service.lock().running.as_mut().unwrap().activity = stale();
+        assert!(
+            !service.stop(Some(1)),
+            "an active operation keeps the desktop awake"
+        );
+        drop(operation);
+        service.lock().running.as_mut().unwrap().activity = stale();
+        assert!(
+            service.stop(Some(1)),
+            "the idle desktop stops after the operation ends"
+        );
+        assert!(service.lock().running.is_none());
+        // A late guard drop from an older generation must not decrement the new run.
+        service.lock().running = Some(Running {
+            _children: Box::new(()),
+            target: Target {
+                port,
+                listener_pid: std::process::id(),
+                pgid: None,
+                permits: root.join("peers"),
+                auth: root.join("Xauthority"),
+                home: root.join("home"),
+            },
+            computer: Arc::new(Computer::with_provider(
+                Arc::new(BuiltinProvider {
+                    service: Arc::downgrade(&service),
+                    generation: 2,
+                }),
+                service.epoch.clone(),
+            )),
+            generation: 2,
+            started_ms: 1,
+            last_ms: 1,
+            activity: Instant::now(),
+            operations: 1,
+        });
+        let stale_guard = OperationGuard {
+            service: Arc::downgrade(&service),
+            generation: 1,
+        };
+        drop(stale_guard);
+        assert_eq!(service.lock().running.as_ref().unwrap().operations, 1);
         let _ = fs::remove_dir_all(root);
     }
 }

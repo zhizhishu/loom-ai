@@ -27,13 +27,13 @@ preference, detected availability, editable source and current effective state.
 
 ## Shared composition
 
-Settings replaces the common 270px App rail with the grouped settings navigation defined by
-[`app-shell-navigation.md`](../../../../docs/ui/components/app-shell-navigation.md). Every category
-uses the shared borderless header, a direct title/description and page-specific actions. Appearance,
-Reminder and Agent Runtime use a solid content plane without a decorative top edge, gradient wash or
-header divider. Agent Runtime uses a centered `1040px` title/body track;
-its catalog uses one quiet surface with individually raised rows. General, Notifications, Channels,
-Diagnostics and About use open content rows and fine separators instead of nested gray containers. Skills and MCP instead use the capability library/detail composition below; other categories do not add a second navigation column or page-sized outer card.
+In the native shell, Settings is a single modal over the retained conversation. The desktop
+surface is 860 × 660 logical pixels with a 232px navigation column, bounded by the viewport.
+At 760px and below, show one title and a scrollable bottom sheet for search and sections.
+A direct link need not start chat before dismissal. The close button, backdrop, Escape and
+navigation share the unsaved-edits guard. Nested editors and sheets dismiss first.
+See [DESIGN.md](../../../../DESIGN.md) for the native surface; historical standalone layout
+contracts below do not replace these constraints.
 
 Controls follow [DESIGN.md](../../../../DESIGN.md#colors), including checkboxes and Portal menus.
 Selection uses a quiet fill and neutral text without a left stripe; status/provider colors keep their meaning.
@@ -182,6 +182,9 @@ in the same row. Guide content and download clicks never imply successful instal
 On a Linux x64 host, a catalog note appears above the list when Claude Code or Codex is not detected, including a missing path. It shows one copied server command, the two current detection labels, and Rescan. Rescan is the existing discovery rescan; the labels then follow Core. Once neither CLI is missing, the command leaves. If that rescan started from the note and both labels are Available, the note keeps the detection result for the visit. The Renderer never executes the command. Login-only and disabled states keep their existing row actions. macOS and Windows catalogs do not show this server command. The Desktop remote-host page carries the same command without a rescan, and Web and the standalone Server hide that page with the rest of the remote-host UI.
 
 The Agent Runtime catalog displays Pi Coding Agent as “PI” immediately after Antigravity, matching the member Runtime chooser.
+Pi model IDs accept free text and suggestions. Restore saved limits per model. The compaction slider sets the
+trigger percentage within the reserve bounds (1,024 tokens to half the window). Editing tokens switches back
+to exact input; displaying a rounded percentage never changes a saved value.
 
 Runtime settings show the reviewed user-facing Runtime catalog, which may omit a closed internal identity that
 has not completed any product qualification. User-facing states are limited to
@@ -251,6 +254,9 @@ contains no presentation-only pending preview rows. DSH remains an unimplemented
 member selection, diagnostics and every execution surface; restoring an entry requires an explicit product
 decision and normal Adapter admission before it can become executable.
 
+Switching sections resets the content scroll position, not the sidebar. Expanding “技术细节” places the
+panel below its row; the focused toggle, status icon and other actions stay in place.
+
 Diagnostics full check is read-only. Summary counts partition all checks into normal, needs attention
 and temporarily unknown. There is no “repair all”; each issue has one bounded next step and is
 rechecked after action. Normal checks are compact rows with evidence disclosure. No actionable issues is
@@ -269,7 +275,9 @@ Release notes follow immediately, with explicit version numbers in the keyboard-
 version label without a candidate), publication date and 13px prose. Do not repeat the release title below
 the version selector. Check history follows the notes, collapsed initially with fixed-width fact labels.
 The first viewport keeps the installed version and the primary action visible. Desktop-hosted Web stays
-read-only, and Server retains its reconnect recovery and exact release links.
+read-only, and Server retains its reconnect recovery and exact release links. Show one manual check action;
+the automatic-check row is a switch only. Server shows a Web build identifier when available and only its
+own version-matched release notes, never bundled Desktop installation notes.
 
 Packaged Main checks the official stable `zhizhishu/loom-ai` GitHub Release channel five seconds after the
 first window load and again six hours after each automatic check settles. Checking never starts a download.
@@ -292,7 +300,7 @@ Narrow English rails may put the update entry on its own row. Available, checkin
 ready/installing and failed states use different icon/copy and accessible names, not color alone.
 
 The page keeps the installed version visible through idle, checking, available, downloading, up-to-date,
-ready-to-install, installing and recoverable check/download/install failure states. Its bundled, version-matched
+ready-to-install, installing and recoverable check/download/install failure states. On Desktop, bundled, version-matched
 release notes and publication date remain visible offline after an install. A known newer release is a separate fact and remains visible
 when a later check fails. When a newer release exists, the page defaults to its notes and offers keyboard-accessible
 tabs to switch between new and installed versions; the switch does not start a network request. The update

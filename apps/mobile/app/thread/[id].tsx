@@ -19,6 +19,7 @@ import {
 } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { mergeThreadMessages } from '../../src/loom/thread-state.mjs'
+import { readThreadActivity, type ThreadActivity } from '../../src/loom/activity-summary.mjs'
 import {
   LoomCommandUnconfirmed,
   LoomProtocolError,
@@ -173,9 +174,11 @@ function PendingNotice({ item, theme, confirming, onCheck, onClear, onAskDismiss
 
 /**
  * One thread: the Host's own projection, a composer, and the pending approval
- * cards Core is waiting on. Every write is a fresh UUID v4 command id and is
- * never replayed automatically — an unknown write is held by its key until the
- * user asks the Host what happened to it.
+ * cards Core is waiting on. Active work is read from the same projection but is
+ * optional: a missing/old `agentRuns` never clears messages, approvals or the
+ * composer. Every write is a fresh UUID v4 command id and is never replayed
+ * automatically — an unknown write is held by its key until the user asks the
+ * Host what happened to it.
  */
 export default function ThreadScreen() {
   const params = useLocalSearchParams<{ id?: string }>()
@@ -186,6 +189,8 @@ export default function ThreadScreen() {
   const router = useRouter()
 
   const [view, setView] = useState<ThreadView | null>(null)
+  const [liveView, setLiveView] = useState(false)
+  const [activity, setActivity] = useState<ThreadActivity | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [note, setNote] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
@@ -201,14 +206,23 @@ export default function ThreadScreen() {
   const [answering, setAnswering] = useState<string | null>(null)
   const [answers, setAnswers] = useState<Record<string, string>>({})
 
-  const client = session.client
+  const { client, generation, revision, connectionState, reportSessionLost } = session
+  const live = connectionState === 'live'
+  const liveRef = useRef(live)
+  liveRef.current = live
+  const revisionRef = useRef(revision)
+  const questionsRevisionRef = useRef(revision)
+  const loadScopeRef = useRef(0)
 
   // Synchronous locks: a second tap in the same frame never starts a second write.
   const sendLock = useRef(false)
   const decideLock = useRef<string | null>(null)
   // Serves one purpose: an await that began under an older session never publishes.
-  const generationRef = useRef(session.generation)
-  generationRef.current = session.generation
+  const generationRef = useRef(generation)
+  generationRef.current = generation
+  // Only the newest read for this thread may publish; a late reply never wins.
+  const loadTokenRef = useRef(0)
+  const questionsTokenRef = useRef(0)
   const handledRecorded = useRef<Set<string>>(new Set())
   // Pi questions are single-use on the Host, so one answer at a time, and a key this
   // screen already settled is never offered or sent again.
@@ -224,48 +238,139 @@ export default function ThreadScreen() {
   // longer lists (already resolved, or outside the projection's coverage).
   const pendingApprovals = pendingForThread.filter(item => item.kind === 'approval')
 
-  const load = useCallback(
+  const fetchThread = useCallback(
     async (mode: 'initial' | 'refresh') => {
       if (client === null || threadId === '') {
+        setView(null)
+        setLiveView(false)
+        setActivity(null)
         setLoading(false)
+        setRefreshing(false)
         return
       }
+      const token = ++loadTokenRef.current
       const startedAt = generationRef.current
+      const current = () => generationRef.current === startedAt && token === loadTokenRef.current
       if (mode === 'refresh') setRefreshing(true)
       try {
         // `threads.open` needs the trace id the Host logs; `newCommandId` is the UUID v4 source.
         const raw = await client.openThread({ threadId, traceId: newCommandId() })
-        if (generationRef.current !== startedAt) return
+        if (!current()) return
         const read = readThreadView(raw)
         if (read.ok) {
+          if (read.value.id !== threadId) {
+            // Only a reply for another thread is rejected outright.
+            setView(null)
+            setLiveView(false)
+            setActivity(null)
+            setError('The Host answered for a different thread.')
+            return
+          }
+          // Activity is optional for viewing: a missing/old agentRuns field or an
+          // unreadable activity shape never clears messages, approvals or composer.
+          const activityRead = readThreadActivity(raw)
+          const activityKnown = activityRead.ok && activityRead.value.threadId === threadId
           setView(read.value)
+          setLiveView(liveRef.current)
+          setActivity(liveRef.current && activityKnown ? activityRead.value : null)
           setError(null)
           setOlderAvailable(read.value.messages.length > 0)
         } else {
           setView(null)
+          setLiveView(false)
+          setActivity(null)
           setError(read.error)
         }
       } catch (failure) {
-        if (generationRef.current !== startedAt) return
+        if (!current()) return
         if (isSessionLost(failure)) {
-          session.reportSessionLost(describeError(failure, 'The session has ended. Sign in again.'))
+          reportSessionLost(describeError(failure, 'The session has ended. Sign in again.'))
           return
         }
         setView(null)
+        setLiveView(false)
+        setActivity(null)
         setError(describeError(failure, 'This thread could not be read.'))
       } finally {
-        if (generationRef.current === startedAt) {
+        if (current()) {
           setLoading(false)
           setRefreshing(false)
         }
       }
     },
-    [client, threadId, session]
+    [client, threadId, reportSessionLost]
   )
+
+  // One read in flight at a time: requests arriving during it are coalesced into
+  // a single follow-up instead of starting parallel openThread calls.
+  const fetchThreadRef = useRef(fetchThread)
+  fetchThreadRef.current = fetchThread
+  const inFlightRef = useRef<Promise<void> | null>(null)
+  const queuedRef = useRef<Promise<void> | null>(null)
+  const load = useCallback((mode: 'initial' | 'refresh'): Promise<void> => {
+    function start(nextMode: 'initial' | 'refresh'): Promise<void> {
+      if (inFlightRef.current !== null) {
+        const existing = queuedRef.current
+        if (existing !== null) return existing
+        const previous = inFlightRef.current
+        const scope = loadScopeRef.current
+        let queued: Promise<void> | null = null
+        const after = (): Promise<void> => {
+          if (queuedRef.current === queued) queuedRef.current = null
+          if (scope !== loadScopeRef.current) return Promise.resolve()
+          return start('refresh')
+        }
+        queued = previous.then(after, after)
+        queuedRef.current = queued
+        return queued
+      }
+      const run = fetchThread(nextMode)
+      inFlightRef.current = run
+      const scope = loadScopeRef.current
+      const clear = () => {
+        if (scope === loadScopeRef.current && inFlightRef.current === run) inFlightRef.current = null
+      }
+      void run.then(clear, clear)
+      return run
+    }
+    return start(mode)
+  }, [fetchThread])
+
+  // A different thread or account never keeps another projection or activity.
+  useEffect(() => {
+    loadTokenRef.current += 1
+    questionsTokenRef.current += 1
+    loadScopeRef.current += 1
+    inFlightRef.current = null
+    queuedRef.current = null
+    setView(null)
+    setLiveView(false)
+    setActivity(null)
+    setError(null)
+    setOlderAvailable(false)
+    setQuestions([])
+    setQuestionsError(null)
+  }, [threadId, generation])
 
   useEffect(() => {
     void load('initial')
-  }, [load, session.revision])
+  }, [load, generation])
+
+  // Only a confirmed Host invalidation (session.revision) re-reads the projection.
+  // Connection transitions never add a second read.
+  useEffect(() => {
+    if (revision === revisionRef.current) return
+    revisionRef.current = revision
+    void load('refresh')
+  }, [revision, load])
+
+  // Disconnected is not live: drop live-only facts so stale work/approvals are hidden at once.
+  useEffect(() => {
+    if (!live) {
+      setLiveView(false)
+      setActivity(null)
+    }
+  }, [live])
 
   /**
    * The Pi dialogs the Host is waiting on for this thread. Read on open, on every Host
@@ -276,12 +381,14 @@ export default function ThreadScreen() {
    */
   const loadQuestions = useCallback(async () => {
     if (client === null || threadId === '') return
+    const token = ++questionsTokenRef.current
     const startedAt = generationRef.current
+    const current = () => generationRef.current === startedAt && token === questionsTokenRef.current
     try {
       const verified = readPiQuestions(await client.listPiQuestions(threadId), threadId) as
         | { ok: true; value: PiQuestionView[] }
         | { ok: false; error: string }
-      if (generationRef.current !== startedAt) return
+      if (!current()) return
       if (!verified.ok) {
         setQuestions([])
         setQuestionsError(verified.error)
@@ -292,20 +399,26 @@ export default function ThreadScreen() {
       setQuestions(verified.value.filter(item => !answeredQuestions.current.has(piQuestionKey(item))))
       setQuestionsError(null)
     } catch (failure) {
-      if (generationRef.current !== startedAt) return
+      if (!current()) return
       if (isSessionLost(failure)) {
-        session.reportSessionLost(describeError(failure, 'The session has ended. Sign in again.'))
+        reportSessionLost(describeError(failure, 'The session has ended. Sign in again.'))
         return
       }
       // An unreadable list is not an empty one: nothing here is answerable until it reads.
       setQuestions([])
       setQuestionsError(describeError(failure, 'Questions waiting for an answer could not be read.'))
     }
-  }, [client, threadId, session])
+  }, [client, threadId, reportSessionLost])
 
   useEffect(() => {
     void loadQuestions()
-  }, [loadQuestions, session.revision])
+  }, [loadQuestions, generation])
+
+  useEffect(() => {
+    if (revision === questionsRevisionRef.current) return
+    questionsRevisionRef.current = revision
+    void loadQuestions()
+  }, [revision, loadQuestions])
 
   // A pending send still owns the text it was composed from; give it back once,
   // and only into an empty composer so a later edit is never overwritten.
@@ -371,7 +484,7 @@ export default function ThreadScreen() {
       if (outcome.ok) {
         session.settleCommand({ key: sendKey, commandId, outcome: 'confirmed' })
         setDraft('')
-        await load('refresh')
+        // A public message write is confirmed by the Host invalidation; no second read here.
         return
       }
       if (outcome.final) {
@@ -699,7 +812,50 @@ export default function ThreadScreen() {
             ))
           : null}
 
-        {view !== null
+        {live && activity !== null && activity.activeRuns.length > 0 ? (
+          <View
+            testID="thread-active-work"
+            style={[styles.approval, { backgroundColor: theme.colors.card, borderColor: theme.colors.border, borderRadius: theme.radius.surface }]}
+          >
+            <Text style={{ color: theme.colors.muted, fontSize: theme.text.meta, letterSpacing: 0.6 }}>ACTIVE WORK</Text>
+            <Text style={{ color: theme.colors.text, fontSize: theme.text.body, fontWeight: '600' }}>
+              {activity.activeRuns.length === 1
+                ? 'One run is still in progress.'
+                : `${activity.activeRuns.length} runs are still in progress.`}
+            </Text>
+            {activity.activeRuns.map(run => (
+              <Text key={run.id} style={{ color: theme.colors.muted, fontSize: theme.text.meta }}>
+                {`${run.agentName ?? run.agentId ?? 'Active run'} · ${run.status}`}
+              </Text>
+            ))}
+          </View>
+        ) : null}
+
+        {!live && view !== null ? (
+          <View style={[styles.notice, { borderColor: theme.colors.border, borderRadius: theme.radius.control }]}>
+            <Text style={{ color: theme.colors.muted, fontSize: theme.text.meta }}>
+              Offline — active work and approvals are hidden until the Host reconnects.
+            </Text>
+          </View>
+        ) : null}
+
+        {live && view !== null && liveView && activity === null ? (
+          <View style={[styles.notice, { borderColor: theme.colors.border, borderRadius: theme.radius.control }]}>
+            <Text style={{ color: theme.colors.muted, fontSize: theme.text.meta }}>
+              Active work could not be read; messages and approvals are still usable.
+            </Text>
+          </View>
+        ) : null}
+
+        {live && view !== null && !liveView ? (
+          <View style={[styles.notice, { borderColor: theme.colors.border, borderRadius: theme.radius.control }]}>
+            <Text style={{ color: theme.colors.muted, fontSize: theme.text.meta }}>
+              Reconnected — pull to refresh to reload active work and approvals.
+            </Text>
+          </View>
+        ) : null}
+
+        {live && liveView && view !== null
           ? view.approvals.map(card => (
               <View
                 key={card.id}

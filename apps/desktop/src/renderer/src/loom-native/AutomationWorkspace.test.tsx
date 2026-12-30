@@ -322,6 +322,68 @@ describe('previewing an unsaved schedule', () => {
     expect(panel.querySelector('time')).toBeNull()
     expect(client.calls.map(call => call.method)).toEqual(['automations.list', 'automations.previewSchedule', 'automations.previewSchedule'])
   })
+
+  it('previews hourly, monthly and specific-weekday presets as five-field Cron with local time', async () => {
+    const { client, host, panel, repeat } = await editor(() => ready(['2026-01-12T09:30:00+01:00']))
+    await select(repeat, 'hourly')
+    await advance(250)
+    expect(client.calls.at(-1)?.params).toEqual({ scheduleKind: 'cron', scheduleExpr: '0 * * * *', timezone: 'local' })
+    expect(panel.textContent).toContain('每小时')
+    await type(host.querySelector<HTMLInputElement>('input[aria-label="分钟"]')!, '30')
+    await advance(250)
+    expect(client.calls.at(-1)?.params).toEqual({ scheduleKind: 'cron', scheduleExpr: '30 * * * *', timezone: 'local' })
+    await select(repeat, 'monthly')
+    await advance(250)
+    expect(client.calls.at(-1)?.params).toEqual({ scheduleKind: 'cron', scheduleExpr: '30 9 1 * *', timezone: 'local' })
+    await select(host.querySelector<HTMLSelectElement>('select[aria-label="每月第几日"]')!, '15')
+    await advance(250)
+    expect(client.calls.at(-1)?.params).toEqual({ scheduleKind: 'cron', scheduleExpr: '30 9 15 * *', timezone: 'local' })
+    await select(repeat, 'days')
+    await advance(250)
+    expect(client.calls.at(-1)?.params).toEqual({ scheduleKind: 'cron', scheduleExpr: '30 9 * * 1', timezone: 'local' })
+    await click(button(host, '周三'))
+    await advance(250)
+    expect(client.calls.at(-1)?.params).toEqual({ scheduleKind: 'cron', scheduleExpr: '30 9 * * 1,3', timezone: 'local' })
+    expect(panel.textContent).toContain('每周一、周三 09:30')
+  })
+
+  it('never previews an empty weekday selection, invalid date or out-of-range visual fields', async () => {
+    const { client, host, panel, repeat } = await editor(() => ready(['2026-01-12T09:00:00+01:00']))
+    await select(repeat, 'once')
+    await advance(250)
+    expect(panel.textContent).toContain('请选择日期')
+    expect(panel.querySelector('time')).toBeNull()
+
+    await select(repeat, 'days')
+    await advance(250)
+    const callsAfterDays = client.calls.length
+    expect(client.calls.at(-1)?.params).toEqual({ scheduleKind: 'cron', scheduleExpr: '0 9 * * 1', timezone: 'local' })
+    await click(button(host, '周一'))
+    expect(button(host, '周一').getAttribute('aria-pressed')).toBe('true')
+    await advance(250)
+    expect(client.calls.length).toBe(callsAfterDays)
+
+    await select(repeat, 'hourly')
+    await advance(250)
+    const callsAfterHourly = client.calls.length
+    await type(host.querySelector<HTMLInputElement>('input[aria-label="分钟"]')!, '99')
+    await advance(250)
+    expect(client.calls.length).toBe(callsAfterHourly)
+    expect(panel.textContent).toContain('请选择时间')
+    expect(panel.querySelector('time')).toBeNull()
+  })
+
+  it('keeps previews on the scheduler local timezone and surfaces Core timezone rejection', async () => {
+    const { client, host, panel, repeat } = await editor(() => ({
+      status: 'invalid', code: 'automation.invalid_schedule',
+      message: "Automation schedules use the scheduler's local timezone"
+    }))
+    await select(repeat, 'monthly')
+    await advance(250)
+    expect(client.calls.at(-1)?.params).toMatchObject({ scheduleKind: 'cron', timezone: 'local' })
+    expect(host.querySelector('select[aria-label="时区"]')).toBeNull()
+    expect(panel.textContent).toContain("这个时间无法运行：Automation schedules use the scheduler's local timezone")
+  })
 })
 
 describe('the 定时任务 workspace reads Core and sends the shared command payloads', () => {
@@ -514,5 +576,62 @@ describe('the 定时任务 workspace reads Core and sends the shared command pay
 
     await click(entries[3]!.querySelector('button')!)
     expect(opened).toEqual(['thread_b'])
+  })
+
+  it('creates an automation from the hourly visual preset as existing Cron', async () => {
+    const created = view({ automationId: 'atm_new', version: 1, name: '每小时巡检', schedule: { kind: 'cron', expression: '30 * * * *' } })
+    const client = fakeClient((method) => {
+      if (method === 'automations.list') return { automations: [], nextCursor: null, truncated: false }
+      if (method === 'automations.create') return applied({ ...created }, 'automations.create')
+      throw new Error(method)
+    })
+    const host = await mount(createElement(AutomationWorkspace, { environment: environment(client), agents: AGENTS, onOpenThread: () => {} }))
+    const detail = host.querySelector('.ln-automation-form')!
+    await type(detail.querySelector<HTMLInputElement>('input')!, '每小时巡检')
+    await type(detail.querySelector<HTMLTextAreaElement>('textarea')!, '整理最新进展')
+    await select(detail.querySelectorAll<HTMLSelectElement>('select')[1]!, 'hourly')
+    await type(host.querySelector<HTMLInputElement>('input[aria-label="分钟"]')!, '30')
+    await click(button(host, '保存'))
+    const call = client.calls.find((entry) => entry.method === 'automations.create')!
+    expect(call.params.command).toMatchObject({ schedule: { kind: 'cron', expression: '30 * * * *' } })
+    expect(JSON.stringify(call.params)).not.toContain('preset')
+  })
+
+  it('keeps an existing raw custom Cron expression when saved without edits', async () => {
+    const expression = '*/15 9-18 * * 1-5'
+    const current = view({ schedule: { kind: 'cron', expression } })
+    const client = fakeClient((method) => {
+      if (method === 'automations.list') return { automations: [current], nextCursor: null, truncated: false }
+      if (method === 'automations.runs.list') return { runs: [], nextCursor: null, truncated: false }
+      if (method === 'automations.update') return applied({ ...current }, 'automations.update')
+      if (method === 'automations.get') return current
+      throw new Error(method)
+    })
+    const host = await mount(createElement(AutomationWorkspace, { environment: environment(client), agents: AGENTS, onOpenThread: () => {} }))
+    await click(rowButton(host, '每日简报'))
+    const cron = host.querySelector<HTMLInputElement>('input[aria-label="5 段 Cron 表达式"]')!
+    expect(cron.value).toBe(expression)
+    await click(button(host, '保存'))
+    const call = client.calls.find((entry) => entry.method === 'automations.update')!
+    expect((call.params.command as Record<string, unknown>).schedule).toEqual({ kind: 'cron', expression })
+  })
+
+  it('reopens a canonical visual monthly Cron as visual controls and saves it unchanged', async () => {
+    const expression = '0 10 15 * *'
+    const current = view({ schedule: { kind: 'cron', expression } })
+    const client = fakeClient((method) => {
+      if (method === 'automations.list') return { automations: [current], nextCursor: null, truncated: false }
+      if (method === 'automations.runs.list') return { runs: [], nextCursor: null, truncated: false }
+      if (method === 'automations.update') return applied({ ...current }, 'automations.update')
+      if (method === 'automations.get') return current
+      throw new Error(method)
+    })
+    const host = await mount(createElement(AutomationWorkspace, { environment: environment(client), agents: AGENTS, onOpenThread: () => {} }))
+    await click(rowButton(host, '每日简报'))
+    expect(host.querySelector<HTMLSelectElement>('select[aria-label="每月第几日"]')?.value).toBe('15')
+    expect(host.querySelector<HTMLInputElement>('input[aria-label="时间"]')?.value).toBe('10:00')
+    await click(button(host, '保存'))
+    const call = client.calls.find((entry) => entry.method === 'automations.update')!
+    expect((call.params.command as Record<string, unknown>).schedule).toEqual({ kind: 'cron', expression })
   })
 })

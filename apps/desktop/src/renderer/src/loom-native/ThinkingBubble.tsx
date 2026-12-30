@@ -1,6 +1,6 @@
-// 来源 pibot@6741737 web/src/Host.tsx:6161-6163；展开口径照 Mikka
-// reference/mikka-current/components/ai-elements/reasoning.tsx:72-113（运行中展开、收尾自动折叠一次、
-// 记录本次思考时长、用户可随时再点开）。
+// 来源 pibot@6741737 web/src/Host.tsx:6161-6163；折叠口径保留 Mikka
+// reference/mikka-current/components/ai-elements/reasoning.tsx:72-113 的生命周期：默认收起、
+// 记录本次思考时长、用户可随时再点开；运行中也不自动展开正文。
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import type { AgentProfile } from './types'
 import type { ChatThinkingEntry } from './thinking-projection'
@@ -10,15 +10,15 @@ import { UiText, uiAttribute } from '../interface-language'
 import './thinking.css'
 
 /**
- * 自动展开/收起的唯一口径：**这一块还在写**时默认展开，run 收尾后默认收起。
+ * 展开/收起的唯一口径：**运行中与收尾都默认收起**，只有用户自己点过才展开。
  *
  * `choice` 是用户自己点过之后的选择（null = 没点过）。阶段切换（运行中 → 收尾）由
- * `ThinkingBubble` 把 `choice` 清回 null，于是回到该阶段的默认：运行中展开、收尾折叠。
- * 收尾之后用户再点开，`choice` 就一直是 true，不会被下一帧的默认值顶回去。
+ * `ThinkingBubble` 把 `choice` 清回 null，于是回到默认收起；收尾之后用户再点开，
+ * `choice` 就一直是 true，不会被下一帧的默认值顶回去。
  * 纯函数，测试与渲染共用同一口径（不写第二套判断）。
  */
-export function thinkingBubbleOpen(choice: boolean | null, live: boolean): boolean {
-  return choice ?? live
+export function thinkingBubbleOpen(choice: boolean | null, _live: boolean): boolean {
+  return choice ?? false
 }
 
 /** ISO 时间戳 → 毫秒；缺失或解析不了就当「数据没有时间戳」，绝不拿 0 兜底伪造一个起点。 */
@@ -30,7 +30,7 @@ function thinkingStartedAtMs(value: string | null | undefined): number | null {
 
 /** 一块思考的摘要里除正文之外的全部事实；缺省即历史数据（旧快照/直接调用）。 */
 export type ThinkingBubbleFacts = {
-  /** run 仍在运行：自动展开、显示「思考中…」脉冲，并跟着最新正文滚动。 */
+  /** run 仍在运行：显示「思考中…」脉冲；用户展开正文时跟着最新正文滚动。 */
   live?: boolean
   /**
    * 这一块第一条证据的 ISO 时间（`ChatThinkingEntry.occurredAt`）。有它就从那一刻开始计时；
@@ -42,9 +42,9 @@ export type ThinkingBubbleFacts = {
 /**
  * 思考块：一行 `<button aria-expanded>` 摘要 + 折叠体里的纯 `<pre>` 正文。
  *
- * 状态机照 Mikka `Reasoning`：运行中默认展开并显示 `思考中…`；收尾时自动折叠一次，摘要变成
- * `已思考 {n} 秒`（时长未知时只写 `已思考`）；用户点按钮可以再展开，之后的刷新/重渲染不会
- * 把它收回，只有下一次运行阶段开始才回到「展开」默认。
+ * 状态机沿用 Mikka `Reasoning` 的生命周期，但默认收起：运行中显示 `思考中…` 脉冲且正文收起；
+ * 收尾时再自动折叠一次，摘要变成 `已思考 {n} 秒`（时长未知时只写 `已思考`）；用户点按钮可以展开
+ * 真实已脱敏正文，之后的刷新/重渲染不会把它收回，只有下一次运行阶段开始才回到「收起」默认。
  *
  * 正文是纯 `<pre>` 文本节点：Core 已遮蔽过的正文原样交给浏览器转义显示，这里不解析 markdown、
  * 不 `dangerouslySetInnerHTML`、不做任何正则改写。没有正文就返回 `null`，不画空壳。

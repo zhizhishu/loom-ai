@@ -143,7 +143,7 @@ async function openArtifact(c, config) {
   const opened = await browser.wait(`(() => [...document.querySelectorAll('button.ln-artifact-card')].some(node => (node.innerText || '').includes(${quoted(name)})))`, 60000).then(() => true).catch(() => false)
   assert.ok(opened, `Missing product UI: artifact card for ${name} is not in the transcript`)
   await browser.click(`(() => [...document.querySelectorAll('button.ln-artifact-card')].find(node => (node.innerText || '').includes(${quoted(name)})))()`)
-  await browser.wait('!!document.querySelector(".ln-artifact-dialog")', 30000)
+  await browser.wait('!!document.querySelector(".ln-artifact-reader")', 30000)
   await browser.wait('!document.body.innerText.includes("正在读取正文")', 60000).catch(() => {})
   return browser
 }
@@ -152,7 +152,7 @@ async function assertDownloadSha(c, config, label) {
   if (!config.sha256 && !(config.workspaceRoot && config.relativePath)) blocked('Download SHA requires sha256 or workspaceRoot + relativePath')
   const directory = join(c.out, 'downloads')
   const result = await downloadArtifact(c, directory, async () => {
-    await c.browser.click('document.querySelector(".ln-artifact-dialog button[aria-label=\\"下载文件\\"], .ln-artifact-dialog button[aria-label=\\"下载原件\\"]")')
+    await c.browser.click('document.querySelector(".ln-artifact-reader button[aria-label=\\"下载文件\\"], .ln-artifact-reader button[aria-label=\\"下载原件\\"]")')
   })
   await c.terminalHash(result.path)
   if (config.sha256) assert.equal(result.sha256, config.sha256, `${label} downloaded bytes do not match the supplied sha256`)
@@ -205,10 +205,10 @@ export async function V07(c) {
   await generateOffice(c, config, 'docx')
   await openArtifact(c, config)
   await c.browser.wait(
-    '(() => { const d = document.querySelector(".ln-artifact-dialog"); if (!d) return false; if (d.querySelector(".ln-artifact-state[data-state=error], .ln-artifact-state[data-state=unavailable]")) return true; if (d.querySelector(".ln-artifact-state[data-state=reading]")) return false; if (d.querySelector(".ln-artifact-pdf")) return [...d.querySelectorAll(".ln-artifact-pdf-page-text")].some(el => (el.textContent || "").trim().length > 0); return (d.innerText || "").trim().length > 0 })()',
+    '(() => { const d = document.querySelector(".ln-artifact-reader"); if (!d) return false; if (d.querySelector(".ln-artifact-state[data-state=error], .ln-artifact-state[data-state=unavailable]")) return true; if (d.querySelector(".ln-artifact-state[data-state=reading]")) return false; if (d.querySelector(".ln-artifact-pdf")) return [...d.querySelectorAll(".ln-artifact-pdf-page-text")].some(el => (el.textContent || "").trim().length > 0); return (d.innerText || "").trim().length > 0 })()',
     60000
   )
-  const body = await c.browser.evaluate(`(() => { const dialog = document.querySelector('.ln-artifact-dialog'); if (!dialog) return null; const state = dialog.querySelector('.ln-artifact-state[data-state]'); return { text: (dialog.innerText || '').slice(0, 6000), state: state ? (state.getAttribute('data-state') || '') + ':' + (state.innerText || '').slice(0, 120) : null, markdown: Boolean(dialog.querySelector('.ln-markdown')), pre: Boolean(dialog.querySelector('pre.ln-artifact-text')) } })()`)
+  const body = await c.browser.evaluate(`(() => { const dialog = document.querySelector('.ln-artifact-reader'); if (!dialog) return null; const state = dialog.querySelector('.ln-artifact-state[data-state]'); return { text: (dialog.innerText || '').slice(0, 6000), state: state ? (state.getAttribute('data-state') || '') + ':' + (state.innerText || '').slice(0, 120) : null, markdown: Boolean(dialog.querySelector('.ln-markdown')), pre: Boolean(dialog.querySelector('pre.ln-artifact-text')) } })()`)
   await c.shots('docx-preview', true)
   await c.receipt('docx-preview', { state: body?.state, markdown: body?.markdown, pre: body?.pre, markerFound: (body?.text ?? '').includes(config.marker) })
   assert.ok(body, 'artifact dialog disappeared before asserting the docx body')

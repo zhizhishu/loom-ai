@@ -922,6 +922,31 @@ human-confirmed capability proposal flow from two local MIT reference snapshots:
 - RokBot (`f51089db92907cf7c000b7deaeb55486fc3d2f10`, local snapshot `rokbot`):
   `web/client/vnc-bridge.js` (single-use ticket-bound WebSocket VNC bridging
   without placing session credentials in the WebSocket URL).
+- RokBot (`018a21838cb50f0ce02c289e1071efd7a2dca676`, local snapshot `rokbot`):
+  `packages/host/src/kernel/engine/turn-steer.ts` (short progress questions) and
+  `packages/web-ui/src/components/chat/TaskCapsule.tsx` (collapsible activity summary)
+  adapted in `apps/desktop/src/renderer/src/loom-native/progress-question.ts` and
+  `RunningActivity.tsx`. The same snapshot informed these further adaptations:
+  `packages/web-ui/src/components/common/HostModelPicker.tsx` (model conflict feedback and confirmed selection),
+  `packages/web-ui/src/components/plugins/PluginMarketplacePanel.tsx` (responsive card grid, icon sizing and pill actions in `plugin-marketplace.css`),
+  `packages/web-ui/src/components/settings/SettingsModal.tsx` and
+  `packages/web-ui/src/styles/app.css` (settings overlay, pane motion and phone
+  navigation in LoomApp, SettingsPage, SettingsSidebar and settings-page.css),
+  `packages/web-ui/src/components/workspace/{WorkspacePage,Sidebar}.tsx`,
+  `packages/web-ui/src/components/chat/{Composer,TranscriptList,BotActivityRow}.tsx`
+  and `packages/web-ui/src/styles/app.css` (responsive workspace navigation,
+  conversation column, composer, activity and disclosure in LOOM's native renderer),
+  `packages/web-ui/src/components/workspace/SpotlightShell.tsx` (Quick Ask),
+  `packages/web-ui/src/components/canvas/CanvasViewerModal.tsx` (versioned image comments),
+  `packages/protocol/src/cron-humanize.ts` and `ios/Sources/RokBotCore/RoutineScheduleFormatter.swift` (schedule presets),
+  `ios/Sources/RokBotCore/VoiceCallEngine.swift` and `packages/web-ui/src/components/chat/VoiceCallOverlay.tsx`
+  (local dictation and speech lifecycle), `ios/WidgetExtension/RokBotLiveActivityWidget.swift`
+  (iOS Live Activity layout), `packages/web-ui/src/components/chat/TeachRecorderPanel.tsx` and
+  `packages/host/src/kernel/teach.ts` (canvas skill drafts), and `desktop/src/main/cua-driver.ts` (stop vs. handoff).
+- Mikka (`533d43cb7c60857c5602812d553fdfd72975ebe1`, local snapshot `mikka-current`):
+  `lib/computer/local-authority.ts` and `lib/computer/store.ts` (device-scoped access),
+  `lib/coding-workspace/task-review/anchor.ts` (version binding for feedback).
+  The copyright notices and MIT terms below apply to these adaptations.
 
 LOOM implements its own zero-dependency TypeScript RFB 3.8 canvas viewport
 (`apps/desktop/src/renderer/src/loom-native/RfbViewport.tsx`), Rust Axum

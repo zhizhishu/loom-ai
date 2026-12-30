@@ -54,6 +54,8 @@ pub struct FastloopReply {
     pub text: String,
     pub tool_calls: BTreeMap<usize, Value>,
     pub finish_reason: Option<String>,
+    /// Provider-reported prompt-cache reads for this exact response; absent when unknown or contradictory.
+    pub cache_read_tokens: Option<u64>,
 }
 
 impl FastloopReply {
@@ -195,6 +197,26 @@ struct Output {
     section: Section,
     pending: String,
     reply: FastloopReply,
+    prompt_tokens: Option<u64>,
+    total_tokens: Option<u64>,
+    cache_miss_tokens: Option<u64>,
+    cache_conflict: bool,
+}
+
+const JS_MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
+
+// Omitted fields say nothing. A present, malformed or conflicting count invalidates
+// cache reporting for this response, not the answer itself.
+fn merge_token_count(previous: &mut Option<u64>, field: Option<&Value>) -> bool {
+    let Some(field) = field else { return true };
+    let Some(count) = field.as_u64().filter(|n| *n <= JS_MAX_SAFE_INTEGER) else {
+        return false;
+    };
+    if previous.is_some_and(|n| n != count) {
+        return false;
+    }
+    *previous = Some(count);
+    true
 }
 
 impl Output {
@@ -259,6 +281,41 @@ impl Output {
         self.emit(tail, matches!(self.section, Section::Think), public, send);
     }
 
+    fn observe_usage(&mut self, chunk: &Value) {
+        let Some(usage) = chunk.get("usage").filter(|u| !u.is_null()) else {
+            return;
+        };
+        if self.cache_conflict {
+            return;
+        }
+        let read = &mut self.reply.cache_read_tokens;
+        let valid = usage.is_object()
+            && usage
+                .get("prompt_tokens_details")
+                .is_none_or(|d| d.is_object() || d.is_null())
+            && merge_token_count(read, usage.pointer("/prompt_tokens_details/cached_tokens"))
+            && merge_token_count(read, usage.get("prompt_cache_hit_tokens"))
+            && merge_token_count(&mut self.prompt_tokens, usage.get("prompt_tokens"))
+            && merge_token_count(&mut self.total_tokens, usage.get("total_tokens"))
+            && merge_token_count(
+                &mut self.cache_miss_tokens,
+                usage.get("prompt_cache_miss_tokens"),
+            );
+        // Totals can disprove a read, but never supply one by subtraction.
+        let split = read
+            .zip(self.cache_miss_tokens)
+            .map(|(hit, miss)| hit + miss);
+        if !valid
+            || matches!((*read, self.prompt_tokens), (Some(hit), Some(prompt)) if hit > prompt)
+            || matches!((split, self.prompt_tokens), (Some(sum), Some(prompt)) if sum != prompt)
+            || matches!((self.prompt_tokens.or(split).or(*read), self.total_tokens),
+                (Some(input), Some(total)) if input > total)
+        {
+            *read = None;
+            self.cache_conflict = true;
+        }
+    }
+
     fn choice(
         &mut self,
         chunk: Value,
@@ -268,6 +325,7 @@ impl Output {
         if chunk.get("error").is_some() {
             return Err("provider stream error".into());
         }
+        self.observe_usage(&chunk);
         let Some(c) = chunk["choices"].get(0) else {
             return Ok(());
         };
@@ -410,6 +468,19 @@ pub async fn request_step(
     history: &mut Vec<Value>,
     send: &mut (dyn FnMut(FastloopDelta) + Send),
 ) -> Result<FastloopReply, String> {
+    let mut reply = request_step_inner(input, inbox, history, send, true).await?;
+    // Cache evidence belongs only to an isolated ask, never a shared or retried turn.
+    reply.cache_read_tokens = None;
+    Ok(reply)
+}
+
+async fn request_step_inner(
+    input: &FastloopStep<'_>,
+    inbox: &FastloopInbox,
+    history: &mut Vec<Value>,
+    send: &mut (dyn FnMut(FastloopDelta) + Send),
+    allow_length_retry: bool,
+) -> Result<FastloopReply, String> {
     let url = reqwest::Url::parse(input.endpoint).map_err(|_| "invalid model endpoint")?;
     let loopback = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
     if !(url.scheme() == "https" || (url.scheme() == "http" && loopback))
@@ -455,13 +526,60 @@ pub async fn request_step(
         }
         let reply = stream.finish(input.public_reasoning, send)?;
         let wider = budget.saturating_mul(2);
-        if attempt == 0 && wider > budget && reply.needs_more_room() {
+        if allow_length_retry && attempt == 0 && wider > budget && reply.needs_more_room() {
             budget = wider;
             continue;
         }
         return Ok(reply);
     }
     unreachable!("two attempts always return a reply or error")
+}
+
+/// Stable, dynamic-free system prefix for isolated foreground asks.
+pub const ISOLATED_SYSTEM_PREFIX: &str = "You are LOOM, a concise, responsive personal assistant.";
+
+fn isolated_step<'a>(
+    endpoint: &'a str,
+    api_key: Option<&'a str>,
+    model: &'a str,
+) -> FastloopStep<'a> {
+    FastloopStep {
+        endpoint,
+        api_key,
+        model,
+        system: ISOLATED_SYSTEM_PREFIX,
+        memory: &[],
+        memory_budget_bytes: 0,
+        tools: &[],
+        effort: Some("off"),
+        max_tokens: 4096,
+        public_reasoning: false,
+    }
+}
+
+/// One user-triggered, tool-less foreground ask. It never reads prior turns,
+/// global memory, tools or the thread-scoped inbox, and has no delta callback.
+pub async fn request_isolated(
+    endpoint: &str,
+    api_key: Option<&str>,
+    model: &str,
+    question: &str,
+) -> Result<FastloopReply, String> {
+    if question.trim().is_empty() || question.len() > 65_536 {
+        return Err("invalid_text".into());
+    }
+    let step = isolated_step(endpoint, api_key, model);
+    // A private empty inbox keeps the shared thread inbox untouched; the only
+    // history entry is this request's user question.
+    let inbox = FastloopInbox::default();
+    let mut history = vec![json!({"role":"user","content":question})];
+    let mut discard = |_: FastloopDelta| {};
+    // A single foreground ask is billed once: never auto-retry an empty length finish.
+    let reply = request_step_inner(&step, &inbox, &mut history, &mut discard, false).await?;
+    if !reply.tool_calls.is_empty() {
+        return Err("isolated provider returned tool calls".into());
+    }
+    Ok(reply)
 }
 
 #[cfg(test)]
@@ -602,6 +720,7 @@ mod tests {
     fn only_empty_length_finish_can_expand() {
         let mut r = FastloopReply {
             finish_reason: Some("length".into()),
+            cache_read_tokens: Some(12),
             ..Default::default()
         };
         assert!(r.needs_more_room());
@@ -613,5 +732,182 @@ mod tests {
         r.text.clear();
         r.finish_reason = Some("stop".into());
         assert!(!r.needs_more_room());
+    }
+
+    #[test]
+    fn isolated_step_keeps_only_the_stable_prefix_and_user_question() {
+        let step = isolated_step("", None, "");
+        assert_eq!(step.system, ISOLATED_SYSTEM_PREFIX);
+        assert!(step.memory.is_empty());
+        assert!(step.tools.is_empty());
+        assert_eq!(step.effort, Some("off"));
+        assert!(!step.public_reasoning);
+        let inbox = FastloopInbox::default();
+        let mut history = vec![json!({"role":"user","content":"orchard"})];
+        let out = messages_for_step(&step, &inbox, &mut history);
+        assert_eq!(
+            out,
+            vec![
+                json!({"role":"system","content":ISOLATED_SYSTEM_PREFIX}),
+                json!({"role":"user","content":"orchard"})
+            ]
+        );
+    }
+
+    fn reply_from_stream(frames: &[Value]) -> FastloopReply {
+        let mut stream = Sse::default();
+        let mut emit = |_: FastloopDelta| {};
+        for frame in frames {
+            let event = format!("data: {frame}\n\n");
+            stream.bytes(event.as_bytes(), false, &mut emit).unwrap();
+        }
+        stream.bytes(b"data: [DONE]\n\n", false, &mut emit).unwrap();
+        stream.finish(false, &mut emit).unwrap()
+    }
+
+    fn cache_reply(usage: Option<Value>) -> FastloopReply {
+        let mut frames = vec![
+            json!({"choices":[{"delta":{"content":"可见回答"}}]}),
+            json!({"choices":[{"delta":{},"finish_reason":"stop"}]}),
+        ];
+        if let Some(usage) = usage {
+            frames.push(json!({"choices":[],"usage":usage}));
+        }
+        reply_from_stream(&frames)
+    }
+
+    #[test]
+    fn cache_read_tokens_require_explicit_nonnegative_usage_evidence() {
+        let plain = cache_reply(None);
+        assert_eq!(plain.text, "可见回答");
+        assert_eq!(plain.cache_read_tokens, None);
+        assert_eq!(cache_reply(Some(Value::Null)).cache_read_tokens, None);
+        assert_eq!(
+            cache_reply(Some(json!({"prompt_tokens_details":{"cached_tokens":0}})))
+                .cache_read_tokens,
+            Some(0)
+        );
+        assert_eq!(
+            cache_reply(Some(json!({"prompt_tokens_details":{"cached_tokens":42}})))
+                .cache_read_tokens,
+            Some(42)
+        );
+        assert_eq!(
+            cache_reply(Some(json!({"prompt_cache_hit_tokens":13}))).cache_read_tokens,
+            Some(13)
+        );
+        assert_eq!(
+            cache_reply(Some(json!({
+                "prompt_tokens_details":{"cached_tokens":9},
+                "prompt_cache_hit_tokens":9
+            })))
+            .cache_read_tokens,
+            Some(9)
+        );
+        assert_eq!(
+            cache_reply(Some(json!({
+                "prompt_tokens_details":{"cached_tokens":9},
+                "prompt_cache_hit_tokens":7
+            })))
+            .cache_read_tokens,
+            None
+        );
+        for usage in [
+            json!({"prompt_tokens":12}),
+            json!({"prompt_tokens_details":{}}),
+            json!({"prompt_tokens_details":{"cached_tokens":null}}),
+            json!({"prompt_tokens_details":{"cached_tokens":-1}}),
+            json!({"prompt_tokens_details":{"cached_tokens":1.5}}),
+            json!({"prompt_tokens_details":{"cached_tokens":"12"}}),
+            json!({"prompt_tokens_details":{"cached_tokens":9_007_199_254_740_992u64}}),
+            json!({"prompt_cache_hit_tokens":-7}),
+            json!({"prompt_cache_hit_tokens":"13"}),
+            json!({"prompt_cache_hit_tokens":4,"prompt_tokens_details":{"cached_tokens":-1}}),
+            json!({"prompt_cache_hit_tokens":"4","prompt_tokens_details":{"cached_tokens":4}}),
+            json!({"prompt_tokens":3,"prompt_cache_hit_tokens":4}),
+            json!({"total_tokens":3,"prompt_cache_hit_tokens":4}),
+            json!({"prompt_tokens_details":[],"prompt_cache_hit_tokens":4}),
+            json!({"prompt_tokens":8,"prompt_cache_hit_tokens":4,"prompt_cache_miss_tokens":3}),
+            json!({"prompt_tokens":8,"prompt_cache_miss_tokens":3}),
+        ] {
+            assert_eq!(cache_reply(Some(usage)).cache_read_tokens, None);
+        }
+        let inline = reply_from_stream(&[json!({
+            "choices":[{"delta":{"content":"回答"},"finish_reason":"stop"}],
+            "usage":{"prompt_tokens_details":{"cached_tokens":5}}
+        })]);
+        assert_eq!(inline.cache_read_tokens, Some(5));
+        let conflicting_stream = reply_from_stream(&[
+            json!({"choices":[{"delta":{"content":"回答"}}]}),
+            json!({"choices":[],"usage":{"prompt_tokens_details":{"cached_tokens":5}}}),
+            json!({"choices":[],"usage":{"prompt_tokens_details":{"cached_tokens":8}}}),
+            json!({"choices":[{"delta":{},"finish_reason":"stop"}]}),
+        ]);
+        assert_eq!(conflicting_stream.cache_read_tokens, None);
+        for contradiction in [
+            json!({"prompt_cache_hit_tokens":"5"}),
+            json!({"prompt_cache_hit_tokens":6}),
+            json!({"prompt_tokens":4}),
+        ] {
+            let reply = reply_from_stream(&[
+                json!({"choices":[{"delta":{"content":"answer"}}],"usage":{"prompt_cache_hit_tokens":5}}),
+                json!({"choices":[],"usage":contradiction}),
+                json!({"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_cache_hit_tokens":5}}),
+            ]);
+            assert_eq!(reply.text, "answer");
+            assert_eq!(reply.cache_read_tokens, None);
+        }
+    }
+
+    #[test]
+    fn interleaved_streams_keep_cache_reads_and_identical_prefixes_separate() {
+        let wire = |answer: &str, cached: u64| {
+            format!(
+                "data: {}\n\ndata: {}\n\ndata: {}\n\ndata: [DONE]\n\n",
+                json!({"choices":[{"delta":{"content":answer}}]}),
+                json!({"choices":[{"delta":{},"finish_reason":"stop"}]}),
+                json!({"choices":[],"usage":{"prompt_tokens_details":{"cached_tokens":cached}}})
+            )
+        };
+        let first_wire = wire("同一系统前缀：甲", 11);
+        let second_wire = wire("同一系统前缀：乙", 22);
+        let mut first_chunks = first_wire.as_bytes().chunks(7);
+        let mut second_chunks = second_wire.as_bytes().chunks(11);
+        let mut first = Sse::default();
+        let mut second = Sse::default();
+        let mut emit = |_: FastloopDelta| {};
+        loop {
+            let mut progress = false;
+            if let Some(chunk) = first_chunks.next() {
+                first.bytes(chunk, false, &mut emit).unwrap();
+                progress = true;
+            }
+            if let Some(chunk) = second_chunks.next() {
+                second.bytes(chunk, false, &mut emit).unwrap();
+                progress = true;
+            }
+            if !progress {
+                break;
+            }
+        }
+        let first = first.finish(false, &mut emit).unwrap();
+        let second = second.finish(false, &mut emit).unwrap();
+        assert_eq!(first.text, "同一系统前缀：甲");
+        assert_eq!(second.text, "同一系统前缀：乙");
+        assert_eq!(first.cache_read_tokens, Some(11));
+        assert_eq!(second.cache_read_tokens, Some(22));
+    }
+
+    #[tokio::test]
+    async fn isolated_request_rejects_empty_or_oversized_questions_before_network() {
+        let endpoint = "http://127.0.0.1:9/chat/completions";
+        assert!(request_isolated(endpoint, None, "m", "").await.is_err());
+        assert!(request_isolated(endpoint, None, "m", "   ").await.is_err());
+        let oversized = "x".repeat(65_537);
+        assert!(
+            request_isolated(endpoint, None, "m", &oversized)
+                .await
+                .is_err()
+        );
     }
 }

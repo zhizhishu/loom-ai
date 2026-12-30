@@ -339,6 +339,251 @@ describe('composer model selection through the actual menu and assistant save se
     expect(request.mock.calls[0][1].command.model).toMatchObject({ modelId: model.id, dshSource: 'web' })
     expect(item('web').getAttribute('aria-checked')).toBe('true')
   })
+  it('shows xhigh and max as 极高 and 最高 and saves the native token', async () => {
+    const piModel: ModelDescriptor = {
+      id: 'pi://model?provider=loom&id=deepseek-v4.1-flash', displayName: 'deepseek-v4.1-flash',
+      isDefault: false, hidden: false, deprecated: false,
+      options: [{ key: 'thinking_level', label: '思考强度', valueType: 'enum', scope: 'session', defaultValue: null,
+        values: ['low', 'medium', 'high', 'xhigh', 'max'].map(value => ({ value, label: value })) }]
+    }
+    const config: MemberRuntimeConfiguration = {
+      ...runtime, model: { mode: 'explicit', modelId: piModel.id, options: { thinking_level: 'xhigh' } }
+    }
+    const request = vi.fn().mockResolvedValue(applied(4))
+    const { trigger, thinking } = await mount(request, { ...profile, runtimeConfiguration: config },
+      { status: 'ready', models: [piModel] }, 'thinking')
+    expect(trigger.textContent).toContain('deepseek-v4.1-flash')
+    expect(thinking.textContent).toContain('思考：极高')
+    expect(document.body.textContent).not.toContain('超高')
+    expect(item('极高').getAttribute('aria-checked')).toBe('true')
+    expect(item('最高')).toBeTruthy()
+    await click(item('最高'))
+    expect(request).toHaveBeenCalledExactlyOnceWith('members.runtime.set', expect.objectContaining({
+      command: expect.objectContaining({ model: { mode: 'explicit', modelId: piModel.id, options: { thinking_level: 'max' } } })
+    }))
+    expect(thinking.textContent).toContain('思考：最高')
+  })
+
+  it('renders the local fallback menu off/low/high/max without minimal/medium/xhigh', async () => {
+    const piModel: ModelDescriptor = {
+      id: 'pi://model?provider=loom&id=deepseek-v4.1-flash', displayName: 'deepseek-v4.1-flash',
+      isDefault: false, hidden: false, deprecated: false,
+      options: [{ key: 'thinking_level', label: '思考强度', valueType: 'enum', scope: 'session', defaultValue: null,
+        values: ['off', 'low', 'high', 'max'].map(value => ({ value, label: value })) }]
+    }
+    const config: MemberRuntimeConfiguration = {
+      ...runtime, model: { mode: 'explicit', modelId: piModel.id, options: { thinking_level: 'high' } }
+    }
+    const request = vi.fn()
+    const { thinking } = await mount(request, { ...profile, runtimeConfiguration: config },
+      { status: 'ready', models: [piModel] }, 'thinking')
+    expect(thinking.textContent).toContain('思考：高')
+    expect(Array.from(document.querySelectorAll('[role="menuitemradio"]')).map(el => el.textContent?.trim()))
+      .toEqual(['关', '低', '高', '最高'])
+    expect(document.querySelector('[role="menu"]')?.textContent).not.toMatch(/极低|极高|中/)
+    expect(request).not.toHaveBeenCalled()
+  })
+
+  it('keeps full validation options while filtering the new menu to four levels and retaining old minimal', async () => {
+    const piModel: ModelDescriptor = {
+      id: 'pi://model?provider=loom&id=deepseek-v4.1-flash', displayName: 'deepseek-v4.1-flash',
+      isDefault: false, hidden: false, deprecated: false,
+      runtimeMetadata: { piThinkingLevels: ['off', 'low', 'high', 'max'] },
+      options: [{ key: 'thinking_level', label: '思考强度', valueType: 'enum', scope: 'session', defaultValue: null,
+        values: ['off', 'minimal', 'low', 'medium', 'high', 'max'].map(value => ({ value, label: value })) }]
+    }
+    const config: MemberRuntimeConfiguration = {
+      ...runtime, model: { mode: 'explicit', modelId: piModel.id, options: { thinking_level: 'minimal' } }
+    }
+    const request = vi.fn().mockResolvedValue(applied(4))
+    const { thinking } = await mount(request, { ...profile, runtimeConfiguration: config },
+      { status: 'ready', models: [piModel] }, 'thinking')
+    expect(thinking.textContent).toContain('思考：极低')
+    expect(document.querySelector('[role="status"]')?.textContent).toBe('已保存 · 可用')
+    expect(Array.from(document.querySelectorAll('[role="menuitemradio"]')).map(el => el.textContent?.trim()))
+      .toEqual(['关', '低', '高', '最高'])
+    await click(item('最高'))
+    expect(request).toHaveBeenCalledExactlyOnceWith('members.runtime.set', expect.objectContaining({
+      command: expect.objectContaining({ model: { mode: 'explicit', modelId: piModel.id, options: { thinking_level: 'max' } } })
+    }))
+  })
+
+  it.each([['off', '关'], ['minimal', '极低'], ['xhigh', '极高'], ['max', '最高']])(
+    'keeps old thinking level %s visible as %s instead of converting it', async (oldValue, label) => {
+      const piModel: ModelDescriptor = {
+        id: 'pi://model?provider=loom&id=deepseek-v4.1-flash', displayName: 'deepseek-v4.1-flash',
+        isDefault: false, hidden: false, deprecated: false,
+        options: [{ key: 'thinking_level', label: '思考强度', valueType: 'enum', scope: 'session', defaultValue: null,
+          values: ['low', 'medium', 'high'].map(value => ({ value, label: value })) }]
+      }
+      const config: MemberRuntimeConfiguration = {
+        ...runtime, model: { mode: 'explicit', modelId: piModel.id, options: { thinking_level: oldValue } }
+      }
+      const request = vi.fn().mockResolvedValue(applied(4))
+      const { thinking } = await mount(request, { ...profile, runtimeConfiguration: config },
+        { status: 'ready', models: [piModel] }, 'thinking')
+      expect(thinking.textContent).toContain('思考：' + label)
+      expect(request).not.toHaveBeenCalled()
+      expect(document.querySelector('[role="status"]')?.textContent).toBe('已保存 · 当前不可用')
+      expect(Array.from(document.querySelectorAll('[role="menuitemradio"]')).map(el => el.textContent?.trim())).toEqual(['低', '中', '高'])
+      expect(item('高').getAttribute('aria-checked')).toBe('false')
+      expect(item('低').getAttribute('aria-checked')).toBe('false')
+      await click(item('中'))
+      expect(request).toHaveBeenCalledExactlyOnceWith('members.runtime.set', expect.objectContaining({
+        command: expect.objectContaining({ model: { mode: 'explicit', modelId: piModel.id, options: { thinking_level: 'medium' } } })
+      }))
+      expect(thinking.textContent).toContain('思考：中')
+    })
+
+  it('does not treat a stale catalog default as a saved old level', async () => {
+    const placeholder: ModelDescriptor = {
+      id: 'pi://runtime-default', displayName: 'Pi native default', isDefault: true, hidden: false, deprecated: false, options: []
+    }
+    const piModel: ModelDescriptor = {
+      id: 'pi://model?provider=loom&id=deepseek-v4.1-flash', displayName: 'deepseek-v4.1-flash',
+      isDefault: false, hidden: false, deprecated: false,
+      options: [{ key: 'thinking_level', label: '思考强度', valueType: 'enum', scope: 'session', defaultValue: 'xhigh',
+        values: ['low', 'medium', 'high'].map(value => ({ value, label: value })) }]
+    }
+    const request = vi.fn()
+    const { thinking } = await mount(request, profile, { status: 'ready', models: [placeholder, piModel] }, 'thinking')
+    expect(thinking.disabled).toBe(false)
+    expect(thinking.textContent).toContain('思考')
+    expect(thinking.textContent).not.toContain('思考：')
+    expect(thinking.textContent).not.toContain('极高')
+    expect(document.querySelector('[role="status"]')).toBeNull()
+    expect(Array.from(document.querySelectorAll('[role="menuitemradio"]')).map(el => el.textContent?.trim())).toEqual(['低', '中', '高'])
+    expect(request).not.toHaveBeenCalled()
+  })
+
+  it('keeps the default thinking pill neutral when no explicit level is selected', async () => {
+    const placeholder: ModelDescriptor = {
+      id: 'pi://runtime-default', displayName: 'Pi native default', isDefault: true, hidden: false, deprecated: false, options: []
+    }
+    const piModel: ModelDescriptor = {
+      id: 'pi://model?provider=loom&id=deepseek-v4.1-flash', displayName: 'deepseek-v4.1-flash',
+      isDefault: false, hidden: false, deprecated: false,
+      options: [{ key: 'thinking_level', label: '思考强度', valueType: 'enum', scope: 'session', defaultValue: null,
+        values: ['off', 'low', 'high', 'max'].map(value => ({ value, label: value })) }]
+    }
+    const { trigger, thinking } = await mount(vi.fn(), profile,
+      { status: 'ready', models: [placeholder, piModel] }, 'thinking')
+    expect(trigger.textContent).toContain('deepseek-v4.1-flash')
+    expect(thinking.disabled).toBe(false)
+    expect(thinking.textContent).toContain('思考')
+    expect(thinking.textContent).not.toContain('思考：')
+    expect(item('最高').getAttribute('aria-checked')).toBe('false')
+  })
+})
+
+describe('settings model review', () => {
+  async function settings(request: ReturnType<typeof vi.fn>, initial = profile) {
+    const client = { request } as unknown as ThreadClient
+    const saved = vi.fn<RuntimeSaved>().mockResolvedValue(undefined), changed = vi.fn()
+    host = document.createElement('div'); document.body.appendChild(host)
+    root = createRoot(host)
+    const render = async (agent: AgentProfile) => {
+      await act(async () => { root!.render(<ComposerModelPicker surface="settings" client={client} agent={agent}
+        catalog={catalog} onSaved={saved} onRetry={vi.fn()} onUnconfirmed={changed}/>) })
+    }
+    await render(initial)
+    const trigger = (name = 'model') => host!.querySelector<HTMLButtonElement>(`[data-testid="settings-${name}"]`)!
+    return { saved, changed, render, trigger }
+  }
+
+  const action = (text: string) => Array.from(document.querySelectorAll<HTMLElement>('button,[role="menuitem"]'))
+    .find(node => node.textContent === text)!
+  const alert = () => document.querySelector('[role="alert"]')?.textContent
+
+  it('keeps the attempted level separate, blocks stale reads and only resaves a fresh configuration on reselect', async () => {
+    const low = { mode: 'explicit' as const, modelId: model.id, options: { reasoning_effort: 'low' } }
+    const initial = { ...profile, runtimeConfiguration: { ...runtime, model: low } }
+    const fresh: MemberRuntimeConfiguration = {
+      ...runtime, model: { ...low, options: { ...low.options, format: 'plain' } },
+      permissions: { ...runtime.permissions, schemaVersion: 2, values: { loom_file_access: 'workspace_read_write' } },
+      piPurge: { mode: 'append', persona: 'New persona from Core' }
+    }
+    const request = vi.fn().mockResolvedValueOnce({ status: 'rejected', code: 'agent_profile.version_conflict', payload: { version: 99 } })
+      .mockResolvedValueOnce(initial).mockResolvedValueOnce({ ...profile, version: 5, runtimeConfiguration: fresh })
+      .mockResolvedValueOnce(applied(6))
+    const { trigger, saved, changed } = await settings(request, initial)
+    await openMenu(trigger('thinking'))
+    await click(item('高'))
+    expect(alert()).toContain('本次未保存')
+    expect(alert()).toContain('你的选择：Flash · 思考：高')
+    expect(alert()).toContain('已知当前值：Flash · 思考：低')
+    expect(item('低').getAttribute('aria-checked')).toBe('true')
+    expect(changed).toHaveBeenCalledTimes(1)
+    await click(item('高'))
+    expect(request).toHaveBeenCalledTimes(1)
+    await click(action('重新读取助手'))
+    expect(alert()).toContain('未能读回最新配置')
+    expect(item('高').getAttribute('aria-disabled')).toBe('true')
+    await click(action('重新读取助手'))
+    expect(request.mock.calls.slice(1)).toEqual([['members.get', { agentId: 'nova' }], ['members.get', { agentId: 'nova' }]])
+    expect(alert()).toContain('请重新选择')
+    expect(document.body.textContent).not.toContain('New persona')
+    expect(saved).not.toHaveBeenCalled()
+    await click(item('高'))
+    expect(request.mock.calls[3][1].command).toEqual({ ...fresh, agentId: 'nova', expectedVersion: 5,
+      model: { ...low, options: { reasoning_effort: 'high', format: 'plain' } } })
+    expect(saved).toHaveBeenCalledTimes(1)
+    expect(alert()).toBeUndefined()
+  })
+
+  it('keeps an accepted but unconfirmed choice outside the menu and ignores a read overtaken by the roster', async () => {
+    let finish!: (value: AgentProfile) => void
+    const request = vi.fn().mockResolvedValueOnce({ status: 'accepted', code: 'ok', payload: { version: 99 } })
+      .mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    const { render, trigger, saved } = await settings(request)
+    await openMenu(trigger()); await click(item('Flash'))
+    await act(async () => { document.querySelector('[role="menu"]')!.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' })) })
+    expect(host!.textContent).toContain('模型保存结果未确认')
+    expect(alert()).toContain('你的选择：Flash')
+    expect(alert()).toContain('已知当前值：跟随引擎默认')
+    await click(action('重新读取助手'))
+    const latest = { ...runtime, model: { mode: 'explicit' as const, modelId: model.id, options: { reasoning_effort: 'high' } } }
+    await render({ ...profile, version: 6, runtimeConfiguration: latest })
+    await act(async () => { finish({ ...profile, version: 4 }) })
+    expect(alert()).toContain('已知当前值：Flash · 思考：高')
+    await click(action('保留当前值'))
+    expect(alert()).toBeUndefined()
+    expect(trigger().textContent).toContain('Flash')
+    expect(request.mock.calls.map(([method]) => method)).toEqual(['members.runtime.set', 'members.get'])
+    expect(saved).not.toHaveBeenCalled()
+  })
+
+  it('reports an applied save separately from a failed refresh; rereading never resubmits it', async () => {
+    const configuration = { ...runtime, model: { mode: 'explicit' as const, modelId: model.id, options: { reasoning_effort: 'low' } } }
+    const request = vi.fn().mockResolvedValueOnce(applied(4)).mockResolvedValueOnce({ ...profile, version: 4, runtimeConfiguration: configuration })
+    const { saved, changed, trigger } = await settings(request)
+    saved.mockRejectedValueOnce(new Error('refresh failed'))
+    await openMenu(trigger()); await click(item('Flash'))
+    expect(alert()).toContain('模型已保存，刷新助手资料失败')
+    expect(alert()).not.toContain('未确认')
+    expect(trigger().textContent).toContain('Flash')
+    expect(changed).not.toHaveBeenCalled()
+    await click(action('重新读取助手'))
+    expect(alert()).toBeUndefined()
+    expect(saved).toHaveBeenCalledExactlyOnceWith('nova', configuration, 4)
+    expect(request.mock.calls.map(([method]) => method)).toEqual(['members.runtime.set', 'members.get'])
+  })
+
+  it('drops a late receipt after switching assistants and back on the same client', async () => {
+    let finish!: (value: ReturnType<typeof applied>) => void
+    const request = vi.fn().mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+      .mockResolvedValueOnce({ status: 'rejected', code: 'version_conflict', payload: {} })
+    const { render, trigger, saved, changed } = await settings(request)
+    await openMenu(trigger()); await click(item('Flash'))
+    await render({ ...profile, agentId: 'other' })
+    await render(profile)
+    await openMenu(trigger()); await click(item('Flash'))
+    await act(async () => { finish(applied(4)) })
+    expect(saved).not.toHaveBeenCalled()
+    expect(changed).toHaveBeenCalledTimes(1)
+    expect(alert()).toContain('本次未保存')
+    expect(trigger().textContent).toContain('引擎默认')
+  })
 })
 
 describe('composer steer delivery', () => {

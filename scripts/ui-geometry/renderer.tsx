@@ -24,7 +24,7 @@ function Fixture() {
   return <ThreadClientProvider client={client}>{probe !== 'mcp' && <LoomApp environment={environment}/>}
     {probe === 'back' && <SurfaceDialog open presentation="page" title="检查连接" theme={theme} onClose={() => setProbe(null)}><span>检查记录</span></SurfaceDialog>}
     {probe === 'mcp' && <div className="ln-portal" data-theme={theme} id="geometry-mcp">
-      <Suspense><Mcp client={client} theme={theme} onChanged={() => {}}/></Suspense>
+      <Suspense><Mcp canProbe client={client} theme={theme} onChanged={() => {}}/></Suspense>
     </div>}
   </ThreadClientProvider>
 }
@@ -33,4 +33,6 @@ if (location.pathname === '/g8') {
   void import('../../apps/web/src/main')
 } else if (location.pathname === '/controls') {
   void import('./controls-fixture').then(({ ControlsFixture }) => createRoot(document.getElementById('root')!).render(<ControlsFixture/>))
+} else if (location.pathname === '/gallery') {
+  void import('./workbench-gallery.tsx').then(({ GalleryFixture }) => createRoot(document.getElementById('root')!).render(<GalleryFixture/>))
 } else createRoot(document.getElementById('root')!).render(<Fixture/>)

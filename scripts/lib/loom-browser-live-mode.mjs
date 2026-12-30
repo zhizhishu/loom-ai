@@ -238,7 +238,8 @@ export const UI = Object.freeze({
   loginSubmit: '.web-login button[type=submit]',
   loginOverlay: '.web-login-overlay',
   appRoot: '.ln-app',
-  newConversation: '.ln-rail button[data-icon="plus"]',
+  workspaceMenu: '[data-testid="workspace-menu-toggle"]',
+  newConversation: '.ln-sidebar-tools button[data-icon="plus"]',
   runEntry: '.ln-rail button[data-icon="branch"]',
   surfaceDialog: '.ln-surface-dialog',
   roomDialog: '.ln-surface-dialog.ln-room-dialog',
@@ -263,7 +264,7 @@ export const UI = Object.freeze({
   relayOpen: '.ln-control .ln-action',
   relayApprove: '.ln-control .ln-form-actions .ln-action.is-primary',
   artifactRow: '.ln-run-panel .ln-run-artifact button.ln-run-file',
-  artifactDialog: '.ln-artifact-dialog'
+  artifactDialog: '.ln-artifact-reader'
 })
 
 export const TEXT = Object.freeze({

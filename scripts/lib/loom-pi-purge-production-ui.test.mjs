@@ -50,15 +50,15 @@ const HARD_MAX_BYTES = 1000
 const LITERAL_ACCEPT_LINE = '等待用户接受'
 // The rendered body area only. The aside shows the task description, which may quote the
 // goal text, so a marker read from the whole dialog proves nothing about the file body.
-const ARTIFACT_BODY_TEXT_JS = '(() => { const doc = document.querySelector(".ln-artifact-dialog .ln-artifact-document"); if (!doc) return null; const body = doc.querySelector(".ln-markdown, .ln-artifact-text"); return body ? body.innerText : null })()'
-const ARTIFACT_PREVIEW_SETTLED_JS = '(() => { const doc = document.querySelector(".ln-artifact-dialog .ln-artifact-document"); if (!doc) return false; if (doc.querySelector(".ln-artifact-state[data-state=reading]")) return false; return !!(doc.querySelector(".ln-markdown, .ln-artifact-text") || doc.querySelector(".ln-artifact-state[data-state=error], .ln-artifact-state[data-state=unavailable]")) })()'
-const ARTIFACT_DIALOG_READ_JS = '(() => { const dialog = document.querySelector(".ln-artifact-dialog"); if (!dialog) return null; const doc = dialog.querySelector(".ln-artifact-document"); const failed = doc ? doc.querySelector(".ln-artifact-state[data-state=error], .ln-artifact-state[data-state=unavailable]") : null; const body = doc ? doc.querySelector(".ln-markdown, .ln-artifact-text") : null; return { titleText: dialog.querySelector(".ln-artifact-title")?.textContent.trim() ?? null, settled: { state: failed ? failed.dataset.state : (body ? "ready" : "unknown"), reason: failed ? failed.dataset.reason ?? null : null }, bodyText: body ? body.innerText : null } })()'
+const ARTIFACT_BODY_TEXT_JS = '(() => { const doc = document.querySelector(".ln-artifact-reader .ln-artifact-document"); if (!doc) return null; const body = doc.querySelector(".ln-markdown, .ln-artifact-text"); return body ? body.innerText : null })()'
+const ARTIFACT_PREVIEW_SETTLED_JS = '(() => { const doc = document.querySelector(".ln-artifact-reader .ln-artifact-document"); if (!doc) return false; if (doc.querySelector(".ln-artifact-state[data-state=reading]")) return false; return !!(doc.querySelector(".ln-markdown, .ln-artifact-text") || doc.querySelector(".ln-artifact-state[data-state=error], .ln-artifact-state[data-state=unavailable]")) })()'
+const ARTIFACT_DIALOG_READ_JS = '(() => { const dialog = document.querySelector(".ln-artifact-reader"); if (!dialog) return null; const doc = dialog.querySelector(".ln-artifact-document"); const failed = doc ? doc.querySelector(".ln-artifact-state[data-state=error], .ln-artifact-state[data-state=unavailable]") : null; const body = doc ? doc.querySelector(".ln-markdown, .ln-artifact-text") : null; return { titleText: dialog.querySelector(".ln-artifact-title")?.textContent.trim() ?? null, settled: { state: failed ? failed.dataset.state : (body ? "ready" : "unknown"), reason: failed ? failed.dataset.reason ?? null : null }, bodyText: body ? body.innerText : null } })()'
 const STUDIO = '.ln-surface-dialog.ln-studio'
 const PERSONA_INPUT = STUDIO + ' [data-testid="pi-purge-persona"]'
 const PURGE_TRIGGER = STUDIO + ' [data-testid="pi-purge-mode"]'
 const FILE_TRIGGER = STUDIO + ' [data-testid="permission-loom_file_access"]'
 const WAIT_NAMES = new Set([
-  'login_form', 'app_ready', 'studio_open', 'assistant_selected', 'runtime_controls_ready',
+  'login_form', 'app_ready', 'workspace_entry', 'studio_open', 'assistant_selected', 'runtime_controls_ready',
   'purge_trigger_ready', 'purge_selection_applied', 'file_trigger_ready', 'file_selection_applied',
   'lead_trigger_ready', 'lead_selection_applied',
   'permission_confirmation', 'runtime_saved', 'studio_closed', 'work_dialog_open', 'work_dialog_closed',
@@ -247,6 +247,11 @@ test('production UI saves Pi Append and starts one real file delivery with the f
     const result = ab.abClick(tabId, selector, { env: process.env })
     assert.notEqual(result.verdict, 'FAILED', 'UI input failed: ' + result.reason)
   }
+  async function openWorkspaceEntry(selector) {
+    click(UI.workspaceMenu)
+    await waitPage('workspace_entry', '!!document.querySelector(' + JSON.stringify(selector) + ')?.getBoundingClientRect().width')
+    click(selector)
+  }
   async function clickText(selector, text, tag) {
     assert.equal(await evalValue(tagByTextJs(selector, text, tag)), true, 'visible UI text missing: ' + text)
     click('[data-loom-qa="' + tag + '"]')
@@ -421,7 +426,7 @@ test('production UI saves Pi Append and starts one real file delivery with the f
     click(UI.loginSubmit)
     await waitPage('app_ready', '!document.querySelector(' + JSON.stringify(UI.loginOverlay) + ') && !!document.querySelector(' + JSON.stringify(UI.appRoot) + ')', 90)
     await stage('save_append_from_ui')
-    click('.ln-rail button[data-icon="people"]')
+    await openWorkspaceEntry('.ln-rail button[data-icon="people"]')
     await waitPage('studio_open', '!!document.querySelector(' + JSON.stringify(STUDIO) + ')')
     await clickText(STUDIO + ' .ln-studio-roster button', target.displayName, 'purge-assistant')
     await waitPage('assistant_selected', 'document.querySelector(' + JSON.stringify(STUDIO + ' .ln-studio-identity h3') + ')?.textContent.trim() === ' + JSON.stringify(target.displayName))
@@ -668,7 +673,7 @@ test('production UI saves Pi Append and starts one real file delivery with the f
     let shown = null
     try {
       await waitSignal('preview.allow')
-      click(UI.runEntry)
+      await openWorkspaceEntry(UI.runEntry)
       await waitPage('run_panel_open', '!!document.querySelector(' + JSON.stringify(UI.runDialog) + ')')
       const rowSelector = '.ln-run-panel[data-mission-id="' + missionId + '"] .ln-run-artifact[data-artifact-id="' + artifact.artifactId + '"] button.ln-run-file'
       await waitPage('artifact_row_ready', '(() => { const rows=document.querySelectorAll(' + JSON.stringify(rowSelector) + '); return rows.length===1&&!rows[0].disabled&&rows[0].getClientRects().length>0 })()', 60)

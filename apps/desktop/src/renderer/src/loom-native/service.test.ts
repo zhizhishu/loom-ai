@@ -1,15 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { ActionApprovalView, AgentProfile, LoomControlSnapshot, LoomStageReview, MessageQuoteSnapshot, MissionRecord, NavigationSnapshot, StoredCommandResult, ThreadComposerDraftView, ThreadOpenProjection } from '@contracts'
+import type { ActionApprovalView, AgentProfile, AgentRunView, LoomControlSnapshot, LoomStageReview, MessageQuoteSnapshot, MissionRecord, NavigationSnapshot, StoredCommandResult, ThreadComposerDraftView, ThreadOpenProjection, ThreadSnapshot } from '@contracts'
 import type { ThreadClient } from '../camp-client'
 import { emptyLocalThreadComposerDraft, loadLocalThreadComposerDraft, saveLocalThreadComposerDraft } from '../camp-composer-local-store'
-import { bootstrapSelection, conversationItems, createThreadForAgent, latestStageReview, LOOM_BUNDLE_CONCURRENCY, LoomCommandRejected, prepareSendDraft, readThreadSnapshot, readWorkBundle, readWorkBundles, readWorkBundlesFast, sendThreadMessage, stageDraftAttachments, stageReviewFacts, threadMessageSendParams, workControl } from './service'
+import { bootstrapSelection, conversationItems, createThreadForAgent, latestStageReview, LOOM_BUNDLE_CONCURRENCY, LoomCommandRejected, prepareSendDraft, readThreadSnapshot, readWorkBundle, readWorkBundles, readWorkBundlesFast, sendThreadMessage, stageDraftAttachments, stageReviewFacts, steerTargetsFor, threadMessageSendParams, workControl } from './service'
 import type { RoomPort } from './room-service'
 import { resolveRoomPermission } from './room-service'
 import { resolveApprovalAndRefresh } from './LoomApp'
 import type { WorkBundle } from './types'
 import { ConsoleClient, type WebOperation } from '../../../../../web/src/client'
 import { notifyUnconfirmedThreadSend } from '../camp-client'
-import { readOutbox } from './pending-outbox-store'
+import { enqueueOutbox, readOutbox } from './pending-outbox-store'
 
 it.each(['text', 'attachment', 'storage failure'])('observes an in-flight Web %s send without taking over pending-command recovery', async mode => {
   const threadId = 'web-in-flight'
@@ -511,6 +511,45 @@ describe('group @ recipients',()=>{
   })
 })
 
+describe('steer target eligibility matches Core active input', () => {
+  const run = (over: Record<string, unknown> = {}) => ({
+    id: 'run-1', agentId: 'agent_nova', status: 'queued', canSteer: true, executionEpoch: 0,
+    cancelRequestedAt: null, ...over
+  }) as unknown as AgentRunView
+  const thread = (runs: AgentRunView[], over: Record<string, unknown> = {}) => ({
+    thread: { id: 'th-1', defaultLeadAgentId: 'agent_nova' },
+    members: [{ agentId: 'agent_nova', membershipStatus: 'active' }, { agentId: 'agent_iris', membershipStatus: 'active' }],
+    agentRuns: runs, ...over
+  }) as unknown as Pick<ThreadSnapshot, 'thread' | 'members' | 'agentRuns'>
+
+  it('accepts a queued run whose epoch is still 0 because Core adds the claimed epoch', () => {
+    expect(steerTargetsFor(thread([run()]), undefined, 'agent_nova')).toEqual([{ agentRunId: 'run-1', executionEpoch: 0 }])
+  })
+
+  it('keeps running/waiting epochs and never loosens canSteer, cancellation, epoch or ambiguity', () => {
+    expect(steerTargetsFor(thread([
+      run({ id: 'r1', status: 'running', executionEpoch: 2 }),
+      run({ id: 'r2', agentId: 'agent_iris', status: 'waiting', executionEpoch: 1 })
+    ]), { allMembers: true }, null)).toEqual([
+      { agentRunId: 'r1', executionEpoch: 2 }, { agentRunId: 'r2', executionEpoch: 1 }
+    ])
+    expect(steerTargetsFor(thread([run({ canSteer: false })]), undefined, 'agent_nova')).toEqual([])
+    expect(steerTargetsFor(thread([run({ cancelRequestedAt: '2026-12-27T00:00:00.000Z' })]), undefined, 'agent_nova')).toEqual([])
+    expect(steerTargetsFor(thread([run({ executionEpoch: -1 })]), undefined, 'agent_nova')).toEqual([])
+    expect(steerTargetsFor(thread([run({ status: 'running', executionEpoch: 0 })]), undefined, 'agent_nova')).toEqual([])
+    expect(steerTargetsFor(thread([run({ status: 'waiting', executionEpoch: 0 })]), undefined, 'agent_nova')).toEqual([])
+    expect(steerTargetsFor(thread([run({ id: 'a' }), run({ id: 'b' })]), undefined, 'agent_nova')).toEqual([])
+    expect(steerTargetsFor(thread([run({ status: 'succeeded' })]), undefined, 'agent_nova')).toEqual([])
+  })
+
+  it('routes only the addressed agents from this thread snapshot', () => {
+    const snap = thread([run({ id: 'r-nova' }), run({ id: 'r-iris', agentId: 'agent_iris' })])
+    expect(steerTargetsFor(snap, { memberAgentIds: ['agent_iris'] }, 'agent_nova')).toEqual([{ agentRunId: 'r-iris', executionEpoch: 0 }])
+    expect(steerTargetsFor(snap, { allMembers: false, memberAgentIds: [] }, 'agent_nova')).toEqual([{ agentRunId: 'r-nova', executionEpoch: 0 }])
+    expect(steerTargetsFor(null, undefined, 'agent_nova')).toEqual([])
+  })
+})
+
 describe('pending outbox transport boundary',()=>{
   it('enqueues transport uncertainty once with the frozen command and retains the draft',async()=>{
     const request=vi.fn().mockRejectedValue(new TypeError('Failed to fetch'))
@@ -518,6 +557,141 @@ describe('pending outbox transport boundary',()=>{
     await expect(sendThreadMessage(client,{threadId:'outbox-transport',text:'keep me',files:[]},enqueue)).rejects.toThrow('Failed to fetch')
     expect(enqueue).toHaveBeenCalledTimes(1)
     expect(enqueue.mock.calls[0]?.[0]).toMatchObject({threadId:'outbox-transport',text:'keep me',state:'unconfirmed'})
+  })
+  it('keeps two same-text commands distinct in the outbox and accepts the new row after ambiguity', async () => {
+    const threadId = 'same-text-outbox'
+    const request = vi.fn()
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockResolvedValueOnce({ commandResult: applied })
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockResolvedValueOnce({ commandResult: applied })
+    const client = mockClient(request)
+    await expect(sendThreadMessage(client, { threadId, text: '同样一句', files: [] })).rejects.toThrow('Failed to fetch')
+    await expect(sendThreadMessage(client, { threadId, text: '同样一句', files: [] })).resolves.toEqual({ threadMessageId: 'msg1' })
+    expect(readOutbox(threadId)).toMatchObject([{ state: 'accepted' }])
+    await expect(sendThreadMessage(client, { threadId, text: '同样一句', files: [] })).rejects.toThrow('Failed to fetch')
+    expect(readOutbox(threadId)).toHaveLength(2)
+    await expect(sendThreadMessage(client, { threadId, text: '同样一句', files: [] })).resolves.toEqual({ threadMessageId: 'msg1' })
+    const rows = readOutbox(threadId)
+    expect(rows).toHaveLength(2)
+    expect(new Set(rows.map(row => row.commandId)).size).toBe(2)
+    expect(rows.every(row => row.state === 'accepted')).toBe(true)
+  })
+  it('keeps an old ledger fingerprint untouched for the same commandId', async () => {
+    const threadId = 'legacy-outbox'
+    const fingerprint = JSON.stringify(threadMessageSendParams('', prepareSendDraft(threadId, '同样一句')))
+    enqueueOutbox({
+      id: 'legacy-cmd', threadId, text: '同样一句', fingerprint: 'legacy-fp', commandId: 'legacy-cmd',
+      params: { commandId: 'legacy-cmd', threadId, sourceAttachments: [] }, state: 'unconfirmed', createdAt: '2026-12-27T00:00:00.000Z'
+    })
+    const request = vi.fn()
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockResolvedValueOnce({ commandResult: applied })
+    const client = mockClient(request)
+    ;(client as unknown as { editingRecovery: { set(key: string, value: unknown): void } }).editingRecovery
+      .set(`loom-native-send:${threadId}`, { fingerprint, commandId: 'legacy-cmd' })
+    await expect(sendThreadMessage(client, { threadId, text: '同样一句', files: [] })).rejects.toThrow('Failed to fetch')
+    expect(readOutbox(threadId)).toMatchObject([{ id: 'legacy-cmd', fingerprint: 'legacy-fp', state: 'unconfirmed' }])
+    await expect(sendThreadMessage(client, { threadId, text: '同样一句', files: [] })).resolves.toEqual({ threadMessageId: 'msg1' })
+    expect(readOutbox(threadId)).toMatchObject([{ id: 'legacy-cmd', fingerprint: 'legacy-fp', state: 'accepted' }])
+  })
+  it('advances a pending outbox row through legal transitions when explicit retry is confirmed', async () => {
+    const threadId = 'pending-retry-confirmed'
+    const offline = Object.assign(new Error('offline'), { code: 'transport.unavailable' })
+    const request = vi.fn().mockRejectedValueOnce(offline).mockResolvedValueOnce({ commandResult: applied })
+    const client = mockClient(request)
+    await expect(sendThreadMessage(client, { threadId, text: '稍后发送', files: [] })).rejects.toBe(offline)
+    const before = readOutbox(threadId)
+    expect(before).toMatchObject([{ state: 'pending' }])
+    const { commandId, fingerprint } = before[0]!
+    // Same text, same commandId: the explicit retry must reuse the pending row and confirm it.
+    await expect(sendThreadMessage(client, { threadId, text: '稍后发送', files: [] })).resolves.toEqual({ threadMessageId: 'msg1' })
+    expect(readOutbox(threadId)).toMatchObject([{ id: commandId, commandId, fingerprint, state: 'accepted' }])
+  })
+  it('does not fail a confirmed receipt when an injected enqueue left no outbox row', async () => {
+    const threadId = 'injected-no-row'
+    const request = vi.fn(async (_method: unknown, params: unknown) => {
+      notifyUnconfirmedThreadSend(params)
+      return { commandResult: applied }
+    })
+    const enqueue = vi.fn()
+    const client = mockClient(request)
+    await expect(sendThreadMessage(client, { threadId, text: '同样一句', files: [] }, enqueue)).resolves.toEqual({ threadMessageId: 'msg1' })
+    expect(enqueue).toHaveBeenCalledTimes(1)
+    expect(readOutbox(threadId)).toEqual([])
+  })
+  it('keeps M1 failed attachments out of a distinct new text send and restores them only on explicit retry', async () => {
+    const threadId = 'fresh-draft-attachment'
+    const file = new File(['abc'], 'note.txt', { type: 'text/plain' })
+    const attachment = { id: '11111111-1111-4111-8111-111111111111', sourcePath: '/controlled/note.txt', displayName: 'note.txt', kind: 'file', fileCount: null, mediaType: 'text/plain', byteSize: 3, previewKind: 'none', availability: 'available' }
+    const prepare = vi.fn().mockResolvedValue(attachment)
+    const requests: Record<string, unknown>[] = []
+    const request = vi.fn(async (_method: string, params: Record<string, unknown>) => {
+      requests.push(params)
+      if (requests.length === 1) return { commandResult: { ...applied, status: 'rejected', code: 'denied', payload: {} } }
+      return { commandResult: applied }
+    })
+    const client = { ...mockClient(request), composerAttachments: { prepare } } as unknown as ThreadClient
+    await expect(sendThreadMessage(client, { threadId, text: '第一条', files: [file], distinctAttempt: true, freshDraft: true })).rejects.toBeInstanceOf(LoomCommandRejected)
+    expect((requests[0]!.sourceAttachments as unknown[])).toHaveLength(1)
+    await expect(sendThreadMessage(client, { threadId, text: '第二条', files: [], distinctAttempt: true, freshDraft: true })).resolves.toEqual({ threadMessageId: 'msg1' })
+    expect(requests[1]!.sourceAttachments).toEqual([])
+    expect(JSON.stringify(requests[1]!.content)).toContain('第二条')
+    await expect(sendThreadMessage(client, { threadId, text: '第一条', files: [file], freshDraft: true })).resolves.toEqual({ threadMessageId: 'msg1' })
+    const retryAttachments = requests[2]!.sourceAttachments as Array<{ id: string }>
+    expect(retryAttachments).toHaveLength(1)
+    expect(retryAttachments[0]!.id).toBe(attachment.id)
+  })
+  it('clears an unrecoverable reloaded attempt with no outbox so unrelated new sends proceed', async () => {
+    const threadId = 'stale-attempt-reload'
+    const recovery = new Map<string, unknown>()
+    const editing = { get: (key: string) => recovery.get(key), set: (key: string, value: unknown) => recovery.set(key, value) }
+    const file = new File(['abc'], 'note.txt', { type: 'text/plain' })
+    const attachment = { id: '22222222-2222-4222-8222-222222222222', sourcePath: '/controlled/note.txt', displayName: 'note.txt', kind: 'file', fileCount: null, mediaType: 'text/plain', byteSize: 3, previewKind: 'none', availability: 'available' }
+    const first = { request: vi.fn().mockRejectedValue(new TypeError('Failed to fetch')), editingRecovery: editing,
+      composerAttachments: { prepare: vi.fn().mockResolvedValue(attachment) } } as unknown as ThreadClient
+    await expect(sendThreadMessage(first, { threadId, text: '带附件', files: [file], freshDraft: true })).rejects.toThrow('附件不能')
+    expect(readOutbox(threadId)).toEqual([])
+    expect((recovery.get(`loom-native-send:${threadId}`) as { commandId?: string })?.commandId).toBeTruthy()
+    const request = vi.fn().mockResolvedValue({ commandResult: applied })
+    const reloaded = { request, editingRecovery: editing } as unknown as ThreadClient
+    await expect(sendThreadMessage(reloaded, { threadId, text: '新消息', files: [], distinctAttempt: true, freshDraft: true })).resolves.toEqual({ threadMessageId: 'msg1' })
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(JSON.stringify(request.mock.calls[0]![1].content)).toContain('新消息')
+    expect(recovery.get(`loom-native-send:${threadId}`)).toBeNull()
+  })
+  it('returns the accepted receipt even when outbox storage fails after Core accepted', async () => {
+    const threadId = 'accepted-storage-failure'
+    const request = vi.fn(async (_method: string, params: unknown) => {
+      notifyUnconfirmedThreadSend(params)
+      ;(window.localStorage as Storage).setItem = () => { throw new Error('quota') }
+      return { commandResult: applied }
+    })
+    const client = mockClient(request)
+    await expect(sendThreadMessage(client, { threadId, text: '稍后', files: [] })).resolves.toEqual({ threadMessageId: 'msg1' })
+    expect(request).toHaveBeenCalledTimes(1)
+  })
+  it('preserves explicit retry identity and route when a restored outbox cannot be read', async () => {
+    const threadId = 'recovered-offline'
+    const request = vi.fn().mockRejectedValueOnce(new TypeError('offline')).mockResolvedValueOnce({ commandResult: applied })
+    const client = mockClient(request)
+    const input = { threadId, text: '补充', files: [], freshDraft: true }
+    await expect(sendThreadMessage(client, { ...input, steerTargets: [{ agentRunId: 'r', executionEpoch: 2 }] })).rejects.toThrow('offline')
+    const resumed = { ...client }
+    window.localStorage.getItem = () => { throw new Error('storage blocked') }
+    await expect(sendThreadMessage(resumed, { ...input, distinctAttempt: true })).rejects.toThrow('上一条消息')
+    await expect(sendThreadMessage(resumed, input)).resolves.toEqual({ threadMessageId: 'msg1' })
+    expect(request).toHaveBeenCalledTimes(2)
+    expect(request.mock.calls[1]![1]).toEqual(request.mock.calls[0]![1])
+  })
+  it('never turns a queued identical message into a replay of an unconfirmed earlier send', async () => {
+    const request = vi.fn().mockRejectedValueOnce(Object.assign(new Error('disconnected'), { code: 'transport.unavailable' }))
+    const client = mockClient(request)
+    const enqueue = vi.fn()
+    await expect(sendThreadMessage(client, { threadId: 'same-text', text: '同样一句', files: [] }, enqueue)).rejects.toThrow('disconnected')
+    await expect(sendThreadMessage(client, { threadId: 'same-text', text: '同样一句', files: [], distinctAttempt: true }, enqueue)).rejects.toThrow('上一条消息')
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(enqueue).toHaveBeenCalledTimes(1)
   })
   it('never queues explicit Core rejection or local empty input',async()=>{
     const request=vi.fn().mockResolvedValue({commandResult:{...applied,status:'rejected'}})

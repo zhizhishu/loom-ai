@@ -15,8 +15,15 @@ export async function checkOutboxDelivery(client: ThreadClient, row: PendingReco
   if(!result?.commandResult)throw new Error('可能已送达，请检查。')
   return result.commandResult
 }
-export function PendingInbox({open,client,threadIds,onClose,theme='day'}:{
-  open:boolean;client:ThreadClient;threadIds:string[];onClose():void;theme?:'day'|'night'
+export function applyOutboxCheck(client: ThreadClient, row: PendingRecord, command: StoredCommandResult): 'accepted'|'rejected'|'unconfirmed' {
+  const state=command.status==='accepted'||command.status==='applied'?'accepted':command.status==='rejected'?'rejected':'unconfirmed'
+  try{updateOutbox(row,state,state==='rejected'?'发送未被接受，请检查消息内容。':undefined)}
+  catch(cause){if(state==='unconfirmed')throw cause}
+  if(state==='accepted'||state==='rejected')settleOutboxAttempt(client,row.threadId,row.commandId)
+  return state
+}
+export function PendingInbox({open,client,threadIds,onClose,onAccepted,theme='day'}:{
+  open:boolean;client:ThreadClient;threadIds:string[];onClose():void;onAccepted?(threadId:string, commandId:string):void;theme?:'day'|'night'
 }) {
   const [rows,setRows]=useState<PendingRecord[]>([])
   const [errors,setErrors]=useState<Record<string,string>>({})
@@ -46,14 +53,18 @@ export function PendingInbox({open,client,threadIds,onClose,theme='day'}:{
     setErrors(previous=>{ const next={...previous};delete next[rowKey];return next })
     const current=epoch.current
     try{
-      if(action==='delete'){deleteOutbox(row);setNotice(uiAttribute("已删除待发送消息"))}
+      if(action==='delete'){
+        deleteOutbox(row)
+        settleOutboxAttempt(client,row.threadId,row.commandId)
+        setNotice(uiAttribute("已删除待发送消息"))
+      }
       else {
         if(action==='send')updateOutbox(row,'sending')
         const command=await checkOutboxDelivery(client,row)
+        // A closed panel cancels its notice, not an authoritative receipt for this row.
+        const state=applyOutboxCheck(client,row,command)
+        if(state==='accepted')onAccepted?.(row.threadId,row.commandId)
         if(current!==epoch.current)return
-        const state=command.status==='accepted'||command.status==='applied'?'accepted':command.status==='rejected'?'rejected':'unconfirmed'
-        updateOutbox(row,state,state==='rejected'?'发送未被接受，请检查消息内容。':undefined)
-        if(state==='accepted')settleOutboxAttempt(client,row.threadId,row.commandId)
         setNotice(state==='accepted'?uiAttribute("已确认送达"):state==='rejected'?uiAttribute("发送未被接受，请检查消息内容。"):uiAttribute("仍未确认送达"))
       }
     }catch(cause){

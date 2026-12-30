@@ -1,19 +1,35 @@
-import { createElement } from 'react'
+// @vitest-environment happy-dom
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { act, createElement, type ReactNode } from 'react'
+import { createRoot } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import type { DiagnosticCheck } from '@contracts'
+import { ThreadClientProvider, type ThreadClient } from './camp-client'
 import { LegacyEnvironmentIssue } from './LegacyEnvironmentIssue'
 import { safeErrorText } from './runtime-error-log'
 import {
   DiagnosticsCenter,
   DiagnosticsOverview,
   RecentErrors,
+  DiagnosticIssue,
+  DiagnosticResultRow,
   diagnosticClipboardText,
   diagnosticActionForCheck,
   diagnosticCheckDetail,
   diagnosticChecksForFilter,
   diagnosticIssueCopy
 } from './DiagnosticsCenter'
+
+;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+const testClient = {
+  request: async () => { throw new Error('DiagnosticsCenter test client must not send requests') }
+} as unknown as ThreadClient
+const renderWithClient = (children: ReactNode): string => renderToStaticMarkup(
+  createElement(ThreadClientProvider, { client: testClient, children })
+)
 
 const observedAt = '2026-08-09T08:00:00Z'
 
@@ -36,7 +52,7 @@ function check(overrides: Partial<DiagnosticCheck>): DiagnosticCheck {
 
 describe('DiagnosticsCenter projections', () => {
   it('keeps the production actions inside the native settings composition', () => {
-    const markup = renderToStaticMarkup(createElement(DiagnosticsCenter, { onNavigate: () => undefined }))
+    const markup = renderWithClient(createElement(DiagnosticsCenter, { onNavigate: () => undefined }))
     // 分区标题由设置页画；本区的层级/动作/加载态全部由 loom-native 原语给出。
     expect(markup).not.toContain('settings-page-heading')
     expect(markup).not.toContain('<h1')
@@ -253,7 +269,7 @@ describe('DiagnosticsCenter projections', () => {
   })
 
   it('explains what marking old variables does and keeps their values closed by default', () => {
-    const render = (status: DiagnosticCheck['status']) => renderToStaticMarkup(createElement(LegacyEnvironmentIssue, {
+    const render = (status: DiagnosticCheck['status']) => renderWithClient(createElement(LegacyEnvironmentIssue, {
       check: check({ subjectKind: 'legacy_runtime_environment', subjectId: 'codex-cli', status,
         facts: [{ key: 'variableCount', value: '3' }] }),
       disabled: false,
@@ -268,6 +284,132 @@ describe('DiagnosticsCenter projections', () => {
     expect(reviewed).toContain('已保留 3 个旧变量，随时可以查看')
     expect(reviewed).not.toContain('>标记已处理</button>')
     expect(reviewed).not.toContain('<textarea')
+  })
+
+  it('keeps row controls fixed and opens technical details as a full-width block below them', () => {
+    const issue = check({
+      id: 'mcp-config', group: 'managed_content', status: 'attention', code: 'mcp_config_permissions_too_broad',
+      detail: '权限过宽', facts: [{ key: 'path', value: 'C:\\Users\\example\\' + 'x'.repeat(120) }]
+    })
+    const html = renderToStaticMarkup(createElement(DiagnosticIssue, {
+      check: issue,
+      action: { kind: 'repair_mcp', label: '修复权限' },
+      busy: false, disabled: false, onAction() {}, legacyCleanupResult: null
+    }))
+    const control = html.indexOf('ln-settings-row-control')
+    const toggle = html.indexOf('aria-controls=')
+    expect(html).toMatch(/<button type="button" class="ln-action" aria-expanded="false" aria-controls="([^"]+)">/)
+    const id = html.match(/aria-controls="([^"]+)"/)?.[1]
+    expect(id).toBeTruthy()
+    expect(control).toBeGreaterThan(-1)
+    expect(toggle).toBeGreaterThan(control)
+    expect(html).toContain('<span>技术细节</span></button>')
+    expect(html).toMatch(/<svg[^>]*width="14"[^>]*height="14"/)
+    // 详情是行的独立子块，不在右侧控件容器里；开合不会推动图标、导出与按钮。
+    expect(html).toContain(`</button></div><div id="${id}" class="ln-native-source diagnostics-details" hidden="">`)
+    expect(html).toContain('ln-diag-status-icon')
+    for (const copy of ['修复权限', 'mcp_config_permissions_too_broad', '检查详情：', issue.detail]) expect(html).toContain(copy)
+  })
+
+  it('keeps each row independently expandable and preserves the existing hidden-details cases', () => {
+    const issue = check({ id: 'mcp-config', group: 'managed_content', status: 'attention', code: 'mcp_config_permissions_too_broad' })
+    const html = renderToStaticMarkup(createElement('div', null,
+      createElement(DiagnosticIssue, { check: issue, action: null, busy: false, disabled: false, onAction() {}, legacyCleanupResult: null }),
+      createElement(DiagnosticResultRow, { check: issue, disabled: false, busy: false, onAction() {} })
+    ))
+    const ids = [...html.matchAll(/aria-controls="([^"]+)"/g)].map(match => match[1])
+    expect(ids).toHaveLength(2)
+    expect(new Set(ids).size).toBe(2)
+    expect(html.match(/aria-expanded="false"/g)).toHaveLength(2)
+    const legacy = renderToStaticMarkup(createElement(DiagnosticIssue, {
+      check: check({ id: 'legacy-skill-entries', group: 'managed_content', status: 'attention', code: 'legacy_skill_entries_recorded' }),
+      action: null, busy: false, disabled: false, onAction() {}, legacyCleanupResult: null
+    }))
+    expect(legacy).not.toContain('技术细节')
+    const recent = renderToStaticMarkup(createElement(DiagnosticResultRow, {
+      check: check({ id: 'recent-errors', subjectKind: 'crash_log', status: 'ok', code: 'recent_errors' }),
+      disabled: false, busy: false, onAction() {}
+    }))
+    expect(recent).not.toContain('技术细节')
+  })
+
+  it('toggles one row from a real DOM click and keeps its button, focus and icon box stable', async () => {
+    const issueA = check({
+      id: 'mcp-config', group: 'managed_content', status: 'attention', code: 'mcp_config_permissions_too_broad',
+      detail: '权限过宽', facts: [{ key: 'path', value: 'C:\\Users\\example\\' + 'x'.repeat(120) }]
+    })
+    const issueB = check({ id: 'data-directory', group: 'local_dependencies', status: 'attention', code: 'data_directory_unwritable', detail: '无法写入' })
+    const host = document.createElement('div')
+    document.body.append(host)
+    const root = createRoot(host)
+    try {
+      await act(async () => {
+        root.render(createElement('div', null,
+          createElement(DiagnosticIssue, { check: issueA, action: { kind: 'repair_mcp', label: '修复权限' }, busy: false, disabled: false, onAction() {}, legacyCleanupResult: null }),
+          createElement(DiagnosticIssue, { check: issueB, action: { kind: 'export', label: '导出诊断包' }, busy: false, disabled: false, onAction() {}, legacyCleanupResult: null })
+        ))
+      })
+      const toggles = Array.from(host.querySelectorAll<HTMLButtonElement>('button')).filter(button => button.textContent?.includes('技术细节'))
+      expect(toggles).toHaveLength(2)
+      const [first, second] = toggles
+      const action = Array.from(host.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === '修复权限')!
+      expect(first.tagName).toBe('BUTTON')
+      expect(first.type).toBe('button')
+      const firstId = first.getAttribute('aria-controls')!
+      const secondId = second.getAttribute('aria-controls')!
+      expect(firstId).not.toBe(secondId)
+      const firstPanel = document.getElementById(firstId) as HTMLElement
+      const secondPanel = document.getElementById(secondId) as HTMLElement
+      expect(firstPanel.hidden).toBe(true)
+      expect(secondPanel.hidden).toBe(true)
+      expect(firstPanel.closest('.ln-settings-row-control')).toBeNull()
+      expect(first.closest('.ln-settings-row-control')?.nextElementSibling).toBe(firstPanel)
+      expect(first.querySelector('svg')?.getAttribute('width')).toBe('14')
+      expect(first.querySelector('svg')?.getAttribute('height')).toBe('14')
+      const closedIcon = first.querySelector('svg')?.querySelector('path')?.getAttribute('d')
+      first.focus()
+      expect(document.activeElement).toBe(first)
+      await act(async () => { first.click() })
+      expect(host.querySelector(`button[aria-controls="${firstId}"]`)).toBe(first)
+      expect(document.activeElement).toBe(first)
+      expect(first.getAttribute('aria-expanded')).toBe('true')
+      expect(firstPanel.hidden).toBe(false)
+      expect(action.nextElementSibling).toBe(first)
+      expect(first.querySelector('svg')?.getAttribute('width')).toBe('14')
+      expect(first.querySelector('svg')?.getAttribute('height')).toBe('14')
+      expect(first.querySelector('svg')?.querySelector('path')?.getAttribute('d')).not.toBe(closedIcon)
+      expect(second.getAttribute('aria-expanded')).toBe('false')
+      expect(secondPanel.hidden).toBe(true)
+      await act(async () => { first.click() })
+      expect(host.querySelector(`button[aria-controls="${firstId}"]`)).toBe(first)
+      expect(document.activeElement).toBe(first)
+      expect(first.getAttribute('aria-expanded')).toBe('false')
+      expect(firstPanel.hidden).toBe(true)
+      expect(first.querySelector('svg')?.querySelector('path')?.getAttribute('d')).toBe(closedIcon)
+      second.focus()
+      await act(async () => { second.click() })
+      expect(document.activeElement).toBe(second)
+      expect(second.getAttribute('aria-expanded')).toBe('true')
+      expect(secondPanel.hidden).toBe(false)
+      expect(first.getAttribute('aria-expanded')).toBe('false')
+      expect(firstPanel.hidden).toBe(true)
+    } finally {
+      await act(async () => { root.unmount() })
+      host.remove()
+    }
+  })
+
+  it('keeps diagnostic details full-width below the row with right-aligned actions and no stale summary branches', () => {
+    const css = readFileSync(resolve(process.cwd(), 'apps/desktop/src/renderer/src/diagnostics-avatar.css'), 'utf8')
+    expect(css).not.toMatch(/\.ln-settings-row-control:has\(/)
+    expect(css).not.toContain('.diagnostics-details > summary')
+    expect(css).not.toContain('.diagnostics-details summary')
+    expect(css).not.toMatch(/diagnostics-details[^\n{]*\[open\]/)
+    expect(css).toMatch(/\.ln-diagnostics \.diagnostics-details\s*\{[^}]*flex:\s*1 1 100%[^}]*min-width:\s*0/)
+    expect(css).toMatch(/\.ln-diagnostics \.diagnostics-details\s*\{[^}]*overflow-wrap:\s*anywhere/)
+    expect(css).toMatch(/\.ln-diagnostics \.ln-settings-row-control\s*\{[^}]*margin-inline-start:\s*auto/)
+    expect(css).toMatch(/\.ln-diagnostics \.ln-settings-row-control\s*\{[^}]*justify-content:\s*flex-end/)
+    expect(css).toContain(':is(.ln-recent-errors, .ln-error-trace) > summary')
   })
 
   it('filters unknown separately from actionable issues', () => {

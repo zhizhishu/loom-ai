@@ -17,15 +17,10 @@
   box-sizing: border-box;
   min-width: 0;
   max-width: 100%;
-  margin: 0 0 var(--ln-space-2);
+  margin: 0 0 4px;
   font-size: 13px;
   line-height: 20px;
   color: var(--ln-muted);
-}
-
-/* 工具卡自己带 margin-top：思考块紧贴它时不要再叠一份间距。 */
-.ln-thinking-bubble:has(+ .ln-chat-tools-shell) {
-  margin-bottom: 0;
 }
 
 .ln-thinking-pulse {
@@ -33,7 +28,9 @@
   max-width: 100%;
 }
 
-.ln-message-with-thinking > .ln-thinking-bubble:last-child {
+/* 工具卡/回复紧跟思考块时不再叠一份间距；思考行默认收起，只在原位留一行摘要。 */
+.ln-message-with-thinking > .ln-thinking-bubble:last-child,
+.ln-thinking-bubble:has(+ .ln-chat-tools-shell) {
   margin-bottom: 0;
 }
 
@@ -54,11 +51,6 @@
   visibility: hidden;
   pointer-events: none;
   transition: grid-template-rows 180ms var(--ease-out), opacity 140ms var(--ease-out), visibility 0s linear 180ms;
-}
-
-.ln-thinking-body > .ln-collapse-inner {
-  min-height: 0;
-  overflow: hidden;
 }
 
 /* 正文是 Core 已遮蔽的纯文本：保留原始换行，长行（390px 手机宽也一样）折行不横向溢出。 */

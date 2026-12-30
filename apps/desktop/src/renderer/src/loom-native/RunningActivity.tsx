@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import type { AgentRunView } from '@contracts'
 import { formatExecutionDuration } from '../execution-run-summary'
 import { runtimeFailureMessage } from '../RuntimeFailureNotice'
@@ -7,6 +7,7 @@ import { uiAttribute } from '../interface-language'
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from './EmptyState'
 import { Icon } from './icons'
 import { manualRetryUx } from './retry-ux'
+import { formatRunProgressSummary, type RunProgressKind } from './run-progress-summary'
 import './run-status.css'
 import './running-activity.css'
 
@@ -210,23 +211,28 @@ export function ThinkingLoader({
 }
 
 /** Working rows use the same quiet transcript line as terminal events. */
-export function RunningActivity({ label, className, stopping = false, onStop }: {
+export function RunningActivity({ label, className, stopping = false, runId, onStop, children }: {
   label: string
   className?: string
   stopping?: boolean
+  runId?: string
   onStop?(): void
+  children?: ReactNode
 }) {
   return (
     <p
       className={['ln-running-status', className].filter(Boolean).join(' ')}
       data-state={stopping ? 'stopping' : 'working'}
+      data-run-id={runId}
       aria-busy="true"
     >
-      <ThinkingLoader size="sm" variant="plain" phases={[label]}/>
+      {label ? <ThinkingLoader size="sm" variant="plain" phases={[label]}/> : null}
+      {children}
       {onStop && <button
         type="button"
         className="ln-action is-danger"
         data-testid="stop-current-run"
+        data-run-id={runId}
         aria-label={uiAttribute("停止本次运行")}
         disabled={stopping}
         onClick={onStop}
@@ -246,10 +252,124 @@ export function runActivitySummary(
   run: Pick<AgentRunView, 'status' | 'startedAt' | 'createdAt' | 'endedAt'>,
   now: string = new Date().toISOString()
 ): string {
+  // A terminal run without an authoritative end time has no duration: never let it grow with `now`.
+  if (!run.endedAt && ['succeeded', 'failed', 'cancelled'].includes(run.status)) {
+    return runEventStatusLabel(run.status)
+  }
   const worked = uiAttribute('工作了 {0}', formatExecutionDuration(run.startedAt ?? run.createdAt, run.endedAt ?? now))
   if (run.status === 'failed') return [worked, uiAttribute('失败')].join(' · ')
   if (run.status === 'cancelled') return [worked, uiAttribute('已停止')].join(' · ')
   return worked
+}
+
+// Activity summary and disclosure adapted from RokBot TaskCapsule.tsx and BotActivityRow.tsx (MIT).
+// Copyright (c) 2026 rokbot contributors; see THIRD_PARTY_NOTICES.md.
+type RunProgressBlocker = 'approval' | 'question'
+type RunProgressState = { kind: RunProgressKind; label: string; blocker: RunProgressBlocker | null }
+
+/** waitingRuns may be the approval+question union; approval wins so a run is never double-counted as a question. */
+function runBlocker(run: AgentRunView, waitingRuns: ReadonlySet<string>, pendingApprovalRunIds: readonly string[]): RunProgressBlocker | null {
+  if (pendingApprovalRunIds.includes(run.id) || run.waitReason === 'approval') return 'approval'
+  if (waitingRuns.has(run.id) || run.waitReason === 'user_input') return 'question'
+  return null
+}
+
+/** One projection owns both the active filter and the state, so callers never classify a run twice. */
+function runProgressState(run: AgentRunView, waitingRuns: ReadonlySet<string>, pendingApprovalRunIds: readonly string[], stoppingRunIds: readonly string[]): RunProgressState | null {
+  if (run.status !== 'queued' && run.status !== 'running' && run.status !== 'waiting') return null
+  const blocker = runBlocker(run, waitingRuns, pendingApprovalRunIds)
+  // A requested stop stays visible on its own row; blockers still forbid offering a new stop.
+  if (stoppingRunIds.includes(run.id) || run.cancelRequestedAt != null) return { kind: 'stopping', label: uiAttribute('正在停止…'), blocker }
+  if (blocker === 'approval') return { kind: 'approval', label: uiAttribute('等待审批'), blocker }
+  if (blocker === 'question') return { kind: 'question', label: uiAttribute('等你回答'), blocker }
+  if (run.status === 'queued') return { kind: 'queued', label: uiAttribute('排队中'), blocker }
+  if (run.status === 'running') return { kind: 'running', label: uiAttribute('执行中'), blocker }
+  return { kind: 'waiting', label: uiAttribute('等待处理'), blocker }
+}
+
+function canStopRun(state: RunProgressState): boolean {
+  return state.blocker === null
+}
+
+export type RunProgressProps = {
+  runs: readonly AgentRunView[]
+  nameFor: (agentId: string) => string
+  waitingRuns: ReadonlySet<string>
+  pendingApprovalRunIds: readonly string[]
+  stoppingRunIds: readonly string[]
+  onStopRun?: (run: AgentRunView) => void
+  expanded: boolean
+  onExpandedChange: (value: boolean) => void
+  questionHint?: boolean
+}
+
+export function RunProgress({ runs, nameFor, waitingRuns, pendingApprovalRunIds, stoppingRunIds, onStopRun, expanded, onExpandedChange, questionHint = false }: RunProgressProps) {
+  const panelId = useId()
+  const rows = runs.flatMap(run => {
+    const state = runProgressState(run, waitingRuns, pendingApprovalRunIds, stoppingRunIds)
+    return state ? [{ run, name: nameFor(run.agentId) || uiAttribute('助手'), state }] : []
+  })
+  if (!rows.length) return null
+  const single = rows.length === 1 ? rows[0] : null
+  const counts = { stopping: 0, approval: 0, question: 0, queued: 0, running: 0, waiting: 0 }
+  const runningAssistants = new Set<string>()
+  // A stop may still be waiting for an answer or approval.
+  let approvalBlocked = 0, questionBlocked = 0
+  for (const { run, state } of rows) {
+    counts[state.kind]++
+    if (state.kind === 'running') runningAssistants.add(run.agentId)
+    if (state.blocker === 'approval') approvalBlocked++
+    if (state.blocker === 'question') questionBlocked++
+  }
+  const realBlockers = approvalBlocked > 0 || questionBlocked > 0
+  const blockers = [
+    approvalBlocked && uiAttribute('{0} 项等待审批', approvalBlocked),
+    questionBlocked && uiAttribute('{0} 项等你回答', questionBlocked),
+    counts.stopping && uiAttribute('{0} 项正在停止', counts.stopping)
+  ].filter(Boolean)
+  const headline = blockers.join(' · ') || (counts.queued ? uiAttribute('{0} 项排队中', counts.queued)
+    : counts.running ? uiAttribute('{0} 项正在处理', counts.running)
+    : uiAttribute('{0} 项等待处理', rows.length))
+  // Distinct assistants in stable first-seen order; tool updates never change the team.
+  const assistants = new Set(rows.map(row => row.run.agentId)).size
+  const teamPrefix = assistants > 1 ? uiAttribute('{0} 位助手', assistants) + ' · ' : ''
+  const allSame = Math.max(...Object.values(counts)) === rows.length
+  const label = single
+    ? (single.state.kind === 'stopping' ? uiAttribute('{0} · 正在停止…', single.name)
+      : single.state.kind === 'question' ? uiAttribute('{0} · 等你回答', single.name)
+      : single.state.kind === 'running' ? uiAttribute('{0}正在处理', single.name)
+      : [single.name, single.state.label].join(' · '))
+    : teamPrefix + (realBlockers || allSame ? headline : uiAttribute('共 {0} 项 · {1}', rows.length, headline))
+  const toggleText = single
+    ? expanded ? uiAttribute('收起进度') : questionHint ? uiAttribute('查看当前进度') : uiAttribute('查看进度')
+    : label
+  const toggle = <button type="button" className="ln-action" data-testid="run-progress-toggle" aria-expanded={expanded} aria-controls={panelId} onClick={() => onExpandedChange(!expanded)}>
+    <Icon name={expanded ? 'up' : 'down'} size={14}/><span>{toggleText}</span>
+  </button>
+  return <div>
+    <RunningActivity label={single ? label : ''} stopping={single?.state.kind === 'stopping'} runId={single?.run.id}
+      onStop={single && onStopRun && canStopRun(single.state) ? () => onStopRun(single.run) : undefined}>
+      {toggle}
+    </RunningActivity>
+    <div id={panelId} hidden={!expanded}>
+      {expanded && !single && <p className="ln-run-meta" data-testid="run-progress-summary">{formatRunProgressSummary(counts, runningAssistants.size)}</p>}
+      {expanded && <ul className="ln-run-list">
+        {rows.map(({ run, name, state }) => {
+          const summary = run.inputSummary?.trim()
+          const toolCount = typeof run.executionToolCount === 'number' && Number.isSafeInteger(run.executionToolCount) && run.executionToolCount >= 0 ? run.executionToolCount : null
+          return <li key={run.id} className="ln-run-task" data-run-id={run.id} data-state={run.status}>
+            <div className="ln-run-line"><strong>{name}</strong><span className="ln-run-badge">{state.label}</span></div>
+            {summary && <p className="ln-run-meta">{summary}</p>}
+            {(toolCount !== null || run.startedAt) && <p className="ln-run-meta">
+              {toolCount !== null && <>{uiAttribute('工具 {0} 项', toolCount)}{run.startedAt && ' · '}</>}
+              {run.startedAt && runActivitySummary(run)}
+            </p>}
+            {!single && onStopRun && canStopRun(state) && <button type="button" className="ln-action is-danger" data-run-id={run.id} aria-label={uiAttribute('停止：{0}', name)} disabled={state.kind === 'stopping'} onClick={() => onStopRun(run)}>{state.kind === 'stopping' ? uiAttribute('正在停止…') : uiAttribute('停止')}</button>}
+          </li>
+        })}
+      </ul>}
+    </div>
+  </div>
 }
 
 /** Mikka `chat-event-line.tsx:15-29` 的 runFinished：一行灰字事件，不说模型内部细节。 */

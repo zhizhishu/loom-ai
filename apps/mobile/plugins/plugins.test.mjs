@@ -64,6 +64,19 @@ function withGate(value, run) {
   }
 }
 
+/** Runs `run` with the optional Live Activity gate set to `value`, then restores it. */
+function withLiveGate(value, run) {
+  const previous = process.env.LOOM_LIVE_ACTIVITY
+  if (value === undefined) delete process.env.LOOM_LIVE_ACTIVITY
+  else process.env.LOOM_LIVE_ACTIVITY = value
+  try {
+    return run()
+  } finally {
+    if (previous === undefined) delete process.env.LOOM_LIVE_ACTIVITY
+    else process.env.LOOM_LIVE_ACTIVITY = previous
+  }
+}
+
 /** The two expo mod registrars plus the XcodeUtils calls the plugin makes. */
 function stubExpo(sink) {
   return {
@@ -468,6 +481,369 @@ test('with-app-intents: gate on copies the real inputs into a stub project', () 
   }
 })
 
+test('with-app-intents: live activity gate needs both switches and is off by default', () => {
+  assert.equal(withLoomAppIntents.LIVE_ENV, 'LOOM_LIVE_ACTIVITY')
+  assert.equal(withLoomAppIntents.liveActivityEnabled({}), false)
+  assert.equal(withLoomAppIntents.liveActivityEnabled({ LOOM_APP_INTENTS: '1' }), false)
+  assert.equal(withLoomAppIntents.liveActivityEnabled({ LOOM_LIVE_ACTIVITY: '1' }), false)
+  assert.equal(withLoomAppIntents.liveActivityEnabled({ LOOM_APP_INTENTS: '1', LOOM_LIVE_ACTIVITY: 'true' }), false)
+  assert.equal(withLoomAppIntents.liveActivityEnabled({ LOOM_APP_INTENTS: '1', LOOM_LIVE_ACTIVITY: '0' }), false)
+  assert.equal(withLoomAppIntents.liveActivityEnabled({ LOOM_APP_INTENTS: '1', LOOM_LIVE_ACTIVITY: '1' }), true)
+
+  const off = {}
+  withLoomAppIntents.loomInfoPlist(off)
+  assert.equal(Object.hasOwn(off, 'NSSupportsLiveActivities'), false)
+  const on = {}
+  withLoomAppIntents.loomInfoPlist(on, true)
+  assert.equal(on.NSSupportsLiveActivities, true)
+  assert.doesNotMatch(withLoomAppIntents.loomInfoPlist.toString(), /UIBackgroundModes/)
+})
+
+test('with-app-intents: live inputs are named only when the live gate is asked for', () => {
+  const expected = [
+    path.join('/mobile', 'ios-intents', 'LoomCounts.swift'),
+    path.join('/mobile', 'ios-intents', 'LoomLiveBridge.swift'),
+    path.join('/mobile', 'ios-intents', 'LoomLiveBridge.m'),
+    path.join('/mobile', 'ios-widgets', 'LoomLiveCard.swift'),
+  ]
+  assert.deepEqual(withLoomAppIntents.livePbxInputs('/mobile'), expected)
+  assert.deepEqual(withLoomAppIntents.missingLiveInputs('/mobile', () => false), expected)
+  assert.equal(withLoomAppIntents.assertLiveInputs('/mobile', () => true), true)
+  assert.equal(withLoomAppIntents.missingLiveInputs().length, 0)
+  assert.throws(
+    () => withLoomAppIntents.assertLiveInputs('/mobile', () => false),
+    (error) => {
+      assert.equal(error.name, 'LoomAppIntentsIncomplete')
+      assert.deepEqual(error.missing, expected)
+      return true
+    },
+  )
+})
+
+test('with-app-intents: live gate off keeps the plist and project free of Live Activity wiring', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'loom-mobile-live-off-'))
+  fs.mkdirSync(path.join(root, 'LOOM'))
+  try {
+    const sink = { xcodeProjectRequested: false, sourceFiles: [] }
+    const stub = stubXcodeProject()
+    const applied = withStubExpo(stubExpo(sink), () =>
+      withGate('1', () =>
+        withLiveGate(undefined, () =>
+          withLoomAppIntents({
+            name: 'LOOM',
+            slug: 'loom',
+            version: '0.1.0',
+            ios: { bundleIdentifier: 'com.loom.mobile', buildNumber: '1' },
+          }),
+        ),
+      ),
+    )
+    const plist = {}
+    applied.mods.ios.infoPlist({ modRequest: {}, modResults: plist })
+    assert.deepEqual(plist, { CFBundleURLTypes: [{ CFBundleURLSchemes: ['loom'] }] })
+    applied.mods.ios.xcodeProject({
+      modRequest: { platformProjectRoot: root, projectRoot: MOBILE_ROOT },
+      modResults: stub.project,
+    })
+    assert.deepEqual(sink.sourceFiles.map((call) => call.filepath), ['LOOM/LoomIntents.swift', 'LoomWidgets.swift'])
+    assert.equal(fs.existsSync(path.join(root, 'LoomWidgets', 'LoomLiveCard.swift')), false)
+    assert.equal(fs.existsSync(path.join(root, 'LOOM', 'LoomCounts.swift')), false)
+    const widgetOnly = stub.buildConfigurations[`CONFIG-${Object.values(stub.nativeTargets)[0].uuid}`].buildSettings
+    assert.equal(Object.hasOwn(widgetOnly, 'SWIFT_ACTIVE_COMPILATION_CONDITIONS'), false)
+    assert.equal(widgetOnly.IPHONEOS_DEPLOYMENT_TARGET, '16.1')
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('with-app-intents: both gates wire Live Activity into the app, widget and plist', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'loom-mobile-live-on-'))
+  fs.mkdirSync(path.join(root, 'LOOM'))
+  try {
+    const sink = { xcodeProjectRequested: false, sourceFiles: [] }
+    const stub = stubXcodeProject()
+    const applied = withStubExpo(stubExpo(sink), () =>
+      withGate('1', () =>
+        withLiveGate('1', () =>
+          withLoomAppIntents({
+            name: 'LOOM',
+            slug: 'loom',
+            version: '0.1.0',
+            ios: { bundleIdentifier: 'com.loom.mobile', buildNumber: '1' },
+          }),
+        ),
+      ),
+    )
+    const plist = {}
+    applied.mods.ios.infoPlist({ modRequest: {}, modResults: plist })
+    assert.equal(plist.NSSupportsLiveActivities, true)
+    assert.equal(Object.hasOwn(plist, 'UIBackgroundModes'), false)
+    assert.equal(Object.hasOwn(plist, 'NSAppTransportSecurity'), false)
+
+    applied.mods.ios.xcodeProject({
+      modRequest: { platformProjectRoot: root, projectRoot: MOBILE_ROOT },
+      modResults: stub.project,
+    })
+    for (const [source, target] of [
+      ['ios-intents/LoomCounts.swift', path.join(root, 'LOOM', 'LoomCounts.swift')],
+      ['ios-intents/LoomLiveBridge.swift', path.join(root, 'LOOM', 'LoomLiveBridge.swift')],
+      ['ios-intents/LoomLiveBridge.m', path.join(root, 'LOOM', 'LoomLiveBridge.m')],
+      ['ios-intents/LoomCounts.swift', path.join(root, 'LoomWidgets', 'LoomCounts.swift')],
+      ['ios-widgets/LoomLiveCard.swift', path.join(root, 'LoomWidgets', 'LoomLiveCard.swift')],
+    ]) {
+      assert.deepEqual(fs.readFileSync(target), fs.readFileSync(path.join(MOBILE_ROOT, source)), target)
+    }
+    assert.equal(fs.existsSync(path.join(root, 'LoomWidgets', 'LoomLiveBridge.swift')), false)
+    assert.equal(fs.existsSync(path.join(root, 'LoomWidgets', 'LoomLiveBridge.m')), false)
+
+    const widgetUuid = Object.values(stub.nativeTargets)[0].uuid
+    const appCalls = sink.sourceFiles.filter((call) => call.groupName === 'LOOM').map((call) => call.filepath)
+    assert.deepEqual(appCalls, [
+      'LOOM/LoomIntents.swift',
+      'LOOM/LoomCounts.swift',
+      'LOOM/LoomLiveBridge.swift',
+      'LOOM/LoomLiveBridge.m',
+    ])
+    const widgetCalls = sink.sourceFiles.filter((call) => call.groupName === 'LoomWidgets')
+    assert.deepEqual(widgetCalls.map((call) => call.filepath), [
+      'LoomWidgets.swift',
+      'LoomCounts.swift',
+      'LoomLiveCard.swift',
+    ])
+    for (const call of widgetCalls) assert.equal(call.targetUuid, widgetUuid)
+    for (const call of sink.sourceFiles.filter((entry) => entry.groupName === 'LOOM')) {
+      assert.equal(call.targetUuid, undefined, 'app sources are not added to the extension')
+    }
+
+    const widgetSettings = stub.buildConfigurations[`CONFIG-${widgetUuid}`].buildSettings
+    assert.equal(widgetSettings.SWIFT_ACTIVE_COMPILATION_CONDITIONS, '"LOOM_LIVE_ACTIVITY"')
+    assert.equal(widgetSettings.IPHONEOS_DEPLOYMENT_TARGET, '16.1')
+    // Signing and background permissions are not touched by the live wiring.
+    assert.equal(Object.hasOwn(widgetSettings, 'CODE_SIGNING_ALLOWED'), false)
+    assert.equal(Object.hasOwn(widgetSettings, 'DEVELOPMENT_TEAM'), false)
+    assert.equal(Object.hasOwn(widgetSettings, 'UIBackgroundModes'), false)
+
+    // The card must be copied from ios-widgets, the shared attributes from ios-intents.
+    assert.equal(
+      withLoomAppIntents.liveSourcePath('LoomLiveCard.swift'),
+      path.join(MOBILE_ROOT, 'ios-widgets', 'LoomLiveCard.swift'),
+    )
+    assert.equal(
+      withLoomAppIntents.liveSourcePath('LoomCounts.swift'),
+      path.join(MOBILE_ROOT, 'ios-intents', 'LoomCounts.swift'),
+    )
+    assert.equal(
+      withLoomAppIntents.liveSourcePath('LoomLiveBridge.swift'),
+      path.join(MOBILE_ROOT, 'ios-intents', 'LoomLiveBridge.swift'),
+    )
+
+    // A repeated wiring run keeps one app registration per live source and one flag.
+    applied.mods.ios.xcodeProject({
+      modRequest: { platformProjectRoot: root, projectRoot: MOBILE_ROOT },
+      modResults: stub.project,
+    })
+    assert.deepEqual(
+      sink.sourceFiles
+        .filter((call) => call.groupName === 'LOOM')
+        .map((call) => call.filepath),
+      appCalls,
+    )
+    assert.equal(
+      sink.sourceFiles.filter(
+        (call) => call.filepath === 'LoomCounts.swift' || call.filepath === 'LoomLiveCard.swift',
+      ).length,
+      2,
+    )
+    assert.equal(widgetSettings.SWIFT_ACTIVE_COMPILATION_CONDITIONS, '"LOOM_LIVE_ACTIVITY"')
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('with-app-intents: non-clean live on -> off removes only its flag and refuses dirty residue', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'loom-mobile-live-toggle-'))
+  fs.mkdirSync(path.join(root, 'LOOM'))
+  const config = {
+    name: 'LOOM',
+    slug: 'loom',
+    version: '0.1.0',
+    ios: { bundleIdentifier: 'com.loom.mobile', buildNumber: '1' },
+  }
+  try {
+    // Dirty tree left by a previous live run: live files exist on disk.
+    const dirtySink = { xcodeProjectRequested: false, sourceFiles: [] }
+    const dirty = stubXcodeProject()
+    const liveApplied = withStubExpo(stubExpo(dirtySink), () =>
+      withGate('1', () => withLiveGate('1', () => withLoomAppIntents(config))),
+    )
+    liveApplied.mods.ios.xcodeProject({
+      modRequest: { platformProjectRoot: root, projectRoot: MOBILE_ROOT },
+      modResults: dirty.project,
+    })
+    assert.equal(fs.existsSync(path.join(root, 'LoomWidgets', 'LoomLiveCard.swift')), true)
+
+    // Non-clean off: the one owned build flag is removed, files stay untouched, and
+    // the plugin refuses with a precise clean-regeneration instruction.
+    const offSink = { xcodeProjectRequested: false, sourceFiles: [] }
+    const offApplied = withStubExpo(stubExpo(offSink), () =>
+      withGate('1', () => withLiveGate(undefined, () => withLoomAppIntents(config))),
+    )
+    const nativeTarget = Object.values(dirty.nativeTargets).find((t) => t.name.replaceAll('"', '') === 'LoomWidgets')
+    assert.ok(nativeTarget, 'live on created the widget target')
+    const widgetKey = `CONFIG-${nativeTarget.uuid}`
+    dirty.buildConfigurations[widgetKey] = {
+      buildSettings: {
+        PRODUCT_NAME: '"LoomWidgets"',
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: '"EXISTING_FLAG LOOM_LIVE_ACTIVITY"',
+      },
+    }
+    dirty.buildConfigurations['CONFIG-APP'] = {
+      buildSettings: { PRODUCT_NAME: '"LOOM"', SWIFT_ACTIVE_COMPILATION_CONDITIONS: '"KEEP_ME"' },
+    }
+    const plist = { NSSupportsLiveActivities: true, CFBundleURLTypes: [{ CFBundleURLSchemes: ['loom'] }] }
+    offApplied.mods.ios.infoPlist({ modRequest: {}, modResults: plist })
+    // plist: only the owned activity key is gone; scheme and other keys untouched.
+    assert.equal(Object.hasOwn(plist, 'NSSupportsLiveActivities'), false)
+    assert.deepEqual(plist.CFBundleURLTypes, [{ CFBundleURLSchemes: ['loom'] }])
+    assert.throws(
+      () => offApplied.mods.ios.xcodeProject({
+        modRequest: { platformProjectRoot: root, projectRoot: MOBILE_ROOT },
+        modResults: dirty.project,
+      }),
+      (error) => {
+        assert.equal(error.name, 'LoomLiveCleanRequired')
+        assert.ok(error.residue.includes('LoomWidgets/LoomLiveCard.swift') || error.residue.includes('LoomLiveCard.swift'))
+        assert.ok(error.residue.includes('LOOM/LoomLiveBridge.swift'))
+        assert.match(error.message, /expo prebuild --clean/)
+        return true
+      },
+    )
+    // The only owned key on the widget is the Live Activity flag; unrelated flags stay.
+    assert.equal(
+      dirty.buildConfigurations[widgetKey].buildSettings.SWIFT_ACTIVE_COMPILATION_CONDITIONS,
+      '"EXISTING_FLAG"',
+    )
+    assert.equal(
+      dirty.buildConfigurations['CONFIG-APP'].buildSettings.SWIFT_ACTIVE_COMPILATION_CONDITIONS,
+      '"KEEP_ME"',
+    )
+    // The refusal left the generated files in place for inspection; nothing was unlinked.
+    assert.equal(fs.existsSync(path.join(root, 'LoomWidgets', 'LoomLiveCard.swift')), true)
+
+    // A clean tree (no live files, no live references) turns off with no refusal.
+    const cleanRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'loom-mobile-live-clean-'))
+    fs.mkdirSync(path.join(cleanRoot, 'LOOM'))
+    try {
+      const cleanSink = { xcodeProjectRequested: false, sourceFiles: [] }
+      const clean = stubXcodeProject()
+      const cleanApplied = withStubExpo(stubExpo(cleanSink), () =>
+        withGate('1', () => withLiveGate(undefined, () => withLoomAppIntents(config))),
+      )
+      cleanApplied.mods.ios.xcodeProject({
+        modRequest: { platformProjectRoot: cleanRoot, projectRoot: MOBILE_ROOT },
+        modResults: clean.project,
+      })
+      const cleanWidget = Object.values(clean.buildConfigurations)[0].buildSettings
+      assert.equal(Object.hasOwn(cleanWidget, 'SWIFT_ACTIVE_COMPILATION_CONDITIONS'), false)
+      assert.equal(fs.existsSync(path.join(cleanRoot, 'LoomWidgets', 'LoomLiveCard.swift')), false)
+    } finally {
+      fs.rmSync(cleanRoot, { recursive: true, force: true })
+    }
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('with-app-intents: double-off refuses a non-clean generated project instead of returning early', () => {
+  const config = {
+    name: 'LOOM',
+    slug: 'loom',
+    version: '0.1.0',
+    ios: { bundleIdentifier: 'com.loom.mobile', buildNumber: '1' },
+  }
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'loom-mobile-live-residue-'))
+  try {
+    // The residue scanner itself: live files by name, and pbxproj mentions by text.
+    const ios = path.join(root, 'ios')
+    fs.mkdirSync(path.join(ios, 'LOOM', 'LOOM.xcodeproj'), { recursive: true })
+    fs.mkdirSync(path.join(ios, 'LoomWidgets'), { recursive: true })
+    fs.writeFileSync(path.join(ios, 'LOOM', 'LoomLiveBridge.swift'), '// stale bridge')
+    fs.writeFileSync(path.join(ios, 'LOOM', 'LoomLiveBridge.m'), '// stale export')
+    fs.writeFileSync(path.join(ios, 'LOOM', 'LoomCounts.swift'), '// stale counts')
+    fs.writeFileSync(path.join(ios, 'LoomWidgets', 'LoomLiveCard.swift'), '// stale card')
+    fs.writeFileSync(path.join(ios, 'LoomWidgets', 'LoomCounts.swift'), '// stale counts')
+    fs.writeFileSync(
+      path.join(ios, 'LOOM', 'LOOM.xcodeproj', 'project.pbxproj'),
+      'SWIFT_ACTIVE_COMPILATION_CONDITIONS = "EXISTING LOOM_LIVE_ACTIVITY"; LoomLiveBridge.swift',
+    )
+    const residue = withLoomAppIntents.generatedLiveResidue(ios)
+    for (const expected of [
+      'LOOM/LoomLiveBridge.swift',
+      'LOOM/LoomLiveBridge.m',
+      'LOOM/LoomCounts.swift',
+      'LoomWidgets/LoomLiveCard.swift',
+      'LoomWidgets/LoomCounts.swift',
+      'LOOM_LIVE_ACTIVITY',
+    ]) {
+      assert.ok(residue.includes(expected), expected)
+    }
+    assert.deepEqual(withLoomAppIntents.generatedLiveResidue(path.join(root, 'absent')), [])
+    const cleanIos = path.join(root, 'clean-ios')
+    fs.mkdirSync(path.join(cleanIos, 'LOOM'), { recursive: true })
+    fs.writeFileSync(path.join(cleanIos, 'LOOM', 'LoomIntents.swift'), '// intents')
+    fs.writeFileSync(path.join(cleanIos, 'LOOM', 'project.pbxproj'), 'SWIFT_VERSION = 5.0;')
+    assert.deepEqual(withLoomAppIntents.generatedLiveResidue(cleanIos), [])
+
+    // Both gates off over a dirty generated ios/ tree: the plugin refuses before any
+    // mod is registered, naming the residue; nothing is unlinked or bypassed.
+    const originalExists = fs.existsSync
+    const originalReaddir = fs.readdirSync
+    const fakeIos = path.join(MOBILE_ROOT, 'ios')
+    const fakeTree = {
+      [fakeIos]: [{ name: 'LOOM', isDirectory: () => true }],
+      [path.join(fakeIos, 'LOOM')]: [{ name: 'LoomLiveBridge.swift', isDirectory: () => false }],
+    }
+    fs.existsSync = (target) => (String(target) === fakeIos ? true : originalExists(target))
+    fs.readdirSync = (target, options) => {
+      const entries = fakeTree[String(target)]
+      return entries ?? originalReaddir(target, options)
+    }
+    try {
+      assert.throws(
+        () => withStubExpo(stubExpo({ xcodeProjectRequested: false, sourceFiles: [] }), () =>
+          withGate(undefined, () => withLiveGate(undefined, () => withLoomAppIntents(config))),
+        ),
+        (error) => {
+          assert.equal(error.name, 'LoomLiveCleanRequired')
+          assert.ok(error.residue.includes('LOOM/LoomLiveBridge.swift'))
+          assert.match(error.message, /expo prebuild --clean/)
+          return true
+        },
+      )
+      // Only App Intents on, live off, still over the same dirty tree: also refused.
+      assert.throws(
+        () => withStubExpo(stubExpo({ xcodeProjectRequested: false, sourceFiles: [] }), () =>
+          withGate('1', () => withLiveGate(undefined, () => withLoomAppIntents(config))),
+        ),
+        (error) => error.name === 'LoomLiveCleanRequired',
+      )
+    } finally {
+      fs.existsSync = originalExists
+      fs.readdirSync = originalReaddir
+    }
+
+    // Ordinary default (no ios/ residue, no env): unchanged config, no Xcode mod.
+    const sink = { xcodeProjectRequested: false, sourceFiles: [] }
+    const applied = withStubExpo(stubExpo(sink), () =>
+      withGate(undefined, () => withLiveGate(undefined, () => withLoomAppIntents(config))),
+    )
+    assert.equal(sink.xcodeProjectRequested, false)
+    assert.equal(applied.mods?.ios?.xcodeProject, undefined)
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
 test('intents: quick-open uses the published scheme and nothing else', () => {
   const source = read('ios-intents/LoomIntents.swift')
 
@@ -556,6 +932,53 @@ test('widget assets: a valid catalogue with no invented asset', () => {
     const parsed = JSON.parse(fs.readFileSync(path.join(catalogDir, entry, 'Contents.json'), 'utf8'))
     assert.ok(parsed.info, entry)
   }
+})
+
+test('widget: iOS 17 thread card is additive and keeps the original home card', () => {
+  const source = read('ios-widgets/LoomWidgets.swift')
+
+  // The original static home card remains unconditional and still opens `loom://`.
+  assert.match(source, /struct LoomWidget: Widget \{[\s\S]*?StaticConfiguration\(kind: kind/)
+  assert.match(source, /\.widgetURL\(LoomWidgetLink\.open\)/)
+  assert.ok(source.indexOf('LoomWidget()') < source.indexOf('LoomThreadWidget()'))
+
+  // The configurable thread card is iOS 17+ only and availability-gated in the bundle.
+  assert.match(source, /if #available\(iOS 17\.0, \*\) \{\s*LoomThreadWidget\(\)\s*\}/)
+  assert.match(source, /@available\(iOS 17\.0, \*\)\s*struct LoomThreadWidgetIntent: WidgetConfigurationIntent/)
+  assert.match(source, /@available\(iOS 17\.0, \*\)\s*struct LoomThreadProvider: AppIntentTimelineProvider/)
+  assert.match(source, /@available\(iOS 17\.0, \*\)\s*struct LoomThreadWidget: Widget/)
+  assert.match(
+    source,
+    /AppIntentConfiguration\(kind: kind, intent: LoomThreadWidgetIntent\.self, provider: LoomThreadProvider\(\)\)/,
+  )
+  assert.match(source, /@Parameter\(title: "Thread ID"\)\s*var threadId: String\?/)
+  // No Host value or configured id is drawn; the view has only fixed copy.
+  assert.doesNotMatch(source, /Text\([^)]*threadId/)
+  assert.match(source, /Text\("Open this thread in LOOM\."\)/)
+  assert.match(source, /Text\("Set a thread ID in the widget settings\."\)/)
+  // No transport or stored preference is added by the new card.
+  assert.doesNotMatch(source, /URLSession|NSURLSession|WKWebView|NWConnection|https?:\/\//)
+  assert.doesNotMatch(source, /UserDefaults|AppStorage|suiteName/)
+})
+
+test('widget: thread ids mirror the closed deep-link grammar and only the thread route', () => {
+  const source = read('ios-widgets/LoomWidgets.swift')
+  const grammar = read('src/loom/deep-link.mjs')
+
+  // Same bound and character classes as `parseLoomDeepLink`.
+  assert.match(grammar, /MAX_THREAD_ID_LENGTH = 128/)
+  assert.match(grammar, /\^\[A-Za-z0-9\]\[A-Za-z0-9\._\-\]\{0,127\}\$/)
+  assert.match(source, /static let maxLength = 128/)
+  assert.doesNotMatch(source, /trimmingCharacters|removingPercentEncoding/)
+  assert.match(source, /case 48\.\.\.57, 65\.\.\.90, 97\.\.\.122: return true/)
+  assert.match(source, /value != 46 && value != 95 && value != 45/)
+
+  // The only constructed non-home route is the existing `thread/<id>` route.
+  assert.match(source, /static func thread\(_ rawId: String\?\) -> URL\?/)
+  assert.match(source, /URL\(string: scheme \+ "thread\/" \+ id\)/)
+  assert.match(source, /threadURL \?\? LoomWidgetLink\.open/)
+  const literals = [...source.matchAll(/URL\(string: "([^"]*)"\)/g)].map((match) => match[1])
+  assert.deepEqual([...new Set(literals)], ['loom://'])
 })
 
 test('app.config.ts: transport security stays as restricted as it was', () => {

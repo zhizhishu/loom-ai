@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { settingsPortKey } from './settings-navigation'
 import type { MarketplaceCatalogItem, MarketplaceCatalogResponse, McpExecutionLocation } from '@contracts'
 import type { ThreadClient } from '../camp-client'
 import { useUiText } from '../interface-language'
@@ -40,25 +41,60 @@ function CatalogSource({ catalog }: { catalog: MarketplaceCatalogResponse }) {
   </div>
 }
 
-function Disclosure({ item }: { item: MarketplaceCatalogItem }) {
+function Disclosure({ item, testId = 'marketplace-disclosure' }: { item: MarketplaceCatalogItem; testId?: string }) {
   const t = useUiText()
   const permission = item.disclosure
-  return <section className="ln-market-disclosure" data-testid="marketplace-disclosure">
-    <div className="ln-market-meta"><strong>{t('安装前请确认')}</strong><RiskBadge level={item.riskLevel}/></div>
+  const source = item.sourceLabel ? (item.sourceLabel === 'LOOM 精选' ? t('LOOM 精选') : item.sourceLabel) : t('来源未知')
+  const risk = item.riskLevel === 'high' ? t('高风险') : item.riskLevel === 'medium' ? t('中风险') : t('低风险')
+  return <section className="ln-market-disclosure" data-testid={testId}>
+    <div className="ln-market-meta"><strong>{item.installed ? t('安装与权限') : t('安装前请确认')}</strong></div>
+    <div className="ln-market-meta" data-testid="marketplace-detail-meta">
+      <span data-testid="marketplace-detail-source">{t('来源：{0}', source)}</span>
+      <span className="ln-market-risk" data-level={item.riskLevel} data-testid="marketplace-detail-risk">{t('风险：{0}', risk)}</span>
+      <span data-testid="marketplace-detail-status">{t('安装状态：{0}', item.installed ? t('已安装') : t('未安装'))}</span>
+    </div>
     <p>{t(permission.summary)}</p>
     <ul>
       <li>{permission.writesMarkdownOnly ? t('只保存 Markdown 文件。') : t('只保存到 LOOM，默认停用。')}</li>
       <li>{permission.runsLocalCommand ? t('使用时会运行系统命令。') : t('不会启动本机程序。')}</li>
       {permission.accessesRemoteNetwork && <li>{t('需要访问外部网络。')}</li>}
       {permission.requiresCredentials && <li>{t('需要提供密钥，密钥由 LOOM 主机保管。')}</li>}
+      {item.kind === 'mcp' && <li>{t('MCP 默认停用；安装不代表已启用或已授权，启用和分配需单独确认。')}</li>}
       <li>{t('不会修改外部 CLI 的配置。')}</li>
     </ul>
-    {item.sourceUrl && <small>{t('来源：{0}', item.sourceUrl)}</small>}
+    {item.sourceUrl && <small data-testid="marketplace-detail-source-url">{t('来源链接：{0}', item.sourceUrl)}</small>}
     {item.markdownPreview && <details>
       <summary>{t('预览 Markdown')}</summary>
       <pre dir="auto">{item.markdownPreview}</pre>
     </details>}
   </section>
+}
+
+function CatalogDetails({ item, name, children }: { item: MarketplaceCatalogItem; name: string; children: ReactNode }) {
+  const t = useUiText()
+  const [open, setOpen] = useState(false)
+  const id = useId()
+  const toggle = useRef<HTMLButtonElement>(null)
+  const wasOpen = useRef(false)
+  useEffect(() => {
+    // Only a real collapse returns focus; opening or unrelated renders must not steal it.
+    if (wasOpen.current && !open) toggle.current?.focus()
+    wasOpen.current = open
+  }, [open])
+  return <>
+    <footer>
+      <button type="button" ref={toggle} className="ln-text-action" data-testid="marketplace-details"
+        aria-expanded={open} aria-controls={id}
+        aria-label={open ? t('收起详情：{0}', name) : t('查看详情：{0}', name)}
+        onClick={() => setOpen(value => !value)}>
+        {open ? t('收起详情') : t('查看详情')}
+      </button>
+      {children}
+    </footer>
+    <div id={id} hidden={!open} data-testid="marketplace-card-detail">
+      {open && <Disclosure item={item} testId="marketplace-card-disclosure"/>}
+    </div>
+  </>
 }
 
 function TemplateFields({ item, disabled, location, theme, onChange }: {
@@ -103,10 +139,17 @@ function InstallDialog({ client, item, theme, open, onClose, onInstalled, trigge
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const form = useRef<HTMLFormElement>(null)
+  const writing = useRef(false)
+  const mounted = useRef(true)
   const mcp = item.kind === 'mcp'
+  useLayoutEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
   useEffect(() => {
     if (!mcp || !open) return
     let active = true
+    setDigest(null)
     void readMcpConnections(client).then(result => {
       if (active) setDigest(result.status === 'ready' && !result.fileIssue && !result.permissionIssue ? result.configDigest : '')
     })
@@ -115,13 +158,15 @@ function InstallDialog({ client, item, theme, open, onClose, onInstalled, trigge
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    if (busy || !open) return
+    if (writing.current || busy || !open) return
+    writing.current = true
     setBusy(true)
     setError('')
     try {
       if (mcp) {
         if (!digest) { setError(t('请先重新读取连接配置。')); return }
         const result = await installMarketplaceMcp(client, item, digest, location, new FormData(event.currentTarget))
+        if (!mounted.current) return
         if (result.status === 'conflict') {
           setDigest('')
           setError(t('连接列表有变动。请重新读取配置，核对后再安装。'))
@@ -133,22 +178,27 @@ function InstallDialog({ client, item, theme, open, onClose, onInstalled, trigge
         }
       } else {
         const result = await installMarketplaceSkill(client, item)
+        if (!mounted.current) return
         if (result.status !== 'installed' && result.status !== 'already_installed') {
           setError(result.message ? t(result.message) : t('未能安装这个 Skill，请检查来源。'))
           return
         }
       }
     } catch {
-      setError(t('暂时无法确认安装结果。请刷新市场后再试。'))
+      if (mounted.current) {
+        setError(t('暂时无法确认安装结果。请刷新市场后再试。'))
+      }
       return
     } finally {
-      setBusy(false)
+      writing.current = false
+      if (mounted.current) setBusy(false)
     }
+    if (!mounted.current) return
     form.current?.reset()
     onInstalled()
   }
   const close = () => {
-    if (busy) return
+    if (writing.current || busy) return
     form.current?.reset()
     onClose()
   }
@@ -180,7 +230,12 @@ function InstallDialog({ client, item, theme, open, onClose, onInstalled, trigge
   </SurfaceDialog>
 }
 
-export function PluginMarketplace({ client, theme, onChanged, onOpenMcpTab }: Props): React.JSX.Element {
+export function PluginMarketplace(props: Props): React.JSX.Element {
+  // Reset the entire search, disclosure and install state before any request on a new Host.
+  return <MarketplaceSession key={settingsPortKey(props.client)} {...props}/>
+}
+
+function MarketplaceSession({ client, theme, onChanged, onOpenMcpTab }: Props): React.JSX.Element {
   const t = useUiText()
   const [search, setSearch] = useState({ query: '', forceRefresh: false })
   const [kind, setKind] = useState<'all' | MarketplaceCatalogItem['kind']>('all')
@@ -298,15 +353,17 @@ export function PluginMarketplace({ client, theme, onChanged, onOpenMcpTab }: Pr
             <span><Icon name={item.defaultLocation === 'host' ? 'globe' : 'computer'} size={13}/>{mcpLocationLabel(item.defaultLocation)}</span>
             <RiskBadge level={item.riskLevel}/>
           </div>
-          <button type="button" className="ln-action" data-testid="marketplace-install"
-            disabled={loading || item.installed} aria-label={item.installed ? t('{0} 已安装', name) : t('查看并安装 {0}', name)}
-            onClick={event => {
-              const trigger = event.currentTarget
-              setInstalled(null)
-              setReview(previous => ({ client, item, trigger, open: true, revision: (previous?.revision ?? 0) + 1 }))
-            }}>
-            <Icon name={item.installed ? 'check' : 'plus'} size={14}/>{item.installed ? t('已安装') : t('查看并安装')}
-          </button>
+          <CatalogDetails item={item} name={name}>
+            <button type="button" className="ln-action" data-testid="marketplace-install"
+              disabled={loading || item.installed} aria-label={item.installed ? t('{0} 已安装', name) : t('查看并安装 {0}', name)}
+              onClick={event => {
+                const trigger = event.currentTarget
+                setInstalled(null)
+                setReview(previous => ({ client, item, trigger, open: true, revision: (previous?.revision ?? 0) + 1 }))
+              }}>
+              <Icon name={item.installed ? 'check' : 'plus'} size={14}/>{item.installed ? t('已安装') : t('查看并安装')}
+            </button>
+          </CatalogDetails>
         </article>
       })}
     </div>

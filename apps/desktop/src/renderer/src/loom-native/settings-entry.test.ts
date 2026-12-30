@@ -8,20 +8,22 @@ describe('settings entry points', () => {
   it('keeps only the avatar menu as the settings entry', () => {
     for (const gone of ['icon="settings"', 'setSetupOpen', 'NativeSetup', '连接与设备', '连接与设置']) expect(app).not.toContain(gone)
     expect(app).toContain('<ProfileMenu')
+    expect(app).toContain('onLogout={onLogout && (() => leaveSettings(() => leaveAutomations(() => safeInspectorAction(onLogout))))}')
     expect(app).toContain("event.key === ','")
     expect(app).toMatch(/<section[^>]*className="ln-frame"[\s\S]*<SettingsPage/)
-    expect(app).toContain("label={railLabel('工作目录','Workspace folders')} active={settingsSection === 'workspace'} onClick={() => leaveSettings(() => openSettings('workspace'))}")
+    expect(app).toContain("menuItem('files', railLabel('工作目录','Workspace folders'), () => leaveSettings(() => openSettings('workspace')), { active: settingsSection === 'workspace' })")
     expect(app).toMatch(/const openSettings = [^\n]*safeInspectorAction\(/)
     expect(app).toContain('onCreated={openCreatedConversation}')
     expect(app).toContain('onCreatedConversation={openCreatedConversation}')
-    expect(app).toMatch(/const openCreatedConversation[^\n]*guardedSettingsTask\(leaveSettings,[^\n]*setSettingsSection\(null\)/)
+    expect(app).toMatch(/const openCreatedConversation[^\n]*guardedSettingsTask\(leaveSettings, \(\) => \{\s*setSettingsSection\(null\)/)
     expect(existsSync(new URL('./NativeSetup.tsx', import.meta.url))).toBe(false)
   })
-  it('asks before the rail 对话 button leaves settings with unsaved changes', () => {
-    expect(app).toMatch(/label=\{railLabel\('对话','Threads'\)\}[^\n]*onClick=\{\(\) => leaveSettings\(\(\) => \{ setSettingsSection\(null\)/)
+  it('guards unsaved settings before the workspace menu navigates to 对话', () => {
+    expect(app).toContain("menuItem('home', railLabel('对话','Threads'), () => openThreads(true)")
+    expect(app).toMatch(/const openThreads = [^\n]*=> leaveSettings\(\(\) => leaveAutomations\(\(\) => safeInspectorAction\(\(\) => \{\s*setSettingsSection\(null\)/)
   })
   it('asks before selecting a conversation leaves settings with unsaved changes', () => {
-    expect(app).toMatch(/const select = [^\n]*=> leaveSettings\(\(\) => \{ void selectNow\(/)
+    expect(app).toMatch(/const select = [^\n]*=> leaveSettings\(\(\) => \{\s*closeInspector\(\)\s*void selectNow\(/)
     expect(app).toMatch(/const selectNow = async [^\n]*\n\s*setSettingsSection\(null\)/)
   })
   it('asks before opening the work panel leaves settings with unsaved changes', () => {

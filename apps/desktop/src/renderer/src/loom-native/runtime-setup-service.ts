@@ -147,6 +147,8 @@ export type RuntimeProgramCard = {
   setupState: RuntimeSetupState
   check: {
     progress: RuntimeCheckProgress
+    /** Core 本次诊断绑定的尝试时间；显式 null 不回退旧快照。 */
+    lastAttemptedAt?: string | null
     lastSuccessfulProbeAt: string | null
     failure: RuntimeFailureView | null
   }
@@ -313,33 +315,45 @@ function admissionOf(status: RuntimeStatus, runtimeKind: AdapterKind): RuntimePl
   return runtimePlatformAdmissionFor(status.hostPlatform ?? null, status.runtimePlatformAdmission ?? [], runtimeKind)
 }
 
+type ProbeAttempt = NonNullable<AdapterInstallation['lastProbeAttempt']>
+
+// A failed attempt may belong to an older binary. The Core's explicit nulls
+// take precedence over installation history, even while a refresh is running.
+function effectiveAttemptOf(installation: AdapterInstallation | null, snapshot: AdapterCapabilitySnapshot | null): ProbeAttempt | null {
+  const attempt = installation?.lastProbeAttempt
+  if (!attempt || attempt.installationId !== installation?.id) return null
+  if (attempt.status === 'failed' && snapshot?.lastSuccessfulProbeAt
+    && snapshot.executableFingerprint === attempt.executableFingerprint
+    && Date.parse(attempt.attemptedAt) < Date.parse(snapshot.lastSuccessfulProbeAt)) return null
+  return attempt
+}
+
 function checkProgressOf(
   availability: ProductRuntimeAvailability | null,
-  installation: AdapterInstallation | null,
-  snapshot: AdapterCapabilitySnapshot | null
+  attempt: ProbeAttempt | null,
+  failure: RuntimeFailureView | null,
+  lastAttemptedAt: string | null
 ): RuntimeCheckProgress {
-  const attempt = installation?.lastProbeAttempt ?? null
-  if (attempt) {
+  if (availability?.checking) return { kind: 'pending', checking: true }
+  const matching = attempt && attempt.attemptedAt === lastAttemptedAt ? attempt : null
+  const reported = availability && Object.hasOwn(availability, 'diagnosticCode')
+    ? availability.diagnosticCode : matching?.diagnosticCode ?? failure?.code ?? null
+  if (lastAttemptedAt && failure) {
+    const failureClass = matching?.status === 'failed' ? matching.failureClass
+      : availability?.status === 'incompatible' ? 'incompatible'
+        : availability?.status === 'path_missing' ? 'path_missing'
+          : availability?.status === 'authentication_required' || failure.phase === 'authentication' ? 'authentication_required' : null
+    if (failureClass) return { kind: 'attempted', status: 'failed', failureClass, diagnosticCode: reported, attemptedAt: lastAttemptedAt }
+  }
+  if (matching && !failure && (!availability || (matching.status === 'ready'
+    ? availability.status === 'ready'
+    : !Object.hasOwn(availability, 'failure')))) {
     return {
-      kind: 'attempted',
-      status: attempt.status,
-      failureClass: attempt.failureClass,
-      diagnosticCode: attempt.diagnosticCode,
-      attemptedAt: attempt.attemptedAt
+      kind: 'attempted', status: matching.status, failureClass: matching.failureClass,
+      diagnosticCode: reported, attemptedAt: matching.attemptedAt
     }
   }
-  const pendingStatuses: ProductRuntimeAvailabilityStatus[] = [
-    'detecting',
-    'checking',
-    'found_uninspected',
-    'light_ready',
-    'installed_unverified'
-  ]
-  if (availability && (availability.checking || pendingStatuses.includes(availability.status))) {
-    return { kind: 'pending', checking: availability.checking }
-  }
-  if (snapshot?.lastAttemptedAt) {
-    // 快照里有尝试时间但没有探测记录：只说明「曾经试过」，结论未知。
+  if (lastAttemptedAt || (availability && ['detecting', 'checking', 'found_uninspected', 'light_ready', 'installed_unverified'].includes(availability.status))) {
     return { kind: 'pending', checking: false }
   }
   return { kind: 'never_attempted' }
@@ -350,24 +364,29 @@ function versionSupportOf(
   attempt: RuntimeCheckProgress
 ): RuntimeVersionSupport {
   if (availability?.status === 'incompatible') return 'unsupported'
-  if (attempt.kind === 'attempted' && attempt.failureClass === 'incompatible') return 'unsupported'
-  if (attempt.kind === 'attempted' && attempt.status === 'ready') return 'supported'
+  if (attempt.kind === 'attempted' && attempt.status === 'failed' && attempt.failureClass === 'incompatible') {
+    return 'unsupported'
+  }
+  if (availability?.status === 'ready' && attempt.kind === 'attempted' && attempt.status === 'ready') {
+    return 'supported'
+  }
   return 'unverified'
 }
 
 function authenticationOf(
   availability: ProductRuntimeAvailability | null,
   attempt: RuntimeCheckProgress,
-  snapshot: AdapterCapabilitySnapshot | null
+  snapshot: AdapterCapabilitySnapshot | null,
+  failure: RuntimeFailureView | null,
+  setupState: RuntimeSetupState
 ): RuntimeProgramCard['authentication'] {
-  const failure = availability?.failure ?? null
   const required = availability?.status === 'authentication_required'
     || failure?.phase === 'authentication'
-    || (attempt.kind === 'attempted' && attempt.failureClass === 'authentication_required')
+    || (attempt.kind === 'attempted' && attempt.status === 'failed' && attempt.failureClass === 'authentication_required')
   return {
     required,
-    // 只有 Core 明确说 ready 才算验证通过；路径、enabled、缓存都不算。
-    verified: availability?.status === 'ready',
+    // 只有卡片严格状态 verified 才算验证通过；平台/策略禁用、缺失、检查中、旧保存结果都不算。
+    verified: setupState === 'verified',
     status: snapshot?.authenticationStatus ?? null
   }
 }
@@ -407,20 +426,19 @@ function setupStateOf(
   // 无论本机发现/探测结果如何都不能把它升级成 verified。
   if (admission?.status === 'disabled') return 'policy_disabled'
   if (!availability) return 'unknown'
+  // 禁用与缺失优先于进行中的检查；策略/平台准入已在最前面拦下。
+  if (availability.status === 'disabled') return 'disabled'
+  if (availability.status === 'missing' || availability.status === 'path_missing') return 'missing'
+  if (availability.checking) return 'check_pending'
   switch (availability.status) {
     case 'ready':
       return 'verified'
     case 'authentication_required':
       return 'authentication_required'
-    case 'missing':
-    case 'path_missing':
-      return 'missing'
     case 'incompatible':
       return 'incompatible'
     case 'needs_attention':
       return 'needs_attention'
-    case 'disabled':
-      return 'disabled'
     case 'detecting':
     case 'checking':
       return 'check_pending'
@@ -441,10 +459,24 @@ function cardFor(
 ): RuntimeProgramCard {
   const availability = availabilityOf(status, runtimeKind)
   const snapshot = snapshotOf(installation)
-  const attempt = checkProgressOf(availability, installation, snapshot)
-  const attemptRecord = installation?.lastProbeAttempt ?? null
   const admission = admissionOf(status, runtimeKind)
   const discovery = availability?.discovery ?? null
+  const effectiveAttempt = effectiveAttemptOf(installation, snapshot)
+  const failure = availability && Object.hasOwn(availability, 'failure')
+    ? availability.failure : effectiveAttempt?.status === 'failed' ? effectiveAttempt.failure ?? null : null
+  const lastAttemptedAt = availability && Object.hasOwn(availability, 'lastAttemptedAt')
+    ? availability.lastAttemptedAt ?? null : effectiveAttempt?.attemptedAt ?? snapshot?.lastAttemptedAt ?? null
+  const lastSuccessfulProbeAt = availability && Object.hasOwn(availability, 'lastSuccessfulProbeAt')
+    ? availability.lastSuccessfulProbeAt ?? null
+    : effectiveAttempt?.status === 'ready' ? effectiveAttempt.attemptedAt : snapshot?.lastSuccessfulProbeAt ?? null
+  const attempt = checkProgressOf(availability, effectiveAttempt, failure, lastAttemptedAt)
+  const setupState = setupStateOf(admission, availability)
+  const diagnosticCode = availability && Object.hasOwn(availability, 'diagnosticCode')
+    ? availability.diagnosticCode : discovery?.diagnosticCode ?? null
+  const reportedVersion = availability && Object.hasOwn(availability, 'reportedVersion')
+    ? availability.reportedVersion : discovery?.reportedVersion ?? snapshot?.reportedVersion ?? null
+  const installationId = availability && Object.hasOwn(availability, 'installationId')
+    ? availability.installationId : installation?.id ?? null
   return {
     runtimeKind,
     displayName: assistantRuntimePort(runtimeKind)?.label ?? runtimeKind,
@@ -458,24 +490,23 @@ function cardFor(
       source: discovery?.source ?? null,
       versionProbeSucceeded: discovery?.versionProbeSucceeded ?? null,
       observedAt: discovery?.observedAt ?? null,
-      diagnosticCode: discovery?.diagnosticCode ?? availability?.diagnosticCode ?? null
+      diagnosticCode
     },
-    reportedVersion: availability?.reportedVersion ?? discovery?.reportedVersion ?? snapshot?.reportedVersion ?? null,
+    reportedVersion,
     versionSupport: versionSupportOf(availability, attempt),
     deploymentSelected: deploymentSelectedOf(status, runtimeKind, availability),
-    setupState: setupStateOf(admission, availability),
+    setupState,
     check: {
       progress: attempt,
-      lastSuccessfulProbeAt: attemptRecord?.status === 'ready'
-        ? attemptRecord.attemptedAt
-        : (snapshot?.lastSuccessfulProbeAt ?? null),
-      failure: availability?.failure ?? attemptRecord?.failure ?? null
+      lastAttemptedAt,
+      lastSuccessfulProbeAt,
+      failure
     },
-    authentication: authenticationOf(availability, attempt, snapshot),
+    authentication: authenticationOf(availability, attempt, snapshot, failure, setupState),
     modelCatalog: modelCatalogOf(installation, snapshot),
     permissions: permissionsOf(installation, snapshot),
     installation: {
-      installationId: availability?.installationId ?? installation?.id ?? null,
+      installationId,
       enabled: installation?.enabled === true,
       pathState: installation?.pathState ?? 'unknown',
       // 已启用 + 路径有效 + 有成员默认配置；仍不等于可用。
@@ -492,6 +523,21 @@ function cardFor(
   }
 }
 
+function installationFor(
+  availability: ProductRuntimeAvailability | null,
+  installations: AdapterInstallation[],
+  runtimeKind: ProductRuntimeKind
+): AdapterInstallation | null {
+  if (availability && Object.hasOwn(availability, 'installationId')) {
+    const id = availability.installationId
+    // 显式 null、空 ID 或不匹配都不能拿别的安装（包括 custom）顶替。
+    if (typeof id !== 'string' || id.length === 0) return null
+    return installations.find((row) => row.id === id && row.adapterKind === runtimeKind) ?? null
+  }
+  // 旧 Core 不带 installationId：保持原来按引擎取第一条的兼容路径。
+  return installations.find((row) => row.adapterKind === runtimeKind) ?? null
+}
+
 /**
  * 默认读取：两种只读方法，一次拿全四张卡片。
  * 不发 `runtime.product.check`、不发 `runtime.modelCatalog.open`、不触发任何扫描，
@@ -506,9 +552,10 @@ export async function readRuntimeSetup(rpc: RuntimeSetupRpc): Promise<RuntimeSet
     ])
     const status = checkedStatus(rawStatus)
     const installations = checkedInstallations(rawInstallations)
-    const cards = PRODUCT_RUNTIME_KINDS.map((runtimeKind) =>
-      cardFor(runtimeKind, status, installations.find((row) => row.adapterKind === runtimeKind) ?? null)
-    )
+    const cards = PRODUCT_RUNTIME_KINDS.map((runtimeKind) => {
+      const availability = availabilityOf(status, runtimeKind)
+      return cardFor(runtimeKind, status, installationFor(availability, installations, runtimeKind))
+    })
     return {
       status: 'ready',
       platform: status.hostPlatform ?? null,
@@ -582,7 +629,9 @@ export function probeProductRuntime(
     const result = await rpc.request<ProductRuntimeCheckResult>('runtime.product.check', {
       runtimeKind: kind
     })
-    if (!isRecord(result) || typeof result.ready !== 'boolean' || typeof result.status !== 'string') {
+    if (!isRecord(result) || result.runtimeKind !== kind || result.completed !== true || result.scheduled !== true
+      || !['ready', 'stable_failure', 'deferred'].includes(result.status) || result.outcome !== result.status
+      || result.ready !== (result.status === 'ready')) {
       throw setupError('local.runtime_status_schema_unsupported', 'LOOM 服务没有返回可识别的检查结果。')
     }
     return result
@@ -590,7 +639,7 @@ export function probeProductRuntime(
 }
 
 export type RuntimeModelCatalogOptions = {
-  /** true 时等 Core 刷新完再回；false 只读缓存。 */
+  /** true 等待刷新；缺缓存或 Pi 等情况下 false 也可能启动真实探测。 */
   waitForRefresh?: boolean
   /** 只有 DSH 支持按目标模型取上下文；其他 Runtime 传了也不发送。 */
   target?: RuntimeModelCatalogTarget
@@ -599,7 +648,7 @@ export type RuntimeModelCatalogOptions = {
 /**
  * 显式：读一个 Runtime 的模型目录。
  *
- * 默认 `waitForRefresh: false` 只读缓存；`true` 会真的启动 CLI 去取目录（可能访问模型侧），
+ * 即使不等待，缓存过期也可能排期或直接启动 CLI（可能访问模型侧），
  * 所以同样只能在用户动作里调用。这里只读不写：不选模型、不改助手配置、不改全局默认。
  */
 export function openRuntimeModelCatalog(
@@ -628,7 +677,7 @@ export type RuntimeSetupPort = {
   ensure(runtimeKind: ProductRuntimeKind): Promise<RuntimeSetupOutcome<{ scheduled: boolean, runtimeKind: AdapterKind }>>
   /** 会起真实 CLI。 */
   probe(runtimeKind: ProductRuntimeKind): Promise<RuntimeSetupOutcome<ProductRuntimeCheckResult>>
-  /** 会起真实 CLI（waitForRefresh 时）。 */
+  /** 即使省略 waitForRefresh 也可能启动 CLI。 */
   modelCatalog(runtimeKind: ProductRuntimeKind, options?: RuntimeModelCatalogOptions): Promise<RuntimeSetupOutcome<RuntimeModelCatalogView>>
 }
 

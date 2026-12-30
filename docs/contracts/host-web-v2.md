@@ -452,6 +452,12 @@ the exact release version observed by the client; stale versions and invalid sta
 Only the fixed GitHub repository, `scripts/server-channel.txt`, stable `server-v<version>` release,
 matching native Server asset and `SHA256SUMS` are accepted. A draft, prerelease, missing/duplicate asset,
 invalid coordinate, oversized response, truncated file or checksum mismatch cannot become installable.
+The archive has one shared retry, not one per failure. A connection failure before response headers or
+HTTP 502/503/504 at the original asset URL may use it for another GET. An empty archive response is
+not retryable. A short, nonempty transfer may use the same budget to resume. A partial response requires
+an exact remaining byte range and matching object validators (ETag or Last-Modified). With no validator,
+the Host requests the full asset instead. A full response replaces the partial bytes; the entire archive
+must still match the advertised size and checksum.
 The existing bundled native installer validates and extracts into an isolated staging installation with
 PATH modification disabled. The matching program/UI are copied to the program filesystem before shutdown.
 

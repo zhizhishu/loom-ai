@@ -1,5 +1,5 @@
 import { LearnedSkillsPanel } from './LearnedSkillsPanel'
-import { explicitModelSelection, modelMenuValue, type RuntimeSaved } from './ComposerModelPicker'
+import { explicitModelSelection, modelMenuValue, thinkingLevelChoiceLabel, thinkingLevelValues, type RuntimeSaved } from './ComposerModelPicker'
 import { isExplicitModel, modelChoices, modelDisplayName, modelShortName, modelSourceLabel } from './composer-model-label'
 import { BotMemoryTab } from './BotMemoryTab'
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -454,12 +454,24 @@ export function AssistantStudio({ open, environment, agents, initialAgentId, ini
               if (!current) return current
               if (id === '__default') return { ...current, model: { mode: 'runtime_default' } }
               const next = selectableModels.find(row => modelMenuValue(row) === id)
-              return next ? { ...current, model: explicitModelSelection(next) } : current
+              return next ? { ...current, model: explicitModelSelection(next, runtime.adapterKind) } : current
             })} choices={[
               { value:'__default', label:uiAttribute('使用引擎默认模型'), description:uiAttribute('不会更改这台电脑的默认模型') },
               ...selectableModels.map(model => ({ value:modelMenuValue(model), label:[modelDisplayName(model, runtime.adapterKind), modelSourceLabel(model, selectableModels, runtime.adapterKind)].filter(Boolean).join(' · ') }))
             ]}/>{explicitModel && !selectedModel && <small>{uiAttribute('已选模型 {0} 不在当前列表里，不会自动切换', modelShortName(runtime.model, runtime.adapterKind) ?? uiAttribute('引擎默认'))}</small>}</label>
-            {explicitModel && selectedModel?.options.map(modelOption => <label className="ln-field" key={modelOption.key}><span>{modelOption.label}</span><ChoiceMenu theme={theme} label={modelOption.label} value={String(explicitModel.options[modelOption.key] ?? modelOption.defaultValue ?? '')} disabled={busy} onChange={value => setRuntime(current => current?.model.mode === 'explicit' ? { ...current, model: { ...current.model, options: { ...current.model.options, [modelOption.key]:value } } } : current)} choices={modelOption.values.map(choice => ({value:choice.value,label:choice.label}))}/></label>)}
+            {explicitModel && selectedModel?.options.map(modelOption => {
+              const values = thinkingLevelValues(selectedModel, runtime?.adapterKind, modelOption)
+              const saved = explicitModel.options[modelOption.key]
+              const narrowedPiThinking = runtime?.adapterKind === 'pi' && modelOption.key === 'thinking_level' && Array.isArray(selectedModel.runtimeMetadata?.piThinkingLevels)
+              const retainedValue = narrowedPiThinking && typeof saved === 'string' && saved && !values.some(choice => choice.value === saved) ? saved : null
+              const choices = [
+                ...(retainedValue ? [{ value: retainedValue, label: uiAttribute(thinkingLevelChoiceLabel(runtime.adapterKind, modelOption, { value: retainedValue, label: retainedValue })) + ' · ' + uiAttribute('已保存'), disabled: true }] : []),
+                ...values.map(choice => ({ value: choice.value, label: narrowedPiThinking ? uiAttribute(thinkingLevelChoiceLabel(runtime.adapterKind, modelOption, choice)) : choice.label }))
+              ]
+              const fallback = values.some(choice => choice.value === modelOption.defaultValue) ? modelOption.defaultValue : null
+              const value = String(typeof saved === 'string' ? saved : fallback ?? '')
+              return <label className="ln-field" key={modelOption.key}><span>{modelOption.label}</span><ChoiceMenu theme={theme} label={modelOption.label} value={value} disabled={busy} onChange={value => setRuntime(current => current?.model.mode === 'explicit' ? { ...current, model: { ...current.model, options: { ...current.model.options, [modelOption.key]:value } } } : current)} choices={choices}/></label>
+            })}
             <div className="ln-panel-title"><h3>{<UiText zh={"权限与确认方式"} />}</h3></div>
             {option.permissionOptions.length ? option.permissionOptions.map(permissionField) : <FormMessage>{<UiText zh={"这个引擎没有可调整的权限选项"} />}</FormMessage>}
             {purgeGrantWarning}

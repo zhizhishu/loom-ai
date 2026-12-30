@@ -171,7 +171,7 @@ export function measure(phase, viewportWidth) {
   }
   if (viewportWidth <= 520) {
     if (document.scrollingElement.scrollWidth > Math.min(innerWidth,viewportWidth)) fail('G6','document-width',{scroll:document.scrollingElement.scrollWidth, innerWidth, viewportWidth})
-    for (const e of all('.ln-rail button,.ln-composer button,.ln-review-open,.ln-inspector-header button,.ln-page-back,.ln-profile-menu-item,.ln-settings-row-control button')) {
+    for (const e of all('.ln-rail button,.ln-topbar button,.ln-composer button,.ln-review-open,.ln-inspector-header button,.ln-page-back,.ln-profile-menu-item,.ln-settings-row-control button')) {
       if (!shown(e)) continue
       const b = rect(e), css = style(e, '::after')
       let w = b.width, h = b.height

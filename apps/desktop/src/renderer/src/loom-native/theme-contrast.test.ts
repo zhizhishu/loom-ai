@@ -1,0 +1,105 @@
+import { readFileSync } from 'node:fs'
+import { describe, expect, it } from 'vitest'
+
+const css = readFileSync('apps/desktop/src/renderer/src/loom-native/native.css', 'utf8')
+
+type Tokens = Record<string, string>
+const decls = (body: string): Tokens => Object.fromEntries([...body.matchAll(/(--ln-[\w-]+)\s*:\s*([^;]+)/g)].map(m => [m[1]!, m[2]!.trim()] as const))
+const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(m => ({ selector: m[1]!.trim(), body: m[2]! }))
+const themeBlock = (night: boolean): Tokens => Object.assign({}, ...rules
+  .filter(r => r.selector.includes('.ln-app') && r.selector.includes('.ln-portal') && r.selector.includes('data-theme=night') === night)
+  .map(r => decls(r.body)))
+const day = themeBlock(false)
+const night = { ...day, ...themeBlock(true) }
+
+const resolve = (value: string, tokens: Tokens): string => {
+  let out = value.trim()
+  for (let i = 0; i < 8 && out.includes('var('); i++) out = out.replace(/var\((--ln-[\w-]+)\)/g, (_, name: string) => tokens[name] ?? '')
+  if (!/^(?:#[0-9a-f]{3}|#[0-9a-f]{6})$/i.test(out)) throw new Error(`unresolved non-hex token: ${value} -> ${out}`)
+  return out
+}
+const channel = (value: number): number => { const s = value / 255; return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4 }
+const luminance = (hex: string): number => {
+  const h = hex.length === 4 ? hex.slice(1).replace(/./g, '$&$&') : hex.slice(1)
+  const [r, g, b] = [0, 2, 4].map(i => channel(parseInt(h.slice(i, i + 2), 16))) as [number, number, number]
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+const contrast = (a: string, b: string): number => {
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x) as [number, number]
+  return (hi + 0.05) / (lo + 0.05)
+}
+
+const declValues = (body: string, prop: string): string[] =>
+  [...body.matchAll(new RegExp(`(?:^|;)\\s*${prop}\\s*:\\s*([^;]+)`, 'g'))].map(m => m[1]!.trim())
+const solidFocusRing = (body: string): boolean => {
+  const outline = declValues(body, 'outline').at(-1)
+  if (outline && /\bsolid\b/.test(outline) && /var\(--ln-focus\)/.test(outline) && !/color-mix|transparent/.test(outline)) return true
+  const outer = declValues(body, 'box-shadow').at(-1)?.split(',').at(-1)?.trim() ?? ''
+  return /var\(--ln-focus\)/.test(outer) && !/color-mix|transparent/.test(outer)
+}
+const borderColor = (body: string, fallback: string): string => {
+  let color = fallback
+  for (const m of body.matchAll(/(?:^|;)\s*(border|border-color)\s*:\s*([^;]+)/g)) {
+    const v = m[2]!.trim()
+    if (m[1] === 'border') { if (/\bsolid\b/.test(v)) color = v.replace(/^.*?\bsolid\s+/, '').trim() } else color = v
+  }
+  return color
+}
+
+const checkboxRules = rules.filter(r => r.selector.includes('input[type="checkbox"]'))
+const uncheckedRules = checkboxRules.filter(r => !/:(?:checked|hover|disabled|focus-visible)|::after/.test(r.selector.replace(/:not\([^)]*\)/g, '')))
+const baseCheckbox = uncheckedRules.find(r => !r.selector.includes('data-theme') && /(?:^|;)\s*border\s*:/.test(r.body))!
+const nightCheckbox = uncheckedRules.filter(r => r.selector.includes('data-theme=night'))
+
+describe('native.css theme contrast and control affordances', () => {
+  for (const [name, tokens] of Object.entries({ day, night })) {
+    it(`${name}: text, muted and focus tokens >= 4.5:1; white on fill >= 4.5:1; checkbox border solid muted >= 3:1`, () => {
+      const surfaces = ['bg', 'card', 'side', 'hover', 'chrome', 'selected'].map(s => resolve(tokens[`--ln-${s}`]!, tokens))
+      for (const key of ['text', 'muted', 'accent', 'focus']) {
+        const fg = resolve(tokens[`--ln-${key}`]!, tokens)
+        for (const bg of surfaces) expect(contrast(fg, bg), `${name} --ln-${key} on ${bg}`).toBeGreaterThanOrEqual(4.5)
+      }
+      expect(contrast('#ffffff', resolve(tokens['--ln-blue']!, tokens)), `${name} white on --ln-blue`).toBeGreaterThanOrEqual(4.5)
+      // 用户气泡深石墨白字、助手气泡浅灰，日夜都保持高对比且不与纸面同色。
+      expect(contrast(resolve(tokens['--ln-user-bubble-text']!, tokens), resolve(tokens['--ln-user-bubble']!, tokens)), `${name} user bubble text`).toBeGreaterThanOrEqual(4.5)
+      expect(resolve(tokens['--ln-bubble']!, tokens)).not.toBe(resolve(tokens['--ln-bg']!, tokens))
+      expect(resolve(tokens['--ln-user-bubble']!, tokens)).not.toBe(resolve(tokens['--ln-bubble']!, tokens))
+      // 头像鲜明（用户头像蓝底白字）：与纸面区分且白字对比 >= 4.5。
+      const userAvatar = [...css.matchAll(/\.ln-user-button\{([^}]*)\}/g)].map(m => m[1]!).find(b => /background:#[0-9a-f]{6}/i.test(b))!
+      const avatarBg = /background:(#[0-9a-f]{6})/i.exec(userAvatar)![1]!
+      expect(contrast('#ffffff', avatarBg)).toBeGreaterThanOrEqual(4.5)
+      expect(contrast(avatarBg, resolve(tokens['--ln-side']!, tokens)), `${name} avatar on sidebar`).toBeGreaterThanOrEqual(2)
+      expect(baseCheckbox.body).toMatch(/\bborder\s*:\s*[^;]*\bsolid\b/)
+      const baseColor = borderColor(baseCheckbox.body, '')
+      const nightColor = nightCheckbox.reduce((color, rule) => borderColor(rule.body, color), baseColor)
+      expect(baseColor).toBe('var(--ln-muted)')
+      expect(nightColor).toBe('var(--ln-muted)')
+      const bg = resolve(tokens['--ln-bg']!, tokens)
+      expect(contrast(resolve(tokens['--ln-muted']!, tokens), bg)).toBeGreaterThanOrEqual(3)
+    })
+  }
+
+  it('ordinary button :focus-visible paints a solid --ln-focus outer ring', () => {
+    const focusRules = rules.filter(r => r.selector.includes('button:focus-visible'))
+    expect(focusRules.some(r => solidFocusRing(r.body))).toBe(true)
+  })
+
+  it('keeps composer focus and message actions visible in the night theme', () => {
+    const composerFocus = rules.find(r => r.selector === '.ln-composer:focus-within')
+    expect(composerFocus).toBeTruthy()
+    expect(composerFocus!.body).toMatch(/box-shadow:[^;]*0 0 0 2px var\(--ln-focus\)/)
+    expect(composerFocus!.body).not.toMatch(/color-mix|transparent/)
+    const actions = rules.find(r => r.selector.includes('.ln-message:focus-within .ln-message-actions'))
+    expect(actions?.body).toMatch(/opacity\s*:\s*1/)
+    const nightFocus = resolve(night['--ln-focus']!, night)
+    expect(contrast(nightFocus, resolve(night['--ln-bg']!, night))).toBeGreaterThanOrEqual(4.5)
+    expect(contrast(nightFocus, resolve(night['--ln-side']!, night))).toBeGreaterThanOrEqual(4.5)
+  })
+
+  it('rejects near-surface contrast and translucent focus-ring counterexamples', () => {
+    expect(contrast('#777777', '#888888')).toBeLessThan(4.5)
+    expect(contrast('#000000', '#ffffff')).toBeCloseTo(21, 5)
+    expect(solidFocusRing('box-shadow:0 0 0 4px color-mix(in srgb,var(--ln-focus) 55%,transparent)')).toBe(false)
+    expect(solidFocusRing('box-shadow:0 0 0 2px var(--ln-bg),0 0 0 4px var(--ln-focus)')).toBe(true)
+  })
+})

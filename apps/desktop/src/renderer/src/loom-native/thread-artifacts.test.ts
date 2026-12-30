@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import type { LoomArtifact, LoomCandidate, MissionRecord } from '@contracts'
 import type { WorkBundle } from './types'
+import { htmlSourceQuote } from './artifact-quote'
 import {
+  sourceQuoteLookup,
   THREAD_RESULT_GROUPS,
   artifactCaptureKind,
   RESULT_GROUP_LABELS,
@@ -31,6 +33,23 @@ const bundle = (threadId: string, artifacts: LoomArtifact[], candidates: LoomCan
     missionId: 'm1', title: '发版', threadId
   } as unknown as MissionRecord,
   plan: null, tasks: [], candidates, artifacts, reviews: [], verifications: []
+})
+
+it('only routes a source quote to an unambiguous HTML edition in the current thread', () => {
+  const file = artifact({ relativePath: 'index.html' })
+  const first = candidate({}), later = candidate({ candidateId: 'c2', previousCandidateId: 'c1' })
+  const row = bundle('this', [file], [first, later])
+  const quote = htmlSourceQuote({ artifactId: 'a1', file: file.relativePath, version: 2, sourceText: 'hello', start: 0, end: 5, text: 'hello' })!
+  const lookup = sourceQuoteLookup(threadResultEntries([row, bundle('other', [file], [first, later])], 'this'))
+  expect(lookup(quote)?.candidate).toBe(later)
+  expect(lookup({ ...quote, version: 1 })?.candidate).toBe(first)
+  expect(lookup({ ...quote, version: 3 })).toBeNull()
+  expect(lookup({ ...quote, file: 'other.html' })).toBeNull()
+  expect(lookup({ ...quote, sourceRange: undefined })).toBeNull()
+  expect(sourceQuoteLookup(threadResultEntries([row], 'other'))(quote)).toBeNull()
+  expect(sourceQuoteLookup(threadResultEntries([row, row], 'this'))(quote)).toBeNull()
+  const fork = bundle('this', [file], [first, later, { ...later, candidateId: 'fork' }])
+  expect(sourceQuoteLookup(threadResultEntries([fork], 'this'))(quote)).toBeNull()
 })
 
 describe('artifactResultGroup', () => {

@@ -3,6 +3,8 @@ import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import { createCloseTabShortcutHandler } from '../shared/close-tab-shortcut'
 import { createWindowCloseApi } from './window-close-api'
 import type { DesktopLoomApi } from './workbench-api'
+import type { QuickAskFloatBridge } from './global'
+import type { QuickAskShortcutBridge } from '../main/quick-ask-shortcut'
 import {
   APP_PREPARE_QUIT_CHANNEL,
   type AppQuitPreparationResponse
@@ -68,7 +70,7 @@ async function invokeWorkbench<T>(operation: string, input: object = {}): Promis
   return result.value
 }
 
-const api: DesktopLoomApi = {
+const api: DesktopLoomApi & { quickAskShortcut: QuickAskShortcutBridge; quickAskFloat: QuickAskFloatBridge } = {
   workbench: {
     catalog: threadId => invokeWorkbench('catalog', { threadId }),
     preview: (sourceId, expectedDigest, threadId) => invokeWorkbench('preview', { sourceId, expectedDigest, threadId }),
@@ -118,6 +120,26 @@ const api: DesktopLoomApi = {
     }
   },
   windowClose: createWindowCloseApi(ipcRenderer, process.platform),
+  // Only the fixed no-argument QuickAsk request channel; no native shortcut or global input API is exposed.
+  quickAskShortcut: {
+    get: () => ipcRenderer.invoke('loom:quick-ask-shortcut-get'),
+    setEnabled: (enabled) => {
+      if (typeof enabled !== 'boolean') return Promise.reject(new Error('Invalid quick-ask shortcut preference'))
+      return ipcRenderer.invoke('loom:quick-ask-shortcut-set', enabled)
+    },
+    onRequested(listener) {
+      const handler = (): void => listener()
+      ipcRenderer.on('loom:quick-ask-open', handler)
+      return () => ipcRenderer.removeListener('loom:quick-ask-open', handler)
+    }
+  } satisfies QuickAskShortcutBridge,
+  quickAskFloat: {
+    get: () => ipcRenderer.invoke('loom:quick-ask-float-get'),
+    setEnabled: (enabled) => {
+      if (typeof enabled !== 'boolean') return Promise.reject(new Error('Invalid quick-ask float preference'))
+      return ipcRenderer.invoke('loom:quick-ask-float-set', enabled)
+    }
+  } satisfies QuickAskFloatBridge,
   hostWeb: {
     loginTicket: () => invokeHostWeb('loginTicket'),
     token: () => invokeHostWeb('token'),

@@ -39,6 +39,10 @@ Windows 继续使用原有 inherited／User Registry／Machine Registry／known 
 generation；实际变化时按既有规则推进。刷新保留保存的程序路径和环境变量，不新增缓存、状态机、
 完整环境持久化或第二套代次管理。
 
+`runtime.status.get` 的 `runtimeAvailability` 若选中当前程序的失败尝试，`lastAttemptedAt` 取该次尝试的时间，
+而不是保留快照的时间。同一程序后续成功后，不再用旧失败覆盖快照。没有选中的失败时仍优先取快照，
+无快照才回退到最近尝试；两者皆无则为 `null`。`lastSuccessfulProbeAt` 单独表示快照中最后一次成功的时间。
+
 ## 环境变量作用范围
 
 - 基础环境为 Host 原生继承环境，加上统一采集的 PATH。

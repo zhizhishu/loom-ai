@@ -5,59 +5,27 @@
   gap: 12px;
   min-width: 0;
 }
-.ln-device-tools { display: flex; justify-content: flex-end }
+.ln-device-tools { display:flex; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:8px }
+.ln-device-tools nav { margin-right:auto }
 .ln-device-card {
   color: var(--ln-text);
+  min-width: 0;
   overflow-wrap: anywhere;
-  transition: border-color var(--dur-fast) var(--ease-out);
-}
-.ln-device-card:is(:hover, :focus-within) {
-  border-color: color-mix(in srgb, var(--ln-blue) 18%, var(--ln-soft-line));
-}
-.ln-device-card > header {
-  display: grid;
-  grid-template-columns: 40px minmax(0, 1fr) auto;
-  gap: 12px;
-  align-items: center;
 }
 .ln-device-platform {
-  position: relative;
   display: grid;
   place-items: center;
-  width: 40px;
-  height: 40px;
-  border-radius: var(--ln-radius-lg);
+  width: 36px;
+  height: 36px;
+  flex: none;
+  border-radius: 10px;
   background: var(--ln-soft-fill);
+  color: var(--ln-muted);
 }
-.ln-device-dot {
-  position: absolute;
-  bottom: 0;
-  right: 0;
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  background: var(--ln-muted);
-  box-shadow: 0 0 0 2px var(--ln-bg);
-}
-.ln-device-dot[data-online="true"] { background: var(--ln-success) }
-.ln-device-dot[data-online="true"]::after {
-  content: "";
-  position: absolute;
-  inset: -3px;
-  border-radius: inherit;
-  background: var(--ln-success);
-  animation: ln-device-breathe 3s ease-in-out infinite;
-}
-@keyframes ln-device-breathe {
-  0%, 100% { opacity: .04; transform: scale(.65) }
-  50% { opacity: .20; transform: scale(1.15) }
-}
+.ln-device-platform svg { width: 18px; height: 18px }
 .ln-device-card small, .ln-device-arrival small { display: block; color: var(--ln-muted); font-size: 12px }
-.ln-device-name strong { font-size: 15px }
-.ln-device-name small { margin-top: 3px }
-.ln-device-name small span { padding: 2px 6px; background: var(--ln-soft-fill); border-radius: 6px }
-.ln-device-caps { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px; margin-top: 12px }
-.ln-device-caps > span, .ln-device-caps summary, .ln-device-progress > span {
+.ln-device-caps { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px; margin-top: 2px }
+.ln-device-caps > span, .ln-device-progress > span {
   display: inline-flex;
   align-items: center;
   padding: 4px 9px;
@@ -66,33 +34,12 @@
   background: var(--ln-soft-fill);
   font-size: 12px;
 }
-.ln-device-caps [data-online="true"], .ln-device-arrival {
-  color: var(--ln-success);
-  background: color-mix(in srgb, var(--ln-success) 10%, transparent);
-}
-.ln-device-card summary, .ln-login-fold {
-  gap: 9px;
-  color: var(--ln-text);
-  cursor: pointer;
-  transition: background-color var(--dur-fast) var(--ease-out);
-}
-.ln-device-card summary::before, .ln-login-fold::before {
-  content: "";
-  flex: none;
-  width: 6px;
-  height: 6px;
-  border-right: 1.5px solid;
-  border-bottom: 1.5px solid;
-  transform: rotate(-45deg);
-  transition: transform var(--dur-fast) var(--ease-out);
-}
-.ln-device-card details[open] > summary::before, .ln-login-fold[aria-expanded="true"]::before { transform: rotate(45deg) }
-.ln-device-card summary:hover, .ln-login-fold:hover { background: var(--ln-state-hover) }
-.ln-device-caps details[open] { flex-basis: 100%; min-width: 0 }
-.ln-device-caps p { margin: 8px 0; font-size: 13px }
-.ln-device-meta { margin-top: 10px; color: var(--ln-muted); font-size: 12px; font-variant-numeric: tabular-nums }
-.ln-device-meta summary { display: flex; align-items: center; padding: 7px 9px; border-radius: var(--ln-radius-md) }
-.ln-device-meta small { padding: 4px 9px }
+.ln-device-arrival { color: var(--ln-success); background: color-mix(in srgb, var(--ln-success) 10%, transparent) }
+.ln-device-caps p { flex-basis: 100%; min-width: 0; margin: 2px 0 0; font-size: 12px }
+.ln-device-caps p small { padding: 2px 0 0 }
+.ln-device-meta { margin-top: 10px; line-height: 1.65; font-variant-numeric: tabular-nums }
+.ln-device-rows .ln-device-card + .ln-device-card { border-top: 1px solid var(--ln-soft-line) }
+.ln-device-rows .ln-device-card:not(:last-child) .ln-machine-detail { padding-bottom: 10px }
 .ln-device-empty { display: grid; justify-items: center; gap: 12px; padding-block: 28px }
 .ln-device-empty > svg { color: var(--ln-muted) }
 
@@ -137,15 +84,13 @@
 @media (max-width: 600px) {
   .ln-device-tabs.ln-segment-tabs { width: 100% }
   .ln-device-tabs button { flex: 1 }
-  .ln-device-card > header { gap: 8px }
+  .ln-device-tools nav { flex:1 0 100% }
+  .ln-device-tools nav button { flex:1; white-space:normal }
+  .ln-device-tools > .ln-action:first-of-type { margin-right:auto }
   .ln-device-value { grid-template-columns: minmax(0, 1fr) }
   .ln-device-value .is-code { text-align: center }
-  .ln-device-steps .ln-segment-tabs button { padding-inline: 4px }
+  :is(.ln-device-tools,.ln-device-steps) .ln-segment-tabs button { min-height:44px; min-width:44px; padding-inline:4px }
   .ln-device-list .ln-action, .ln-device-tabs button, .ln-device-steps button { min-height: 44px }
-}
-@media (prefers-reduced-motion: reduce) {
-  .ln-device-dot[data-online="true"]::after { animation: none; opacity: 0 }
-  .ln-device-card { transition: none }
 }
 
 /* Account and paired sessions share the same disclosure and controls. */
@@ -185,15 +130,31 @@
 .ln-login-fold {
   display: flex;
   align-items: center;
+  gap: 9px;
   width: 100%;
   min-height: 44px;
   padding: 8px 15px;
   border-radius: var(--ln-radius-md);
+  color: var(--ln-text);
+  cursor: pointer;
   font-size: 13px;
   font-weight: 500;
   text-align: start;
   font-variant-numeric: tabular-nums;
+  transition: background-color var(--dur-fast) var(--ease-out);
 }
+.ln-login-fold::before {
+  content: "";
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-right: 1.5px solid;
+  border-bottom: 1.5px solid;
+  transform: rotate(-45deg);
+  transition: transform var(--dur-fast) var(--ease-out);
+}
+.ln-login-fold:hover { background: var(--ln-state-hover) }
+.ln-login-fold[aria-expanded="true"]::before { transform: rotate(45deg) }
 .ln-login-fold:focus-visible { outline-offset: -3px }
 .ln-login-tools {
   display: flex;
@@ -229,13 +190,13 @@
 .ln-paired-device[data-device-state="revoked"] { opacity:.72 }
 .ln-settings-row:has(.ln-login-check :checked) { background:color-mix(in srgb,var(--ln-blue) 5%,transparent) }
 @media (max-width:700px) {
-  .ln-account-tabs > .ln-segment-tabs button, .ln-login-tools button, .ln-login-dialog .ln-action, .ln-device-card summary { min-height:44px }
+  .ln-account-tabs > .ln-segment-tabs button, .ln-login-tools button, .ln-login-dialog .ln-action { min-height:44px }
   .ln-password-form input { font-size:16px }
 }
 @media (prefers-reduced-motion: reduce) {
-  .ln-device-card summary::before, .ln-login-fold::before { transition: none }
+  .ln-login-fold::before { transition: none }
 }
-:root[data-motion-preference="reduce"] :is(.ln-device-card summary, .ln-login-fold)::before { transition: none }
+:root[data-motion-preference="reduce"] .ln-login-fold::before { transition: none }
 
 .ln-paired-device-name{
   display:flex;

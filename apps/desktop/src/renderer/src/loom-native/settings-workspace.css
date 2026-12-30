@@ -1,24 +1,36 @@
 @layer components {
-/* Settings-only: four compact engine rows and the six capability views. */
-.ln-external-heading,.ln-discovery-actions,.ln-capability-tabs.ln-segment-tabs{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0}
+/* Settings-only: compact engine rows and the six capability views. */
+.ln-external-heading,.ln-discovery-actions{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0}
 .ln-external-heading{justify-content:space-between}
-.ln-external-heading h3{margin:0}
-.ln-external-rows{min-width:0}
-.ln-external-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:10px;padding:8px 0}
-.ln-external-row .ln-runtime-mark{width:30px;height:30px;font-size:15px}
-.ln-external-row strong,.ln-external-row small{display:block;overflow-wrap:anywhere}
-.ln-external-row small,.ln-external-state,.ln-discovery-actions>small{color:var(--ln-muted);font-size:12px}
-.ln-external-state{display:inline-flex;align-items:center;gap:5px}
+.ln-external-row+.ln-external-row{border-top:1px solid var(--ln-soft-line)}
+.ln-external-row{padding:4px 0}
+.ln-external-row .ln-runtime-mark{width:36px;height:36px;font-size:18px}
+.ln-external-state,.ln-discovery-actions>small{color:var(--ln-muted);font-size:12px}
+.ln-external-state{max-width:min(10em,100%);display:inline-flex;align-items:center;gap:5px}
 .ln-external-state::before{content:"";width:6px;height:6px;flex:none;border-radius:50%;background:currentColor}
-.ln-external-state.is-connected{color:var(--ln-success)}
+.ln-external-state:is(.is-connected,[data-online="true"]){color:var(--ln-success)}
 .ln-discovery-note{color:var(--ln-muted)}
 .ln-discovery-home label{display:grid;gap:6px}
 .ln-discovery-home input{min-width:0;width:100%;box-sizing:border-box}
-.ln-capability-tabs.ln-segment-tabs{width:100%;max-width:100%;box-sizing:border-box}
-.ln-capability-tabs.ln-segment-tabs>button{flex:0 1 auto;min-width:0;max-width:100%;white-space:nowrap}
-@media(max-width:600px){
-  .ln-capability-tabs.ln-segment-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
-  .ln-capability-tabs.ln-segment-tabs>button{min-height:44px;padding-inline:4px}
-  .ln-discovery-home .ln-form-actions{flex-wrap:wrap}
+.ln-capability-tabs.ln-segment-tabs{width:100%;display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
+.ln-capability-tabs.ln-segment-tabs>button{min-width:0;white-space:normal;padding-inline:4px}
+/* One summary button per engine/device row: three columns (mark, copy, chevron); detail expands in place. */
+.ln-machine-summary{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:12px;width:100%;min-width:0;padding:6px 0;text-align:left;color:var(--ln-text);border-radius:var(--ln-radius-md);transition:background-color var(--dur-fast) var(--ease-out)}
+.ln-machine-summary:hover{background:var(--ln-state-hover)}
+.ln-machine-summary:focus-visible{outline:2px solid var(--ln-focus);outline-offset:-2px}
+.ln-machine-name{display:flex;align-items:center;flex-wrap:wrap;gap:4px 9px;min-width:0}
+.ln-machine-name strong{min-width:0;overflow-wrap:anywhere;font-size:14px;font-weight:500;line-height:1.45}
+.ln-machine-name small{flex-basis:100%;display:block;min-width:0;color:var(--ln-muted);font-size:12px;line-height:1.55;overflow-wrap:anywhere;text-wrap:pretty}
+.ln-machine-chevron{width:16px;height:16px;color:var(--ln-muted);transform:rotate(-90deg);transition:transform var(--dur-fast) var(--ease-out)}
+.ln-machine-summary[aria-expanded="true"] .ln-machine-chevron{transform:none}
+.ln-machine-detail{min-width:0;overflow-wrap:anywhere;color:var(--ln-muted);font-size:12px;line-height:1.65;font-variant-numeric:tabular-nums}
+.ln-machine-detail>p{margin:4px 0;overflow-wrap:anywhere}
+@media(max-width:760px){
+  .ln-settings :is(.ln-capability-tabs,.ln-discovery-actions,.ln-native-next) button,.ln-settings .ln-settings-inset details.ln-native-source>summary{min-height:44px}
+  .ln-machine-summary{padding:8px 0}
 }
+@media(prefers-reduced-motion:reduce){
+  .ln-machine-summary,.ln-machine-chevron{transition:none}
+}
+:root[data-motion-preference="reduce"] :is(.ln-machine-summary,.ln-machine-chevron){transition:none}
 }

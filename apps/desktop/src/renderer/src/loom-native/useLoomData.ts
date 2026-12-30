@@ -18,7 +18,9 @@ import {
   readThreadSnapshot,
   readWorkBundle,
   sendThreadMessage,
-  type SendRecipients
+  steerTargetsFor,
+  type SendRecipients,
+  type SteerTarget
 } from './service'
 import { deleteRoom, readHiddenRooms, renameRoom, roomPort, setRoomHidden } from './room-service'
 import { applyCustomConversationOrder, readConversationOrder, writeConversationOrder } from './conversation-order'
@@ -63,8 +65,15 @@ const THREAD_SCOPE_EVENTS = new Set([
 ])
 
 const EVENT_REOPEN_DEBOUNCE_MS = 200
+/** Masked thought deltas arrive far faster than a frame; merge one frame into one snapshot. */
+const THOUGHT_DELTA_BATCH_MS = 16
 
 const THOUGHT_PREVIEW_MASKING = 'credential-redactor+tail-window/v1'
+
+/** A verified terminal notification invalidates its live run until an authorized read settles it. */
+type PendingTerminal = { threadId: string; agentRunId: string; executionEpoch: number }
+const terminalKey = (threadId: string, agentRunId: string, executionEpoch: number): string =>
+  `${threadId}\u0000${agentRunId}\u0000${executionEpoch}`
 
 interface LiveThinkingEntry {
   agentRunId: string
@@ -350,12 +359,20 @@ function maskedThoughtDelta(snapshot: ThreadSnapshot | null, params: Record<stri
   if (!snapshot || params.masked !== true || params.masking !== THOUGHT_PREVIEW_MASKING) return reconcile
   const { agentRunId, executionEpoch, itemId, offset, text } = params
   if (typeof agentRunId !== 'string' || !agentRunId || typeof itemId !== 'string' || !itemId ||
-      typeof text !== 'string' || !text || typeof executionEpoch !== 'number' ||
+      typeof text !== 'string' || typeof executionEpoch !== 'number' ||
       typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < 0) return reconcile
   // Reject unknown/old-run events before constructing any row or evidence projections.
   const known = thinkingStates.get(snapshot)
-  if ((known ? known.epochs.get(agentRunId) : snapshot.agentRuns.find(r => r.id === agentRunId)?.executionEpoch) !== executionEpoch) return reconcile
+  const currentEpoch = known ? known.epochs.get(agentRunId) : snapshot.agentRuns.find(r => r.id === agentRunId)?.executionEpoch
+  if (currentEpoch === undefined) return reconcile
+  // An older epoch can never be current again; ignore it without a rebuild or reread.
+  if (executionEpoch < currentEpoch) return { snapshot, reread: false }
+  if (executionEpoch !== currentEpoch) return reconcile
   const state = known ?? stateOf(snapshot)
+  // Terminal/queued runs cannot render live rows; a late fragment must not rebuild the snapshot.
+  if (state.running.get(agentRunId) !== executionEpoch) return { snapshot, reread: false }
+  // An empty fragment adds no text; only a new truncation bit needs a row update.
+  if (text === '' && params.truncated !== true) return { snapshot, reread: false }
   const bucket = state.buckets.get(agentRunId) ?? makeBucket(agentRunId, new Slots(), new Map(), state.running.get(agentRunId))
   const ix = indexOfBucket(bucket)
   const rawId = rawKey(executionEpoch, itemId)
@@ -471,6 +488,28 @@ interface LiveState {
   selectedThreadId: string | null
 }
 
+export type SendTarget = {
+  /** Conversation row captured at submit time; a queued send never follows a later selection. */
+  itemId?: string | null
+  /** Known target thread; absent only for a first send that must create one. */
+  threadId?: string | null
+  /** Agent captured at submit time for first-send thread creation. */
+  agentId?: string | null
+  /** A queued supplement: reuse the same-thread in-flight/latest reload snapshot after
+   * the earlier receipt, refreshing only when no such snapshot exists. */
+  freshSteer?: boolean
+  /** Run/epoch captured by the composer; frozen for this delivery and judged by Core. */
+  steerTargets?: readonly SteerTarget[]
+  /** LoomApp independent/exact-recovery sends never inherit a stored native draft. */
+  freshDraft?: boolean
+  /** Queued behind an earlier send: a new message, never a retry of its attempt. */
+  distinctAttempt?: boolean
+  /** The same-thread snapshot used for steer inference, delivered before the request. */
+  onPrepared?: (snapshot: ThreadSnapshot | null) => void
+}
+
+export type SendResult = { threadId: string; threadMessageId: string | null }
+
 export interface LoomData {
   /** Durable onboarding checkpoint id; null outside the real first-run thread. */
   firstRunThreadId: string | null
@@ -486,7 +525,7 @@ export interface LoomData {
   selectedId: string | null
   select(item: ConversationItem): Promise<void>
   refresh(): Promise<void>
-  send(text: string, files: File[], recipients?: SendRecipients, onThreadCreated?: (threadId: string) => void): Promise<void>
+  send(text: string, files: File[], recipients?: SendRecipients, onThreadCreated?: (threadId: string) => void, target?: SendTarget): Promise<SendResult>
   createConversation(agentId?: string): Promise<void>
   openConversation(threadId: string): Promise<void>
   /** 隐藏（从我的列表拿出去）或恢复一个群；恢复后它重新出现在会话列表里。 */
@@ -516,11 +555,16 @@ export function useLoomData(environment: BusinessEnvironment): LoomData {
   const listGeneration = useRef(0)
   const workCache = useRef(new WorkBundleCache())
   const snapshotGeneration = useRef(0)
+  const reloadSnapshotReads = useRef(new Map<string, Promise<ThreadSnapshot>>())
   const selectionGeneration = useRef(0)
   // An explicit open/select survives background navigation refreshes.
   const requestedThread = useRef<string | null>(null)
   const bootstrapDone = useRef(false)
   const reopenTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const reopenAfterDeltas = useRef<(() => void) | null>(null)
+  const pendingThoughtDeltas = useRef<{ threadId: string; params: Record<string, unknown>[] } | null>(null)
+  const pendingTerminals = useRef(new Map<string, PendingTerminal>())
+  const thoughtDeltaTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const live = useRef<LiveState>({
     agents: [], conversations: [], missions: [], snapshot: null, selectedId: null, selectedThreadId: null
   })
@@ -534,7 +578,31 @@ export function useLoomData(environment: BusinessEnvironment): LoomData {
     selectedThreadId: conversations.find(item => item.id === selectedId)?.threadId ?? null
   }
 
+  const cancelThoughtDeltas = useCallback((): void => {
+    if (thoughtDeltaTimer.current !== null) {
+      clearTimeout(thoughtDeltaTimer.current)
+      thoughtDeltaTimer.current = null
+    }
+    pendingThoughtDeltas.current = null
+  }, [])
+
   const commit = useCallback((next: Partial<LiveState>): void => {
+    const authoritative = next.snapshot !== undefined
+      && (next.snapshot === null || toolEvidenceRevision(next.snapshot) === next.snapshot)
+    const switched = next.selectedThreadId !== undefined && next.selectedThreadId !== live.current.selectedThreadId
+    if (authoritative || switched) cancelThoughtDeltas()
+    if (authoritative && next.snapshot) {
+      // Only an authorized snapshot can confirm or supersede a terminal invalidation.
+      const pending = pendingTerminals.current
+      if (pending.size) {
+        const runs = new Map(next.snapshot.agentRuns.map(run => [run.id, run]))
+        for (const [key, entry] of pending) {
+          const run = runs.get(entry.agentRunId)
+          if (next.snapshot.thread.id !== entry.threadId || !run
+              || run.executionEpoch !== entry.executionEpoch || run.status !== 'running') pending.delete(key)
+        }
+      }
+    }
     if (next.snapshot && toolEvidenceRevision(next.snapshot) === next.snapshot) next = { ...next, snapshot: preserveLiveTruncation(live.current.snapshot, next.snapshot) }
     live.current = { ...live.current, ...next }
     if (next.agents !== undefined) setAgents(next.agents)
@@ -542,7 +610,33 @@ export function useLoomData(environment: BusinessEnvironment): LoomData {
     if (next.missions !== undefined) setMissions(next.missions)
     if (next.snapshot !== undefined) setSnapshot(next.snapshot)
     if (next.selectedId !== undefined) setSelectedId(next.selectedId)
-  }, [])
+  }, [cancelThoughtDeltas])
+
+  /** Apply queued masked thought deltas in order as one snapshot commit. The immutable
+   * authority token stays untouched, so tool evidence reads do not invalidate. */
+  const flushThoughtDeltas = useCallback((reread = true): void => {
+    if (thoughtDeltaTimer.current !== null) {
+      clearTimeout(thoughtDeltaTimer.current)
+      thoughtDeltaTimer.current = null
+    }
+    const pending = pendingThoughtDeltas.current
+    pendingThoughtDeltas.current = null
+    if (!pending) return
+    const current = live.current
+    if (!current.snapshot || current.selectedThreadId !== pending.threadId
+        || current.snapshot.thread.id !== pending.threadId) return
+    let snapshot = current.snapshot
+    let needsReread = false
+    for (const params of pending.params) {
+      if (typeof params.agentRunId === 'string' && typeof params.executionEpoch === 'number'
+          && pendingTerminals.current.has(terminalKey(pending.threadId, params.agentRunId, params.executionEpoch))) continue
+      const result = maskedThoughtDelta(snapshot, params)
+      if (result.reread) needsReread = true
+      if (result.snapshot && result.snapshot !== snapshot) snapshot = result.snapshot
+    }
+    if (snapshot !== current.snapshot) commit({ snapshot })
+    if (needsReread && reread) reopenAfterDeltas.current?.()
+  }, [commit])
 
   /** One Thread read. A superseded ticket or a switched selection never writes. */
   const openThread = useCallback(async (threadId: string, list: number): Promise<void> => {
@@ -621,40 +715,53 @@ export function useLoomData(environment: BusinessEnvironment): LoomData {
     bootstrapDone.current = true
     const generation = ++listGeneration.current
     const ticket = ++snapshotGeneration.current
-    const nextSnapshot = await readLoomThreadSnapshot(client, threadId)
-    const [nextAgents, navigation, nextMissions] = await Promise.all([
-      readAgents(client),
-      readNavigation(client),
-      readMissions(client)
-    ])
-    if (generation !== listGeneration.current || requestedThread.current !== threadId) return
-    const nextConversations = conversationItems(nextAgents, navigation, nextMissions)
-    const selected = nextConversations.find(item => item.threadId === threadId) ?? null
-    commit({
-      agents: nextAgents,
-      conversations: nextConversations,
-      missions: nextMissions,
-      selectedId: selected?.id ?? live.current.selectedId,
-      selectedThreadId: selected?.threadId ?? threadId,
-      // A newer background read may belong to the previously selected room.
-      // Keep a newer same-room snapshot, never keep another room's transcript.
-      ...(ticket === snapshotGeneration.current || live.current.snapshot?.thread.id !== threadId
-        ? { snapshot: nextSnapshot } : {})
-    })
-    // This explicit open can supersede a select whose finally block belongs to another room.
-    ++selectionGeneration.current
-    setLoading(false)
-    const mission = selected?.missionId
-      ? nextMissions.find(candidate => candidate.missionId === selected.missionId) ?? null
-      : null
-    if (!mission) return
+    const snapshotRead = readLoomThreadSnapshot(client, threadId)
+    reloadSnapshotReads.current.set(threadId, snapshotRead)
     try {
-      const bundle = await readWorkBundle(client, mission)
-      if (generation !== listGeneration.current) return
-      workCache.current.prime(bundle)
-      setBundles(current => [...current.filter(item => item.mission.missionId !== mission.missionId), bundle])
-    } catch (nextError) {
-      if (generation === listGeneration.current) setError(readErrorMessage(nextError))
+      const nextSnapshot = await snapshotRead
+      const [nextAgents, navigation, nextMissions] = await Promise.all([
+        readAgents(client),
+        readNavigation(client),
+        readMissions(client)
+      ])
+      if (generation !== listGeneration.current || requestedThread.current !== threadId) return
+      const nextConversations = conversationItems(nextAgents, navigation, nextMissions)
+      const selected = nextConversations.find(item => item.threadId === threadId)
+        ?? live.current.conversations.find(item => item.threadId === threadId || item.id === threadId)
+        ?? { id: threadId, threadId, missionId: null, agentId: nextSnapshot.thread.defaultLeadAgentId ?? null,
+          title: nextSnapshot.thread.title || '新对话', subtitle: '尚未发送', unread: false, updatedAt: null }
+      const conversations = nextConversations.some(item => item.threadId === threadId)
+        ? nextConversations : [...nextConversations, selected]
+      commit({
+        agents: nextAgents,
+        conversations,
+        missions: nextMissions,
+        selectedId: selected.id,
+        selectedThreadId: threadId,
+        // A newer background read may belong to the previously selected room.
+        // Keep a newer same-room snapshot, never keep another room's transcript.
+        ...(ticket === snapshotGeneration.current || live.current.snapshot?.thread.id !== threadId
+          ? { snapshot: nextSnapshot } : {})
+      })
+      // This explicit open can supersede a select whose finally block belongs to another room.
+      ++selectionGeneration.current
+      setLoading(false)
+      const mission = selected?.missionId
+        ? nextMissions.find(candidate => candidate.missionId === selected.missionId) ?? null
+        : null
+      if (!mission) return
+      try {
+        const bundle = await readWorkBundle(client, mission)
+        if (generation !== listGeneration.current) return
+        workCache.current.prime(bundle)
+        setBundles(current => [...current.filter(item => item.mission.missionId !== mission.missionId), bundle])
+      } catch (nextError) {
+        if (generation === listGeneration.current) setError(readErrorMessage(nextError))
+      }
+    } finally {
+      // Keep the snapshot promise available for queued supplements until this
+      // reload finishes; an older request never removes a newer thread read.
+      if (reloadSnapshotReads.current.get(threadId) === snapshotRead) reloadSnapshotReads.current.delete(threadId)
     }
   }, [client, commit])
 
@@ -721,39 +828,100 @@ export function useLoomData(environment: BusinessEnvironment): LoomData {
   }, [environment, hidden, commit, refresh])
 
   const send = useCallback(async (
-    text: string, files: File[], recipients?: SendRecipients, onThreadCreated?: (threadId: string) => void
-  ): Promise<void> => {
+    text: string, files: File[], recipients?: SendRecipients, onThreadCreated?: (threadId: string) => void, target?: SendTarget
+  ): Promise<SendResult> => {
     const current = live.current
     const selection = selectionGeneration.current
     const requestedAtSubmit = requestedThread.current
-    const item = current.conversations.find(entry => entry.id === current.selectedId) ?? null
+    const targetItemId = target?.itemId ?? null
+    const originItemId = target ? targetItemId : current.selectedId
+    const item = target
+      ? (targetItemId !== null ? current.conversations.find(entry => entry.id === targetItemId) ?? null : null)
+      : current.conversations.find(entry => entry.id === current.selectedId) ?? null
     // 建单聊 Thread 仍只按第一个被 @ 到的具体助手；群里不 @ 时收件人里已经是主理人。
-    const agentId = recipients?.memberAgentIds?.[0] ?? item?.agentId ?? current.snapshot?.thread.defaultLeadAgentId ?? null
-    let threadId = item?.threadId ?? null
+    // An explicit queued target never falls back to the currently selected room's agent.
+    const agentId = target
+      ? target.agentId ?? item?.agentId ?? recipients?.memberAgentIds?.[0] ?? null
+      : recipients?.memberAgentIds?.[0] ?? item?.agentId ?? current.snapshot?.thread.defaultLeadAgentId ?? null
+    let threadId = target ? target.threadId ?? item?.threadId ?? null : item?.threadId ?? null
     setError(null)
+    let createdNow = false
     if (!threadId) {
       if (!agentId) throw new Error(uiAttribute('请选择一位助手后再发送。'))
       threadId = await createThreadForAgent(client, agentId)
+      createdNow = true
       onThreadCreated?.(threadId)
       bootstrapDone.current = true
       const created: ConversationItem = { id: threadId, threadId, missionId: null,
         agentId, title: current.agents.find(agent => agent.agentId === agentId)?.displayName || '新对话',
         subtitle: '尚未发送', unread: false, updatedAt: null }
       const stillSelected = selection === selectionGeneration.current && requestedAtSubmit === requestedThread.current &&
-        current.selectedId === live.current.selectedId
+        live.current.selectedId === originItemId
       if (stillSelected) requestedThread.current = threadId
       commit({
         conversations: [...live.current.conversations.filter(entry => entry.id !== created.id), created],
         ...(stillSelected ? { selectedId: created.id, selectedThreadId: threadId, snapshot: null } : {})
       })
     }
-    // Let the submitter report rejection against the originating composer, never the global banner.
-    await sendThreadMessage(client, { threadId, text, files, ...(recipients ? { recipients } : {}) })
-    if (live.current.selectedThreadId === threadId) {
-      await reloadThread(threadId).catch(nextError => setError(readErrorMessage(nextError)))
-    } else {
-      await loadAll('invalidation').catch(nextError => setError(readErrorMessage(nextError)))
+    const sameThread = (snapshot: ThreadSnapshot | null | undefined): ThreadSnapshot | null =>
+      snapshot && snapshot.thread.id === threadId ? snapshot : null
+    const frozenTargets = target?.steerTargets?.length ? [...target.steerTargets] : null
+    let steerSnapshot: ThreadSnapshot | null = null
+    if (!createdNow) {
+      if (frozenTargets) {
+        steerSnapshot = sameThread(live.current.snapshot)
+      } else if (target?.freshSteer) {
+        // Reuse the active reload, following a replacement once. Never infer a target from
+        // a superseded read or let a stream-only render hide a newer authoritative reply.
+        const start = toolEvidenceRevision(sameThread(live.current.snapshot))
+        let pending = reloadSnapshotReads.current.get(threadId)
+        for (let attempt = 0; pending && attempt < 2; attempt++) {
+          const read = sameThread(await pending.catch(() => null))
+          const latest = reloadSnapshotReads.current.get(threadId)
+          if (!latest || latest === pending) {
+            steerSnapshot = read
+            break
+          }
+          pending = latest
+        }
+        const committed = sameThread(live.current.snapshot)
+        if (committed && (!steerSnapshot || committed.throughGlobalSequence > steerSnapshot.throughGlobalSequence
+          || (committed.throughGlobalSequence === steerSnapshot.throughGlobalSequence && toolEvidenceRevision(committed) !== start))) {
+          steerSnapshot = committed
+        }
+        if (!steerSnapshot) steerSnapshot = sameThread(await readLoomThreadSnapshot(client, threadId).catch(() => null))
+      } else {
+        steerSnapshot = sameThread(live.current.snapshot)
+        if (!steerSnapshot) steerSnapshot = sameThread(await readLoomThreadSnapshot(client, threadId).catch(() => null))
+      }
     }
+    target?.onPrepared?.(steerSnapshot)
+    const baseRecipients: SendRecipients | undefined = recipients ? {
+      ...(recipients.memberAgentIds !== undefined ? { memberAgentIds: recipients.memberAgentIds } : {}),
+      ...(recipients.allMembers !== undefined ? { allMembers: recipients.allMembers } : {}),
+      ...(recipients.mentions !== undefined ? { mentions: recipients.mentions } : {})
+    } : undefined
+    const activeMemberIds = steerSnapshot
+      ? live.current.agents.filter(agent => steerSnapshot!.members.some(member =>
+          member.agentId === agent.agentId && member.membershipStatus === 'active')).map(agent => agent.agentId)
+      : undefined
+    const steerTargets = frozenTargets ?? steerTargetsFor(steerSnapshot, baseRecipients, agentId, activeMemberIds)
+    const sendRecipients = steerTargets.length ? { ...(baseRecipients ?? {}), steerTargets } : baseRecipients
+    // Let the submitter report rejection against the originating composer, never the global banner.
+    const outcome = await sendThreadMessage(client, {
+      threadId, text, files,
+      ...(sendRecipients ? { recipients: sendRecipients } : {}),
+      ...(target?.distinctAttempt ? { distinctAttempt: true } : {}),
+      ...(target?.freshDraft ? { freshDraft: true } : {})
+    })
+    // The receipt already confirms the send. Refresh in the background so a queued
+    // follow-up never waits for the whole navigation/work refresh.
+    if (live.current.selectedThreadId === threadId) {
+      void reloadThread(threadId).catch(nextError => setError(readErrorMessage(nextError)))
+    } else {
+      void loadAll('invalidation').catch(nextError => setError(readErrorMessage(nextError)))
+    }
+    return { threadId, threadMessageId: outcome?.threadMessageId ?? null }
   }, [client, commit, loadAll, reloadThread])
 
   const createConversation = useCallback(async (agentId?: string): Promise<void> => {
@@ -847,10 +1015,15 @@ export function useLoomData(environment: BusinessEnvironment): LoomData {
           })
       }, EVENT_REOPEN_DEBOUNCE_MS)
     }
+    reopenAfterDeltas.current = reopen
     const onEvent = (event: CoreEvent): void => {
       const params = event.params && typeof event.params === 'object'
         ? event.params as Record<string, unknown>
         : {}
+      const maskedThought = event.method === 'agent.thought.delta' && params.masked === true
+      // Any other event (approval, terminal, invalidation) flushes queued text first,
+      // so approvals never wait for the frame batch and event order is preserved.
+      if (!maskedThought) flushThoughtDeltas()
       const threadId = typeof params.threadId === 'string' ? params.threadId : null
       const agentRunId = typeof params.agentRunId === 'string' ? params.agentRunId : null
       const scopedEvent = THREAD_SCOPE_EVENTS.has(event.method)
@@ -863,10 +1036,37 @@ export function useLoomData(environment: BusinessEnvironment): LoomData {
         : null
       const scopeThreadId = threadId ?? runThreadId
       if (scopeThreadId !== null && scopeThreadId === live.current.selectedThreadId && scopedEvent) {
-        if (event.method === 'agent.thought.delta' && params.masked === true) {
-          const result = maskedThoughtDelta(live.current.snapshot, params)
-          if (result.snapshot && result.snapshot !== live.current.snapshot) commit({ snapshot: result.snapshot })
-          if (!result.reread) return
+        if (maskedThought) {
+          const executionEpoch = typeof params.executionEpoch === 'number' ? params.executionEpoch : null
+          if (scopeThreadId !== null && agentRunId !== null && executionEpoch !== null
+              && pendingTerminals.current.has(terminalKey(scopeThreadId, agentRunId, executionEpoch))) {
+            // The run is terminally invalidated; wait for the authorized read, never render this tail.
+            return
+          }
+          const pending = pendingThoughtDeltas.current
+          if (pending && pending.threadId === scopeThreadId) pending.params.push(params)
+          else pendingThoughtDeltas.current = { threadId: scopeThreadId, params: [params] }
+          if (thoughtDeltaTimer.current === null) {
+            thoughtDeltaTimer.current = setTimeout(() => {
+              thoughtDeltaTimer.current = null
+              flushThoughtDeltas()
+            }, THOUGHT_DELTA_BATCH_MS)
+          }
+          return
+        }
+        if (event.method === 'agent_run.terminal' && scopeThreadId !== null && agentRunId !== null) {
+          const current = live.current.snapshot
+          const run = current && current.thread.id === scopeThreadId
+            ? current.agentRuns?.find(candidate => candidate.id === agentRunId)
+            : undefined
+          const declaredEpoch = params.executionEpoch
+          const epochVerified = declaredEpoch === undefined || declaredEpoch === null
+            || (typeof declaredEpoch === 'number' && Number.isSafeInteger(declaredEpoch) && declaredEpoch === run?.executionEpoch)
+          if (run && run.status === 'running' && epochVerified) {
+            pendingTerminals.current.set(terminalKey(scopeThreadId, run.id, run.executionEpoch), {
+              threadId: scopeThreadId, agentRunId: run.id, executionEpoch: run.executionEpoch
+            })
+          }
         }
         reopen()
         return
@@ -886,6 +1086,7 @@ export function useLoomData(environment: BusinessEnvironment): LoomData {
     // A plan/candidate write can leave Mission.updatedAt unchanged, so keeping
     // the bundle cache here would redraw a stale empty plan indefinitely.
     const offInvalidated = client.onInvalidated?.(change => {
+      flushThoughtDeltas()
       const threadId = live.current.selectedThreadId
       // Only a proven, open-thread content-only change can skip navigation/work refresh.
       // Flagless legacy invalidations can also represent plan/candidate or other-room writes.
@@ -895,21 +1096,28 @@ export function useLoomData(environment: BusinessEnvironment): LoomData {
       if (contentOnly) reopen()
       else refreshFromEvent(true)
     })
-    const onFocus = (): void => { if (document.visibilityState === 'visible') refreshFromEvent(true) }
+    const onFocus = (): void => {
+      if (document.visibilityState === 'visible') {
+        flushThoughtDeltas()
+        refreshFromEvent(true)
+      }
+    }
     window.addEventListener('focus', onFocus)
     document.addEventListener('visibilitychange', onFocus)
     return () => {
       disposed = true
+      reopenAfterDeltas.current = null
       offEvent?.()
       offInvalidated?.()
       window.removeEventListener('focus', onFocus)
       document.removeEventListener('visibilitychange', onFocus)
+      cancelThoughtDeltas()
       if (reopenTimer.current !== null) {
         clearTimeout(reopenTimer.current)
         reopenTimer.current = null
       }
     }
-  }, [client])
+  }, [client, commit, flushThoughtDeltas, cancelThoughtDeltas])
 
   return {
     firstRunThreadId,

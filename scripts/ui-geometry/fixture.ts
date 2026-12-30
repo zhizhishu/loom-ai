@@ -32,21 +32,144 @@ export function showPendingApproval(value: boolean) {
   pendingApproval = value
   window.dispatchEvent(new Event('focus'))
 }
-const request = async (method: string) => {
+
+// Opt-in gallery scenarios reuse this local fixture; the default matrix never sets it.
+let galleryMode: 'single' | 'multi' | null = null
+let galleryStart = at
+let withReport = false
+export function setGalleryMode(mode: 'single' | 'multi', report = false) {
+  galleryMode = mode
+  withReport = mode === 'single' && report
+  // A live example starts one minute before opening, not at the fixed archive date.
+  galleryStart = new Date(Date.now() - 60_000).toISOString()
+}
+const galleryThread = () => galleryMode === 'single' ? { ...thread, id: 'single', title: '单聊 · 产品检查' } : thread
+const galleryRun = (id: string, agentId: string) => {
+  const t = galleryThread()
+  return { ...run, id, agentId, conversationId: t.id, status: 'running', endedAt: null,
+    createdAt: galleryStart, startedAt: galleryStart, updatedAt: galleryStart,
+    executionEvidenceCount: 2, executionToolCount: 1, executionEvidenceChangeSequence: 1 }
+}
+function gallerySnapshot() {
+  const single = galleryMode === 'single'
+  const t = galleryThread()
+  const runs = single ? [galleryRun('run-live', agents[0].agentId)]
+    : [galleryRun('run-a', agents[0].agentId), galleryRun('run-b', agents[1].agentId)]
+  const liveMessage = { ...messages[1], createdAt: galleryStart, authorId: runs[0].agentId, sourceAgentRunId: runs[0].id,
+    body: single ? '正在核对检查记录与表格列宽，稍后给出结论。' : '我与审阅助手分头核对，稍后汇总结果。' }
+  return { ...snapshot, throughGlobalSequence: 8, thread: t, members: single ? members.slice(0, 1) : members,
+    messages: [{ ...messages[0], createdAt: galleryStart }, liveMessage], agentRuns: runs, approvals: [],
+    executionEvidence: runs.map((live, i) => ({ agentRunId: live.id, executionEpoch: 1, sequence: 1, occurredAt: galleryStart,
+      eventType: 'agent.thought.block', payload: { itemId: 'visible-summary-' + i, text: i ? '核对表格的分工。' : '核对表格的列宽。' } })) }
+}
+// The live transcript reads a separate execution window. Never route fixture
+// requests to a Host, and don't let an invalid thread or run look successful.
+function galleryExecution(method: string, params: unknown) {
+  const query = params as { threadId?: string; agentRunId?: string; beforeSequence?: number | null;
+    afterSequence?: number; afterChangeSequence?: number; groupSequence?: number } | undefined
+  const live = galleryMode && gallerySnapshot().agentRuns.find(row => row.id === query?.agentRunId)
+  if (!live || query?.threadId !== live.conversationId) throw Error('Gallery execution scope mismatch')
+  const agentRunId = live.id
+  const meta = { schemaVersion: 3, threadId: live.conversationId, agentRunId,
+    throughSequence: 2, throughChangeSequence: 1, hasMore: false }
+  const id = agentRunId + '-read'
+  const evidence = [{ id, agentRunId, executionEpoch: live.executionEpoch, sequence: 2,
+    eventType: 'runtime.action', kind: 'tool_call', phase: 'completed', occurredAt: galleryStart,
+    payload: { runtimeFileOperation: { schemaVersion: 2, status: 'available', operationKind: 'read', path: '检查记录.txt' } },
+    contentBlobId: null, contentByteCount: 0, isTruncated: false,
+    canonical: { operationId: id, activityDomain: 'file', semanticKind: 'file.read', toolName: 'Read',
+      presentationHint: '阅读文件', diffProjection: null, phase: 'terminal', outcome: 'succeeded',
+      credibility: 'runtime_structured', coverageLevel: 'fine_grained', sourceAuthority: 'runtime',
+      sourceEvidenceIds: [id], classifierVersion: 'v1', firstEvidenceSequence: 2, lastEvidenceSequence: 2, revision: 1 } }]
+  const block = { key: id, kind: 'toolGroup', sequence: 2, lastSequence: 2, changeSequence: 1, toolCount: 1,
+    counts: { completed: 1, failed: 0, stopped: 0, recorded: 0, running: 0, waiting: 0 }, evidence }
+  const { groupSequence, beforeSequence = null, afterSequence, afterChangeSequence } = query
+  if (groupSequence != null && groupSequence !== block.sequence) throw Error('Unknown gallery tool group')
+  if (method === 'agentRunExecution.changes') {
+    if (afterChangeSequence !== 0 && afterChangeSequence !== 1) throw Error('Invalid gallery change cursor')
+    const changes = { ...meta, requestedAfterChangeSequence: afterChangeSequence, nextAfterChangeSequence: 1 }
+    return groupSequence != null ? { ...changes, groupSequence, evidence: afterChangeSequence ? [] : evidence }
+      : { ...changes, blocks: afterChangeSequence ? [] : [block], refreshedBlocks: [] }
+  }
+  const page = { ...meta, requestedBeforeSequence: beforeSequence, requestedAfterSequence: afterSequence ?? null,
+    nextBeforeSequence: null, nextAfterSequence: null }
+  const included = (beforeSequence == null || beforeSequence > block.sequence) && (afterSequence == null || afterSequence < block.sequence)
+  return groupSequence != null ? { ...page, groupSequence, evidence: included ? evidence : [] }
+    : { ...page, blocks: included ? [block] : [], activeBlocks: [] }
+}
+// Archive evidence is opt-in and scoped to one synthetic conversation. The ordinary
+// geometry matrix and the pre-existing live-chat examples still return no missions.
+const reportMissionId = 'gallery-mission'
+const reportId = 'gallery-report'
+const reportPath = '跨端发布检查记录.txt'
+const reportBody = '交付前检查\n\n桌面与手机分别核对排版、中文换行和可点击范围。\n\n待复核\n\n切换到专注阅读后，保留原来的正文位置、引用与草稿。'
+function reportBundle() {
+  return { missionId: reportMissionId, plan: null,
+    tasks: [{ taskId: 'check', title: '交付前检查', description: '', status: 'in_review', assigneeAgentId: null }],
+    artifacts: { artifacts: [{ artifactId: reportId, relativePath: reportPath, contentType: 'text/plain', taskId: 'check',
+      agentRunId: 'archived', sha256: 'a'.repeat(64), sizeBytes: new TextEncoder().encode(reportBody).length, createdAt: at }] },
+    candidates: [{ candidateId: 'report-v1', taskId: 'check', agentRunId: 'archived', evidenceIds: [reportId],
+      contentHash: 'a'.repeat(64), previousCandidateId: null, acceptanceCriteria: { version: 'v1', criteria: [] },
+      acceptanceStatus: 'pending', verificationStatus: 'unverified', createdAt: at }],
+    reviews: [], verifications: [],
+    control: { missionId: reportMissionId, policy: null, stageReviews: [], dispatches: [], evaluatedAt: at } }
+}
+const request = async (method: string, params?: unknown) => {
   switch (method) {
+    case 'runtime.status.get': {
+      if (!galleryMode) throw Error('Not provided by geometry fixture: ' + method)
+      const states = [['pi', 'ready'], ['codex-cli', 'authentication_required'], ['deepseek-harness', 'found_uninspected']]
+      return { hostPlatform: 'linux-x64', runtimePlatformAdmission: states.map(([runtimeKind]) =>
+        ({ runtimeKind, platform: 'linux-x64', status: 'qualified' })),
+        runtimeDeploymentSelection: Object.fromEntries(states.map(([kind]) => [kind, true])),
+        runtimeAvailability: states.map(([runtimeKind, status]) => ({ runtimeKind, status, checking: false,
+          discovery: { discoveryStatus: 'found' }, installationId: null, failure: null, diagnosticCode: null, reportedVersion: null })) }
+    }
+    case 'skills.list':
+      if (!galleryMode) throw Error('Not provided by geometry fixture: ' + method)
+      return []
     case 'members.list': return agents
     case 'memory.list': return { memories: [], capacities: [] }
     case 'memory.hearthReviewItems.list': return []
-    case 'navigation.snapshot': return { schemaVersion: 3, projects: [], quickChat: { recentThreads: [{ ...thread, defaultLead: agents[0], lastActivityAt: end }], totalThreadCount: 1 } }
-    case 'threads.open': return { ...snapshot, approvals: pendingApproval ? [approval] : [] }
-    case 'camps.memberTimeline': return [{ eventId: 'joined', eventType: 'camp.member_added', payload: { agentId: agents[1].agentId }, createdAt: at, globalSequence: 2 }]
-    case 'threads.hiddenList': case 'thread.workspace.files': case 'missions.list': case 'pi.extensionUi.pending': case 'runtime.installations.list': return []
-    case 'action.grants.list': return { grants: [{ id: 'pass', threadId: thread.id, actionKind: 'file_read', target: null, scope: 'session', grantedAt: 1, expiresAt: null }] }
+    case 'navigation.snapshot': return { schemaVersion: 3, projects: [], quickChat: { recentThreads: [{ ...galleryThread(), defaultLead: agents[0], lastActivityAt: galleryMode ? galleryStart : end }], totalThreadCount: 1 } }
+    case 'threads.open': {
+      if (!galleryMode) return { ...snapshot, approvals: pendingApproval ? [approval] : [] }
+      const requested = (params as { threadId?: string } | undefined)?.threadId
+      if (requested !== galleryThread().id) throw Error('Gallery thread mismatch: ' + requested)
+      return gallerySnapshot()
+    }
+    case 'agentRunExecution.page': case 'agentRunExecution.changes': return galleryExecution(method, params)
+    case 'chat.muse.fastloop': {
+      if (!galleryMode) throw Error('Not provided by geometry fixture: ' + method)
+      const requested = (params as { threadId?: string; isolate?: boolean } | undefined)
+      if (requested?.threadId !== galleryThread().id || requested?.isolate !== true) throw Error('Gallery fastloop scope mismatch: ' + requested?.threadId)
+      return { isolated: true, threadId: galleryThread().id, text: '尚未发现阻塞，当前核对正常进行。' }
+    }
+    case 'camps.memberTimeline': return galleryMode === 'single' ? [] : [{ eventId: 'joined', eventType: 'camp.member_added', payload: { agentId: agents[1].agentId }, createdAt: at, globalSequence: 2 }]
+    case 'missions.list': return withReport ? [{ missionId: reportMissionId, title: '跨端发布检查', description: '',
+      threadId: galleryThread().id, defaultLeadAgentId: agents[0].agentId, memberAgentIds: [agents[0].agentId],
+      hasUnread: false, runningAgentIds: [], updatedAt: at, createdAt: at, tags: [], attachments: [] }] : []
+    case 'loom.bundles.getMany': {
+      const ids = (params as { missionIds?: unknown })?.missionIds
+      if (!withReport || !Array.isArray(ids) || ids.length !== 1 || ids[0] !== reportMissionId) throw Error('Gallery bundle scope mismatch')
+      return { bundles: [reportBundle()] }
+    }
+    case 'loom.artifact.preview': {
+      const query = params as { missionId?: string; artifactId?: string } | undefined
+      if (!withReport || query?.missionId !== reportMissionId || query?.artifactId !== reportId) throw Error('Gallery preview scope mismatch')
+      return { relativePath: reportPath, text: reportBody }
+    }
+    case 'threads.hiddenList': case 'thread.workspace.files': case 'pi.extensionUi.pending': case 'runtime.installations.list': return []
+    case 'action.grants.list': return { grants: [{ id: 'pass', threadId: galleryThread().id, actionKind: 'file_read', target: null, scope: 'session', grantedAt: 1, expiresAt: null }] }
     case 'preferences.tasks.get': return { enabled: false, headsUpAfterSequence: 0, observedThroughChangeSequence: 0 }
     case 'notifications.preference.get': return { headsUpEnabled: true, approvalHeadsUpEnabled: true, userMentionHeadsUpEnabled: true, turnCompletedHeadsUpEnabled: true, turnIncompleteHeadsUpEnabled: true, singleChatHeadsUpEnabled: true, missionNeedsYouHeadsUpEnabled: true, missionStatusHeadsUpEnabled: true, taskStatusHeadsUpEnabled: true, missionStatuses: [], taskStatuses: [], version: 1, updatedAt: at }
     case 'mcp.config.get': return { exists: true, configDigest: 'fixture-revision', path: '', permissionIssue: false, servers: [{
-      serverId: 'fixture', name: 'Fixture', enabled: true, assignedAgentIds: [], source: 'manual', riskLevel: 'standard', riskAcknowledged: false,
-      executionLocation: 'host', transport: 'streamable_http', endpoint: 'https://fixture.invalid/', definitionJson: '{}' }] }
+      serverId: 'fixture', name: galleryMode ? 'github-mcp' : 'Fixture', enabled: true,
+      assignedAgentIds: galleryMode ? [agents[0].agentId] : [], source: 'manual', riskLevel: 'standard', riskAcknowledged: false,
+      executionLocation: 'host', transport: 'streamable_http', endpoint: 'https://fixture.invalid/', definitionJson: '{}' },
+      ...(galleryMode ? [{ serverId: 'fixture-local', name: 'filesystem-mcp', enabled: false, assignedAgentIds: [],
+        source: 'manual', riskLevel: 'standard', riskAcknowledged: false, executionLocation: 'node', transport: 'stdio',
+        definitionJson: '{}' }] : [])] }
     case 'mcp.servers.probe': return { status: 'reachable', classification: 'mcp_discover', latencyMs: 5, httpStatus: 200 }
     default: throw Error('Not provided by geometry fixture: ' + method)
   }

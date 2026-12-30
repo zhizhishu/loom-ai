@@ -1125,6 +1125,7 @@ fn mcp_artifact(
 fn configured_fastloop_provider(
     db: &rusqlite::Connection,
     dir: &Path,
+    isolate: bool,
 ) -> Result<(String, String, String)> {
     let home = loom_core::pi_provider_settings::runtime_home(&dir.canonicalize()?);
     let settings: Value = serde_json::from_slice(&std::fs::read(home.join("settings.json"))?)?;
@@ -1133,11 +1134,32 @@ fn configured_fastloop_provider(
         .get("providers")
         .and_then(|p| p.get(loom_core::pi_provider_settings::PROVIDER_ID))
         .context("fastloop_provider_unconfigured")?;
+    if isolate {
+        anyhow::ensure!(
+            settings["defaultProvider"].as_str()
+                == Some(loom_core::pi_provider_settings::PROVIDER_ID),
+            "fastloop_provider_unconfigured"
+        );
+    }
     let model = settings["defaultModel"]
         .as_str()
         .filter(|m| !m.trim().is_empty())
         .context("fastloop_model_unconfigured")?
         .to_owned();
+    if isolate {
+        // Never replace an orphaned default with another model, or change its wire protocol.
+        anyhow::ensure!(
+            section["models"].as_array().is_some_and(|models| models
+                .iter()
+                .any(|m| m["id"].as_str() == Some(model.as_str()))),
+            "fastloop_model_unconfigured"
+        );
+        anyhow::ensure!(
+            loom_core::pi_provider_settings::effective_api(section.as_object(), &model)
+                == loom_core::pi_provider_settings::DEFAULT_API,
+            "fastloop_protocol_unsupported"
+        );
+    }
     let base = section["baseUrl"]
         .as_str()
         .context("fastloop_url_unconfigured")?
@@ -5783,12 +5805,10 @@ impl Core {
                         "failure": relevant_probe_attempt
                             .and_then(|attempt| attempt.failure.as_ref())
                             .or_else(|| product_diagnostic.and_then(|diagnostic| diagnostic.failure.as_ref())),
-                        "lastAttemptedAt": installation
-                            .and_then(|installation| installation.snapshot.as_ref())
-                            .map(|snapshot| snapshot.last_attempted_at.as_str())
-                            .or_else(|| installation
-                                .and_then(|installation| installation.last_probe_attempt.as_ref())
-                                .map(|attempt| attempt.attempted_at.as_str())),
+                        "lastAttemptedAt": product_runtime_last_attempted_at(
+                            installation,
+                            relevant_probe_attempt,
+                        ),
                         "lastSuccessfulProbeAt": installation
                             .and_then(|installation| installation.snapshot.as_ref())
                             .and_then(|snapshot| snapshot.last_successful_probe_at.as_deref()),
@@ -14329,12 +14349,59 @@ impl Core {
                     "owner_required"
                 );
                 let p = request.params.as_object().context("fastloop_parameters")?;
+                let isolate = match p.get("isolate") {
+                    None => false,
+                    Some(Value::Bool(value)) => *value,
+                    Some(_) => anyhow::bail!("invalid_isolate"),
+                };
                 let thread = ThreadId::parse(
                     p.get("threadId")
                         .and_then(Value::as_str)
                         .context("invalid_thread")?,
                 )
                 .map_err(|_| anyhow::anyhow!("invalid_thread"))?;
+                if isolate {
+                    anyhow::ensure!(
+                        p.keys().all(|key| matches!(
+                            key.as_str(),
+                            "threadId" | "question" | "effort" | "isolate"
+                        )),
+                        "invalid_isolate_parameters"
+                    );
+                    let question = p
+                        .get("question")
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.trim().is_empty() && s.len() <= 65_536)
+                        .context("invalid_text")?
+                        .to_owned();
+                    if let Some(effort) = p.get("effort") {
+                        anyhow::ensure!(
+                            matches!(effort.as_str(), Some("off" | "none")),
+                            "invalid_isolated_effort"
+                        );
+                    }
+                    let (endpoint, configured_model, api_key) = {
+                        let db = self.database.lock().await;
+                        configured_fastloop_provider(db.connection(), &self.data_dir, true)?
+                    };
+                    let reply = loom_core::muse_fastloop::request_isolated(
+                        &endpoint,
+                        Some(&api_key),
+                        &configured_model,
+                        &question,
+                    )
+                    .await
+                    .map_err(anyhow::Error::msg)?;
+                    let mut result = json!({
+                        "threadId": thread.as_str(),
+                        "text": reply.text,
+                        "isolated": true
+                    });
+                    if let Some(cache_read_tokens) = reply.cache_read_tokens {
+                        result["cacheReadTokens"] = json!(cache_read_tokens);
+                    }
+                    return Ok(result);
+                }
                 let prompt = p
                     .get("text")
                     .and_then(Value::as_str)
@@ -14349,7 +14416,7 @@ impl Core {
                 let (endpoint, configured_model, api_key, mem_texts) = {
                     let db = self.database.lock().await;
                     let (ep, mdl, key) =
-                        configured_fastloop_provider(db.connection(), &self.data_dir)?;
+                        configured_fastloop_provider(db.connection(), &self.data_dir, false)?;
                     let mem = loom_core::muse_memory::MemoryStore::open(&self.data_dir)
                         .and_then(|s| s.search_idf(&prompt, 64))
                         .unwrap_or_default()
@@ -23964,6 +24031,26 @@ fn runtime_attempt_precedes(attempt: &AdapterProbeAttempt, timestamp: &str) -> b
     attempted_at < last_successful_at
 }
 
+fn product_runtime_last_attempted_at<'a>(
+    installation: Option<&'a AdapterInstallationView>,
+    relevant_probe_attempt: Option<&'a AdapterProbeAttempt>,
+) -> Option<&'a str> {
+    // The displayed failure and its timestamp must describe the same attempt;
+    // a retained snapshot can still carry the previous check time.
+    relevant_probe_attempt
+        .map(|attempt| attempt.attempted_at.as_str())
+        .or_else(|| {
+            installation
+                .and_then(|installation| installation.snapshot.as_ref())
+                .map(|snapshot| snapshot.last_attempted_at.as_str())
+        })
+        .or_else(|| {
+            installation
+                .and_then(|installation| installation.last_probe_attempt.as_ref())
+                .map(|attempt| attempt.attempted_at.as_str())
+        })
+}
+
 fn native_resume_failure(error: &anyhow::Error) -> NativeSessionResumeFailure {
     error
         .downcast_ref::<NativeSessionResumeFailure>()
@@ -24717,6 +24804,11 @@ async fn run_core(
             &core.data_dir,
         ) {
             eprintln!("[startup] stage=pi_provider_model_rotation skipped: {error:#}");
+        }
+        if let Err(error) =
+            loom_core::pi_provider_settings::ensure_managed_thinking_map(&core.data_dir)
+        {
+            eprintln!("[startup] stage=pi_provider_thinking_map skipped: {error:#}");
         }
     }
 
@@ -37974,6 +38066,264 @@ done
     }
 
     #[test]
+    fn last_attempted_at_tracks_the_selected_failed_attempt() {
+        let snapshot_at = "2026-10-15T00:00:00Z";
+        let later_at = "2026-10-15T00:10:00Z";
+        let failed_at = "2026-10-15T00:05:00Z";
+        let project = |installation: &AdapterInstallationView| {
+            let relevant = relevant_failed_runtime_probe_attempt(installation);
+            (
+                relevant.map(|attempt| attempt.attempted_at.clone()),
+                product_runtime_last_attempted_at(Some(installation), relevant).map(str::to_owned),
+            )
+        };
+        for (
+            name,
+            last_success,
+            status,
+            fingerprint,
+            attempted_at,
+            expected_relevant,
+            expected_last,
+        ) in [
+            (
+                "current failure",
+                snapshot_at,
+                "failed",
+                "sha256:test",
+                failed_at,
+                Some(failed_at),
+                Some(failed_at),
+            ),
+            (
+                "older failure superseded by same-identity success",
+                later_at,
+                "failed",
+                "sha256:test",
+                failed_at,
+                None,
+                Some(later_at),
+            ),
+            (
+                "failure of another identity",
+                later_at,
+                "failed",
+                "sha256:other",
+                failed_at,
+                Some(failed_at),
+                Some(failed_at),
+            ),
+            (
+                "ready attempt keeps the snapshot time",
+                snapshot_at,
+                "ready",
+                "sha256:test",
+                failed_at,
+                None,
+                Some(snapshot_at),
+            ),
+        ] {
+            let mut installation = managed_runtime_fixture(last_success, Some("retry"));
+            let attempt = installation.last_probe_attempt.as_mut().unwrap();
+            attempt.status = status.to_string();
+            attempt.executable_fingerprint = Some(fingerprint.to_string());
+            attempt.attempted_at = attempted_at.to_string();
+            let (relevant_at, last_attempted_at) = project(&installation);
+            assert_eq!(relevant_at.as_deref(), expected_relevant, "{name}");
+            assert_eq!(last_attempted_at.as_deref(), expected_last, "{name}");
+        }
+    }
+
+    #[test]
+    fn last_attempted_at_preserves_snapshot_and_attempt_fallback_semantics() {
+        let snapshot_at = "2026-10-15T00:00:00Z";
+        let failed_at = "2026-10-15T00:05:00Z";
+        let mut installation = managed_runtime_fixture(snapshot_at, None);
+        let last = |installation: Option<&AdapterInstallationView>| {
+            let relevant = installation.and_then(relevant_failed_runtime_probe_attempt);
+            product_runtime_last_attempted_at(installation, relevant).map(str::to_owned)
+        };
+        assert_eq!(last(Some(&installation)).as_deref(), Some(snapshot_at));
+        assert_eq!(last(None), None);
+        installation.snapshot.as_mut().unwrap().last_attempted_at = failed_at.to_string();
+        assert_eq!(last(Some(&installation)).as_deref(), Some(failed_at));
+        installation.snapshot = None;
+        assert_eq!(last(Some(&installation)), None);
+        installation.last_probe_attempt = Some(AdapterProbeAttempt {
+            id: "attempt-without-snapshot".to_string(),
+            installation_id: installation.id.clone(),
+            status: "failed".to_string(),
+            failure_class: "transient".to_string(),
+            diagnostic_code: Some("runtime_probe_transient_failure".to_string()),
+            candidate_path: installation.executable_path.clone(),
+            executable_fingerprint: Some("sha256:test".to_string()),
+            attempted_at: failed_at.to_string(),
+            retry_after: None,
+            failure: None,
+        });
+        assert_eq!(last(Some(&installation)).as_deref(), Some(failed_at));
+        installation.last_probe_attempt.as_mut().unwrap().status = "ready".to_string();
+        assert_eq!(last(Some(&installation)).as_deref(), Some(failed_at));
+        installation.last_probe_attempt = None;
+        assert_eq!(last(Some(&installation)), None);
+    }
+
+    #[test]
+    fn last_attempted_at_follows_existing_timestamp_ordering_for_offsets_and_invalid_values() {
+        let success_at = "2026-10-15T00:00:00Z";
+        let source = managed_runtime_fixture(success_at, Some("retry"));
+        let project = |attempted_at: &str| {
+            let mut installation = source.clone();
+            installation
+                .last_probe_attempt
+                .as_mut()
+                .unwrap()
+                .attempted_at = attempted_at.to_string();
+            let relevant = relevant_failed_runtime_probe_attempt(&installation);
+            (
+                relevant.is_some(),
+                product_runtime_last_attempted_at(Some(&installation), relevant).map(str::to_owned),
+            )
+        };
+        for (attempted_at, relevant, expected_last) in [
+            ("2026-10-15T00:00:00Z", true, "2026-10-15T00:00:00Z"),
+            (
+                "2026-10-15T08:00:00+08:00",
+                true,
+                "2026-10-15T08:00:00+08:00",
+            ),
+            (
+                "2026-10-15T08:05:00+08:00",
+                true,
+                "2026-10-15T08:05:00+08:00",
+            ),
+            ("2026-10-15T00:05:00+08:00", false, success_at),
+            ("not-a-timestamp", true, "not-a-timestamp"),
+        ] {
+            let (is_relevant, last_attempted_at) = project(attempted_at);
+            assert_eq!(is_relevant, relevant, "{attempted_at}");
+            assert_eq!(
+                last_attempted_at.as_deref(),
+                Some(expected_last),
+                "{attempted_at}"
+            );
+        }
+        let failed_at = "2026-10-15T00:05:00Z";
+        let mut installation = managed_runtime_fixture("not-a-success-timestamp", Some("retry"));
+        installation
+            .last_probe_attempt
+            .as_mut()
+            .unwrap()
+            .attempted_at = failed_at.to_string();
+        let relevant = relevant_failed_runtime_probe_attempt(&installation);
+        assert!(relevant.is_some());
+        assert_eq!(
+            product_runtime_last_attempted_at(Some(&installation), relevant),
+            Some(failed_at)
+        );
+    }
+
+    #[tokio::test]
+    async fn runtime_status_payload_pairs_a_selected_failure_with_its_attempt_time() {
+        let (database, root) = loom_core::test_support::seeded_runtime_database();
+        let kind = *current_platform_enabled_runtime_kinds()
+            .first()
+            .expect("a platform-enabled Runtime is needed for the status projection");
+        let snapshot_at = "2026-10-15T00:00:00Z";
+        let failed_at = "2026-10-15T00:05:00Z";
+        database
+            .connection()
+            .execute(
+                r#"INSERT INTO adapter_installation(
+                    id, adapter_kind, executable_path, command_name, installation_class,
+                    source, auth_scope, enabled, generation, path_state, version,
+                    created_at, updated_at
+                ) VALUES (?1, ?2, '/synthetic/runtime', ?3, 'managed_default', 'custom',
+                          'default', 1, 1, 'valid', 1, ?4, ?4)"#,
+                rusqlite::params![
+                    "managed-last-attempt-fixture",
+                    kind.as_str(),
+                    kind.command_name(),
+                    snapshot_at
+                ],
+            )
+            .unwrap();
+        database
+            .connection()
+            .execute(
+                r#"INSERT INTO adapter_capability_snapshot(
+                    installation_id, reported_version, executable_fingerprint,
+                    authentication_status, probe_status, observed_at,
+                    last_attempted_at, last_successful_probe_at
+                ) VALUES (?1, 'synthetic-version', 'sha256:fixture', 'unknown', 'ready', ?2, ?2, ?2)"#,
+                rusqlite::params!["managed-last-attempt-fixture", snapshot_at],
+            )
+            .unwrap();
+        database
+            .connection()
+            .execute(
+                r#"INSERT INTO adapter_probe_attempt(
+                    id, installation_id, status, failure_class, diagnostic_code,
+                    candidate_path, executable_fingerprint, attempted_at
+                ) VALUES ('attempt-failed', ?1, 'failed', 'transient',
+                          'runtime_probe_transient_failure', '/synthetic/runtime',
+                          'sha256:fixture', ?2)"#,
+                rusqlite::params!["managed-last-attempt-fixture", failed_at],
+            )
+            .unwrap();
+        let core = test_core_for_database(&root, database).unwrap();
+        let health = core.runtime_health_payload().await.unwrap();
+        let entry = health["runtimeAvailability"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["runtimeKind"] == kind.as_str())
+            .unwrap();
+        assert_eq!(entry["lastAttemptedAt"], failed_at);
+        assert_eq!(entry["lastSuccessfulProbeAt"], snapshot_at);
+        assert_eq!(entry["diagnosticCode"], "runtime_probe_transient_failure");
+        assert_eq!(entry["checking"], false);
+        assert_eq!(entry["status"], "found_uninspected");
+        let succeeded_at = "2026-10-15T00:10:00Z";
+        {
+            let database = core.database.lock().await;
+            database
+                .connection()
+                .execute(
+                    r#"INSERT INTO adapter_probe_attempt(
+                        id, installation_id, status, failure_class, candidate_path,
+                        executable_fingerprint, attempted_at
+                    ) VALUES ('attempt-ready', ?1, 'ready', 'none', '/synthetic/runtime',
+                              'sha256:fixture', ?2)"#,
+                    rusqlite::params!["managed-last-attempt-fixture", succeeded_at],
+                )
+                .unwrap();
+            database
+                .connection()
+                .execute(
+                    r#"UPDATE adapter_capability_snapshot
+                       SET last_attempted_at = ?2, last_successful_probe_at = ?2, observed_at = ?2
+                       WHERE installation_id = ?1"#,
+                    rusqlite::params!["managed-last-attempt-fixture", succeeded_at],
+                )
+                .unwrap();
+        }
+        let health = core.runtime_health_payload().await.unwrap();
+        let entry = health["runtimeAvailability"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["runtimeKind"] == kind.as_str())
+            .unwrap();
+        assert_eq!(entry["lastAttemptedAt"], succeeded_at);
+        assert_eq!(entry["lastSuccessfulProbeAt"], succeeded_at);
+        assert_eq!(entry["diagnosticCode"], Value::Null);
+        assert_eq!(entry["checking"], false);
+        drop(core);
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
     fn availability_separates_detected_entries_from_diagnostic_results() {
         let now = chrono::Utc::now();
         let installation =
@@ -43815,6 +44165,877 @@ for line in sys.stdin:
         assert_eq!(reply.result.unwrap()["allowUnmatched"], true);
         drop(core);
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    fn write_fastloop_provider(
+        root: &Path,
+        endpoint: &str,
+        api: Option<&str>,
+        provider: Option<&str>,
+        model: &str,
+        models: &[&str],
+    ) {
+        let home = root.join("core-data/runtime-home/pi");
+        std::fs::create_dir_all(&home).unwrap();
+        let mut section = json!({
+            "baseUrl": endpoint,
+            "apiKey": "$OCT_API_KEY",
+            "models": models.iter().map(|id| json!({"id": *id})).collect::<Vec<_>>()
+        });
+        if let Some(api) = api {
+            section["api"] = json!(api);
+        }
+        let mut settings = json!({"defaultModel": model});
+        if let Some(provider) = provider {
+            settings["defaultProvider"] = json!(provider);
+        }
+        std::fs::write(
+            home.join("models.json"),
+            serde_json::to_vec(&json!({"providers": {"loom": section}})).unwrap(),
+        )
+        .unwrap();
+        std::fs::write(
+            home.join("settings.json"),
+            serde_json::to_vec(&settings).unwrap(),
+        )
+        .unwrap();
+    }
+
+    struct FastloopServerGate {
+        entered: tokio::sync::Notify,
+        release: tokio::sync::Notify,
+    }
+
+    async fn fastloop_fixture() -> (
+        Arc<Core>,
+        PathBuf,
+        String,
+        Arc<tokio::sync::Mutex<Vec<Value>>>,
+        tokio::task::JoinHandle<()>,
+        tokio::sync::mpsc::UnboundedReceiver<String>,
+        Arc<FastloopServerGate>,
+    ) {
+        use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
+        let (database, root) = loom_core::test_support::seeded_runtime_database();
+        let revision =
+            loom_core::member_environment::common::get(database.connection(), AdapterKind::Pi)
+                .unwrap()["revision"]
+                .as_i64()
+                .unwrap();
+        loom_core::member_environment::common::prepare(
+            database.connection(),
+            AdapterKind::Pi,
+            loom_core::member_environment::common::Edit {
+                expected_revision: revision,
+                json: json!({"OCT_API_KEY": "sk-test-fastloop-fixture"}).to_string(),
+            },
+        )
+        .unwrap()
+        .commit(database.connection())
+        .unwrap();
+        let mut core = test_core_for_database(&root, database).unwrap();
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
+        let seen = Arc::new(tokio::sync::Mutex::new(Vec::new()));
+        let seen_for_server = seen.clone();
+        let gate = Arc::new(FastloopServerGate {
+            entered: tokio::sync::Notify::new(),
+            release: tokio::sync::Notify::new(),
+        });
+        let gate_for_server = gate.clone();
+        let server = tokio::spawn(async move {
+            loop {
+                let Ok((socket, _)) = listener.accept().await else {
+                    break;
+                };
+                let seen = seen_for_server.clone();
+                let gate = gate_for_server.clone();
+                tokio::spawn(async move {
+                    let mut io = tokio::io::BufReader::new(socket);
+                    let mut content_length = 0usize;
+                    let (mut method, mut path) = (String::new(), String::new());
+                    loop {
+                        let mut line = String::new();
+                        match io.read_line(&mut line).await {
+                            Ok(0) | Err(_) => return,
+                            Ok(_) => {}
+                        }
+                        if method.is_empty() {
+                            let mut parts = line.split_whitespace();
+                            method = parts.next().unwrap_or_default().to_owned();
+                            path = parts.next().unwrap_or_default().to_owned();
+                            continue;
+                        }
+                        if line == "\r\n" {
+                            break;
+                        }
+                        if let Some((name, value)) = line.split_once(':')
+                            && name.eq_ignore_ascii_case("content-length")
+                        {
+                            content_length = value.trim().parse().unwrap_or(0);
+                        }
+                    }
+                    let mut body = vec![0u8; content_length];
+                    if io.read_exact(&mut body).await.is_err() {
+                        return;
+                    }
+                    let mut request: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+                    let prompt = request["messages"]
+                        .as_array()
+                        .and_then(|messages| messages.iter().rev().find(|m| m["role"] == "user"))
+                        .and_then(|m| m["content"].as_str())
+                        .unwrap_or_default()
+                        .to_owned();
+                    if let Some(object) = request.as_object_mut() {
+                        object.insert("_http".into(), json!({"method": method, "path": path}));
+                    }
+                    seen.lock().await.push(request);
+                    if prompt == "blocked-background" {
+                        gate.entered.notify_one();
+                        gate.release.notified().await;
+                    }
+                    let answer = format!("<think>private-reasoning</think>answer:{prompt}");
+                    let usage = match prompt.as_str() {
+                        "cache-zero" => Some(json!({"prompt_tokens_details":{"cached_tokens":0}})),
+                        "cache-hit" => Some(json!({"prompt_cache_hit_tokens":13})),
+                        "cache-conflict" => Some(json!({
+                            "prompt_tokens_details":{"cached_tokens":9},
+                            "prompt_cache_hit_tokens":7
+                        })),
+                        "cache-invalid" => Some(json!({
+                            "prompt_tokens_details":{"cached_tokens":-3}
+                        })),
+                        "cache-mixed" => Some(json!({
+                            "prompt_tokens_details":{"cached_tokens":4},
+                            "prompt_cache_hit_tokens":"4"
+                        })),
+                        "cache-impossible" => {
+                            Some(json!({"prompt_tokens":3,"prompt_cache_hit_tokens":4}))
+                        }
+                        "cache-plain" => Some(json!({"prompt_tokens":12})),
+                        _ => prompt
+                            .strip_prefix("cache-num:")
+                            .and_then(|n| n.parse::<u64>().ok())
+                            .map(|n| json!({"prompt_tokens_details":{"cached_tokens":n}})),
+                    };
+                    let mut frames = if prompt == "length-empty" {
+                        vec![json!({"choices":[{"delta":{},"finish_reason":"length"}]})]
+                    } else {
+                        vec![
+                            json!({"choices":[{"delta":{"content":answer}}]}),
+                            json!({"choices":[{"delta":{},"finish_reason":"stop"}]}),
+                        ]
+                    };
+                    if let Some(usage) = usage {
+                        frames.push(json!({"choices":[],"usage":usage}));
+                    }
+                    let mut body = frames
+                        .iter()
+                        .map(|frame| format!("data: {frame}\n\n"))
+                        .collect::<String>();
+                    body.push_str("data: [DONE]\n\n");
+                    let reply = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        body.len(),
+                        body
+                    );
+                    let _ = io.get_mut().write_all(reply.as_bytes()).await;
+                    let _ = io.get_mut().shutdown().await;
+                });
+            }
+        });
+        let (output, output_rx) = tokio::sync::mpsc::unbounded_channel();
+        core.output = output;
+        write_fastloop_provider(
+            &root,
+            &endpoint,
+            None,
+            Some("loom"),
+            "fixture-model",
+            &["fixture-model"],
+        );
+        (
+            Arc::new(core),
+            root,
+            endpoint,
+            seen,
+            server,
+            output_rx,
+            gate,
+        )
+    }
+
+    #[tokio::test]
+    async fn muse_fastloop_isolated_question_is_exact_and_isolated() {
+        use loom_core::draft_client::DraftClient;
+        let (core, root, _endpoint, seen, server, mut output_rx, _gate) = fastloop_fixture().await;
+        let store = loom_core::muse_memory::MemoryStore::open(&core.data_dir).unwrap();
+        store
+            .remember("orchard synthetic global memory", "user", false)
+            .unwrap();
+        drop(store);
+        let tid = ThreadId::new().to_string();
+        loom_core::muse_fastloop::thread_inbox(&tid).push(
+            loom_core::muse_fastloop::IncomingUserMessage {
+                text: "queued inbox orchard".into(),
+            },
+        );
+        let desktop = DraftClient::default();
+        let call = |client: DraftClient, is_owner: bool, params: Value| Request {
+            client,
+            is_owner,
+            id: json!(1),
+            method: "chat.muse.fastloop".into(),
+            params,
+        };
+        let web = DraftClient::verified_web(&"c".repeat(64)).unwrap();
+        let member = call(
+            web.clone(),
+            false,
+            json!({"threadId": tid, "question": "orchard", "effort": "off", "isolate": true}),
+        );
+        let reply = response_for_request(&core, &member, Instant::now()).await;
+        assert_eq!(reply.error.unwrap().message, "owner_required");
+        for (params, code) in [
+            (
+                json!({"threadId": tid, "question": "orchard", "isolate": "true"}),
+                "invalid_isolate",
+            ),
+            (
+                json!({"threadId": tid, "question": "orchard", "isolate": 1}),
+                "invalid_isolate",
+            ),
+            (
+                json!({"threadId": tid, "text": "orchard", "effort": "off", "isolate": true}),
+                "invalid_isolate_parameters",
+            ),
+            (
+                json!({"threadId": tid, "question": "orchard", "effort": "off", "isolate": true, "system": "x"}),
+                "invalid_isolate_parameters",
+            ),
+            (
+                json!({"threadId": tid, "question": "orchard", "effort": "off", "isolate": true, "model": "x"}),
+                "invalid_isolate_parameters",
+            ),
+            (
+                json!({"threadId": tid, "question": "orchard", "effort": "off", "isolate": true, "tools": []}),
+                "invalid_isolate_parameters",
+            ),
+            (
+                json!({"threadId": tid, "question": "orchard", "effort": "off", "isolate": true, "history": []}),
+                "invalid_isolate_parameters",
+            ),
+            (
+                json!({"threadId": tid, "question": "", "effort": "off", "isolate": true}),
+                "invalid_text",
+            ),
+            (
+                json!({"threadId": tid, "question": "x".repeat(65_537), "effort": "off", "isolate": true}),
+                "invalid_text",
+            ),
+            (
+                json!({"threadId": tid, "question": "orchard", "effort": "high", "isolate": true}),
+                "invalid_isolated_effort",
+            ),
+        ] {
+            let request = call(desktop.clone(), false, params);
+            let reply = response_for_request(&core, &request, Instant::now()).await;
+            assert_eq!(reply.error.unwrap().message, code);
+        }
+        assert!(seen.lock().await.is_empty());
+        let request = call(
+            desktop,
+            false,
+            json!({"threadId": tid, "question": "orchard", "effort": "off", "isolate": true}),
+        );
+        let reply = response_for_request(&core, &request, Instant::now()).await;
+        assert!(reply.error.is_none());
+        let result = reply.result.unwrap();
+        assert_eq!(
+            result,
+            json!({"threadId": tid, "text": "answer:orchard", "isolated": true})
+        );
+        assert_eq!(result.as_object().unwrap().len(), 3);
+        assert!(output_rx.try_recv().is_err());
+        let queued = loom_core::muse_fastloop::thread_inbox(&tid).drain_inbox();
+        assert_eq!(queued.len(), 1);
+        assert_eq!(queued[0].text, "queued inbox orchard");
+        let owner = call(
+            web,
+            true,
+            json!({"threadId": tid, "question": "orchard", "effort": "off", "isolate": true}),
+        );
+        let reply = response_for_request(&core, &owner, Instant::now()).await;
+        assert_eq!(reply.result.unwrap()["isolated"], true);
+        let requests = seen.lock().await;
+        assert_eq!(requests.len(), 2);
+        let wire = &requests[0];
+        assert_eq!(wire["model"], "fixture-model");
+        assert_eq!(wire["reasoning_effort"], "none");
+        assert!(wire.get("tools").is_none());
+        let messages = wire["messages"].as_array().unwrap();
+        assert_eq!(
+            messages,
+            &vec![
+                json!({"role": "system", "content": loom_core::muse_fastloop::ISOLATED_SYSTEM_PREFIX}),
+                json!({"role": "user", "content": "orchard"})
+            ]
+        );
+        let wire_text = wire.to_string();
+        for excluded in [
+            "synthetic global memory",
+            "queued inbox orchard",
+            "private-reasoning",
+        ] {
+            assert!(
+                !wire_text.contains(excluded),
+                "{excluded} leaked into isolated wire"
+            );
+        }
+        drop(requests);
+        server.abort();
+        drop(core);
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[tokio::test]
+    async fn muse_fastloop_isolated_cache_read_tokens_are_explicit_and_isolated() {
+        use loom_core::draft_client::DraftClient;
+        let (core, root, _endpoint, seen, server, mut output_rx, _gate) = fastloop_fixture().await;
+        let tid = ThreadId::new().to_string();
+        let isolated = |question: &str| Request {
+            client: DraftClient::default(),
+            is_owner: false,
+            id: json!(1),
+            method: "chat.muse.fastloop".into(),
+            params: json!({
+                "threadId": tid,
+                "question": question,
+                "effort": "off",
+                "isolate": true
+            }),
+        };
+        let zero_request = isolated("cache-zero");
+        let reply = response_for_request(&core, &zero_request, Instant::now()).await;
+        let result = reply.result.unwrap();
+        assert_eq!(
+            result,
+            json!({
+                "threadId": tid,
+                "text": "answer:cache-zero",
+                "isolated": true,
+                "cacheReadTokens": 0
+            })
+        );
+        let cases = [
+            ("cache-num:42", Some(42u64)),
+            ("cache-num:9007199254740991", Some(9_007_199_254_740_991)),
+            ("cache-num:9007199254740992", None),
+            ("cache-hit", Some(13u64)),
+            ("cache-conflict", None),
+            ("cache-invalid", None),
+            ("cache-mixed", None),
+            ("cache-impossible", None),
+            ("cache-plain", None),
+            ("plain-no-usage", None),
+        ];
+        for (question, expected) in cases {
+            let request = isolated(question);
+            let reply = response_for_request(&core, &request, Instant::now()).await;
+            let result = reply.result.unwrap();
+            assert_eq!(
+                result["text"],
+                json!(format!("answer:{question}")),
+                "{question}"
+            );
+            assert_eq!(result["cacheReadTokens"].as_u64(), expected, "{question}");
+            assert_eq!(
+                result.as_object().unwrap().len(),
+                if expected.is_some() { 4 } else { 3 },
+                "{question}"
+            );
+        }
+        let first_request = isolated("cache-num:11");
+        let second_request = isolated("cache-num:22");
+        let (first, second) = tokio::join!(
+            response_for_request(&core, &first_request, Instant::now()),
+            response_for_request(&core, &second_request, Instant::now()),
+        );
+        let first = first.result.unwrap();
+        let second = second.result.unwrap();
+        assert_eq!(first["text"], "answer:cache-num:11");
+        assert_eq!(second["text"], "answer:cache-num:22");
+        assert_eq!(first["cacheReadTokens"].as_u64(), Some(11));
+        assert_eq!(second["cacheReadTokens"].as_u64(), Some(22));
+        assert_eq!(first.as_object().unwrap().len(), 4);
+        assert_eq!(second.as_object().unwrap().len(), 4);
+        assert!(output_rx.try_recv().is_err());
+        let non_isolated = Request {
+            client: DraftClient::default(),
+            is_owner: false,
+            id: json!(1),
+            method: "chat.muse.fastloop".into(),
+            params: json!({"threadId": tid, "text": "cache-num:99", "effort": "off"}),
+        };
+        let reply = response_for_request(&core, &non_isolated, Instant::now()).await;
+        let result = reply.result.unwrap();
+        assert_eq!(result["text"], "answer:cache-num:99");
+        assert!(result.get("cacheReadTokens").is_none());
+        assert_eq!(result.as_object().unwrap().len(), 4);
+        let requests = seen.lock().await;
+        // Zero, each case, two concurrent asks and one legacy turn: no probe or retry.
+        assert_eq!(requests.len(), cases.len() + 4);
+        for request in requests.iter() {
+            assert_eq!(request["stream"], true);
+            assert!(request.get("stream_options").is_none());
+            assert!(request.get("cacheReadTokens").is_none());
+            assert_eq!(
+                request["messages"][0],
+                json!({
+                    "role": "system",
+                    "content": loom_core::muse_fastloop::ISOLATED_SYSTEM_PREFIX
+                })
+            );
+            assert_eq!(request["messages"][1]["role"], "user");
+        }
+        drop(requests);
+        server.abort();
+        drop(core);
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[tokio::test]
+    async fn muse_fastloop_isolated_length_empty_does_not_retry_or_bill_twice() {
+        use loom_core::draft_client::DraftClient;
+        let (core, root, _endpoint, seen, server, mut output_rx, _gate) = fastloop_fixture().await;
+        let tid = ThreadId::new().to_string();
+        let isolated = Request {
+            client: DraftClient::default(),
+            is_owner: false,
+            id: json!(1),
+            method: "chat.muse.fastloop".into(),
+            params: json!({
+                "threadId": tid,
+                "question": "length-empty",
+                "effort": "off",
+                "isolate": true
+            }),
+        };
+        let reply = response_for_request(&core, &isolated, Instant::now()).await;
+        let result = reply.result.unwrap();
+        assert_eq!(
+            result,
+            json!({"threadId": tid, "text": "", "isolated": true})
+        );
+        assert!(result.get("cacheReadTokens").is_none());
+        assert!(output_rx.try_recv().is_err());
+        {
+            let requests = seen.lock().await;
+            assert_eq!(requests.len(), 1);
+            assert_eq!(requests[0]["max_tokens"], 4096);
+        }
+        let non_isolated = Request {
+            client: DraftClient::default(),
+            is_owner: false,
+            id: json!(2),
+            method: "chat.muse.fastloop".into(),
+            params: json!({"threadId": tid, "text": "length-empty", "effort": "off"}),
+        };
+        let reply = response_for_request(&core, &non_isolated, Instant::now()).await;
+        let result = reply.result.unwrap();
+        assert_eq!(result["text"], "");
+        assert_eq!(result["finishReason"], "length");
+        assert_eq!(result.as_object().unwrap().len(), 4);
+        let requests = seen.lock().await;
+        assert_eq!(requests.len(), 3);
+        assert_eq!(requests[1]["max_tokens"], 4096);
+        assert_eq!(requests[2]["max_tokens"], 8192);
+        drop(requests);
+        server.abort();
+        drop(core);
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[tokio::test]
+    async fn muse_fastloop_non_isolated_behavior_is_unchanged() {
+        use loom_core::draft_client::DraftClient;
+        let (core, root, _endpoint, seen, server, mut output_rx, _gate) = fastloop_fixture().await;
+        let store = loom_core::muse_memory::MemoryStore::open(&core.data_dir).unwrap();
+        store
+            .remember("orchard synthetic global memory", "user", false)
+            .unwrap();
+        drop(store);
+        let tid = ThreadId::new().to_string();
+        loom_core::muse_fastloop::thread_inbox(&tid).push(
+            loom_core::muse_fastloop::IncomingUserMessage {
+                text: "queued inbox orchard".into(),
+            },
+        );
+        let old = Request {
+            client: DraftClient::default(),
+            is_owner: false,
+            id: json!(1),
+            method: "chat.muse.fastloop".into(),
+            params: json!({
+                "threadId": tid,
+                "text": "orchard",
+                "effort": "high",
+                "system": "client system",
+                "model": "client-model",
+                "history": [{"role":"user","content":"old turn"}]
+            }),
+        };
+        let reply = response_for_request(&core, &old, Instant::now()).await;
+        assert!(reply.error.is_none());
+        let result = reply.result.unwrap();
+        assert_eq!(result["text"], "answer:queued inbox orchard");
+        assert_eq!(result["reasoning"], "private-reasoning");
+        assert_eq!(result["finishReason"], "stop");
+        assert!(result.get("isolated").is_none());
+        assert_eq!(result.as_object().unwrap().len(), 4);
+        assert!(
+            loom_core::muse_fastloop::thread_inbox(&tid)
+                .drain_inbox()
+                .is_empty()
+        );
+        let requests = seen.lock().await;
+        assert_eq!(requests.len(), 1);
+        let wire = &requests[0];
+        assert_eq!(wire["model"], "client-model");
+        assert_eq!(wire["reasoning_effort"], "high");
+        let messages = wire["messages"].as_array().unwrap();
+        let system = messages[0]["content"].as_str().unwrap();
+        assert!(system.starts_with("client system"));
+        assert!(system.contains("synthetic global memory"));
+        for expected in ["old turn", "queued inbox orchard", "orchard"] {
+            assert!(
+                messages
+                    .iter()
+                    .any(|m| m["role"] == "user" && m["content"] == expected)
+            );
+        }
+        assert_eq!(messages.last().unwrap()["content"], "queued inbox orchard");
+        drop(requests);
+        let (mut reasoning_delta, mut text_delta) = (String::new(), String::new());
+        while let Ok(frame) = output_rx.try_recv() {
+            let frame: Value = serde_json::from_str(&frame).unwrap();
+            if frame["method"] == "muse.fastloop.delta" {
+                let delta = frame["params"]["delta"].as_str().unwrap_or_default();
+                match frame["params"]["kind"].as_str() {
+                    Some("reasoning") => reasoning_delta.push_str(delta),
+                    Some("text") => text_delta.push_str(delta),
+                    _ => {}
+                }
+            }
+        }
+        assert_eq!(reasoning_delta, "private-reasoning");
+        assert_eq!(text_delta, "answer:queued inbox orchard");
+        let false_flag = Request {
+            client: DraftClient::default(),
+            is_owner: false,
+            id: json!(2),
+            method: "chat.muse.fastloop".into(),
+            params: json!({"threadId": tid, "text": "plain", "effort": "off", "isolate": false}),
+        };
+        let reply = response_for_request(&core, &false_flag, Instant::now()).await;
+        assert!(reply.error.is_none());
+        let result = reply.result.unwrap();
+        assert_eq!(result["text"], "answer:plain");
+        assert_eq!(result.as_object().unwrap().len(), 4);
+        let question_only = Request {
+            client: DraftClient::default(),
+            is_owner: false,
+            id: json!(3),
+            method: "chat.muse.fastloop".into(),
+            params: json!({"threadId": tid, "question": "orchard", "effort": "off"}),
+        };
+        let reply = response_for_request(&core, &question_only, Instant::now()).await;
+        assert_eq!(reply.error.unwrap().message, "invalid_text");
+        assert_eq!(seen.lock().await.len(), 2);
+        server.abort();
+        drop(core);
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[tokio::test]
+    async fn muse_fastloop_isolated_uses_only_managed_provider_and_chat_completions() {
+        use loom_core::draft_client::DraftClient;
+        let (core, root, endpoint, seen, server, _output_rx, _gate) = fastloop_fixture().await;
+        let tid = ThreadId::new().to_string();
+        let make_request = || Request {
+            client: DraftClient::default(),
+            is_owner: false,
+            id: json!(1),
+            method: "chat.muse.fastloop".into(),
+            params: json!({"threadId": tid, "question": "orchard", "effort": "off", "isolate": true}),
+        };
+        for provider in [Some("other"), None, Some("unknown")] {
+            write_fastloop_provider(
+                &root,
+                &endpoint,
+                None,
+                provider,
+                "other-model",
+                &["other-model", "loom-model"],
+            );
+            let before = seen.lock().await.len();
+            let request = make_request();
+            let reply = response_for_request(&core, &request, Instant::now()).await;
+            assert_eq!(
+                reply.error.unwrap().message,
+                "fastloop_provider_unconfigured"
+            );
+            assert_eq!(seen.lock().await.len(), before);
+        }
+        write_fastloop_provider(
+            &root,
+            &endpoint,
+            None,
+            Some("loom"),
+            "ghost-model",
+            &["loom-model"],
+        );
+        let before = seen.lock().await.len();
+        let request = make_request();
+        let reply = response_for_request(&core, &request, Instant::now()).await;
+        assert_eq!(reply.error.unwrap().message, "fastloop_model_unconfigured");
+        assert_eq!(seen.lock().await.len(), before);
+        for api in ["anthropic-messages", "openai-responses", "google-vertex"] {
+            write_fastloop_provider(
+                &root,
+                &endpoint,
+                Some(api),
+                Some("loom"),
+                "fixture-model",
+                &["fixture-model"],
+            );
+            let before = seen.lock().await.len();
+            let request = make_request();
+            let reply = response_for_request(&core, &request, Instant::now()).await;
+            assert_eq!(
+                reply.error.unwrap().message,
+                "fastloop_protocol_unsupported",
+                "{api}"
+            );
+            assert_eq!(seen.lock().await.len(), before);
+        }
+        write_fastloop_provider(
+            &root,
+            &endpoint,
+            Some("openai-completions"),
+            Some("loom"),
+            "fixture-model",
+            &["fixture-model"],
+        );
+        let request = make_request();
+        let reply = response_for_request(&core, &request, Instant::now()).await;
+        assert_eq!(reply.result.unwrap()["text"], "answer:orchard");
+        server.abort();
+        drop(core);
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[tokio::test]
+    async fn muse_fastloop_isolated_concurrent_questions_do_not_cross_talk() {
+        use loom_core::draft_client::DraftClient;
+        let (core, root, _endpoint, seen, server, mut output_rx, _gate) = fastloop_fixture().await;
+        let tid = ThreadId::new().to_string();
+        loom_core::muse_fastloop::thread_inbox(&tid).push(
+            loom_core::muse_fastloop::IncomingUserMessage {
+                text: "queued inbox orchard".into(),
+            },
+        );
+        let make = |question: &str| Request {
+            client: DraftClient::default(),
+            is_owner: false,
+            id: json!(1),
+            method: "chat.muse.fastloop".into(),
+            params: json!({"threadId": tid, "question": question, "effort": "off", "isolate": true}),
+        };
+        let alpha = make("alpha");
+        let beta = make("beta");
+        let (first, second) = tokio::join!(
+            response_for_request(&core, &alpha, Instant::now()),
+            response_for_request(&core, &beta, Instant::now()),
+        );
+        assert_eq!(
+            first.result.unwrap(),
+            json!({"threadId": tid, "text": "answer:alpha", "isolated": true})
+        );
+        assert_eq!(
+            second.result.unwrap(),
+            json!({"threadId": tid, "text": "answer:beta", "isolated": true})
+        );
+        assert!(output_rx.try_recv().is_err());
+        let queued = loom_core::muse_fastloop::thread_inbox(&tid).drain_inbox();
+        assert_eq!(queued.len(), 1);
+        assert_eq!(queued[0].text, "queued inbox orchard");
+        let requests = seen.lock().await;
+        assert_eq!(requests.len(), 2);
+        for request in requests.iter() {
+            let messages = request["messages"].as_array().unwrap();
+            assert_eq!(messages.len(), 2);
+            let question = messages[1]["content"].as_str().unwrap();
+            assert!(question == "alpha" || question == "beta");
+            assert!(!request.to_string().contains("queued inbox"));
+        }
+        drop(requests);
+        server.abort();
+        drop(core);
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[tokio::test]
+    async fn muse_fastloop_default_model_and_http_path_stay_with_each_data_directory() {
+        use loom_core::draft_client::DraftClient;
+        let (core_a, root_a, endpoint_a, seen_a, server_a, _out_a, _gate_a) =
+            fastloop_fixture().await;
+        let (core_b, root_b, endpoint_b, seen_b, server_b, _out_b, _gate_b) =
+            fastloop_fixture().await;
+        write_fastloop_provider(
+            &root_a,
+            &format!("{endpoint_a}/"),
+            None,
+            Some("loom"),
+            "model-a",
+            &["model-a"],
+        );
+        write_fastloop_provider(
+            &root_b,
+            &format!("{endpoint_b}/tenant-b/v1"),
+            None,
+            Some("loom"),
+            "model-b",
+            &["model-b"],
+        );
+        let ask = |thread: &str| Request {
+            client: DraftClient::default(),
+            is_owner: false,
+            id: json!(1),
+            method: "chat.muse.fastloop".into(),
+            params: json!({"threadId": thread, "question": "who", "effort": "off", "isolate": true}),
+        };
+        let (tid_a, tid_b) = (ThreadId::new().to_string(), ThreadId::new().to_string());
+        let reply = response_for_request(&core_a, &ask(&tid_a), Instant::now()).await;
+        assert_eq!(
+            reply.result.unwrap(),
+            json!({"threadId": tid_a, "text": "answer:who", "isolated": true})
+        );
+        {
+            let requests = seen_a.lock().await;
+            assert_eq!(requests.len(), 1);
+            assert_eq!(requests[0]["model"], "model-a");
+            assert_eq!(
+                requests[0]["_http"],
+                json!({"method": "POST", "path": "/v1/chat/completions"})
+            );
+        }
+        assert!(
+            seen_b.lock().await.is_empty(),
+            "A must only reach A's receiver"
+        );
+        let reply = response_for_request(&core_b, &ask(&tid_b), Instant::now()).await;
+        assert_eq!(reply.result.unwrap()["text"], "answer:who");
+        {
+            let requests = seen_b.lock().await;
+            assert_eq!(requests.len(), 1);
+            assert_eq!(requests[0]["model"], "model-b");
+            assert_eq!(
+                requests[0]["_http"],
+                json!({"method": "POST", "path": "/v1/tenant-b/v1/chat/completions"})
+            );
+        }
+        std::fs::remove_file(root_a.join("core-data/runtime-home/pi/settings.json")).unwrap();
+        let reply = response_for_request(&core_a, &ask(&tid_a), Instant::now()).await;
+        assert!(
+            reply.error.is_some(),
+            "deleted A configuration must fail closed"
+        );
+        assert_eq!(seen_a.lock().await.len(), 1);
+        assert_eq!(seen_b.lock().await.len(), 1, "A's failure must not reach B");
+        let reply = response_for_request(&core_b, &ask(&tid_b), Instant::now()).await;
+        assert_eq!(reply.result.unwrap()["text"], "answer:who");
+        assert_eq!(seen_b.lock().await.len(), 2);
+        server_a.abort();
+        server_b.abort();
+        drop((core_a, core_b));
+        std::fs::remove_dir_all(root_a).ok();
+        std::fs::remove_dir_all(root_b).ok();
+    }
+
+    #[tokio::test]
+    async fn muse_fastloop_blocked_background_stream_does_not_gate_isolated_foreground() {
+        use loom_core::draft_client::DraftClient;
+        let (core, root, _endpoint, seen, server, mut output_rx, gate) = fastloop_fixture().await;
+        let tid = ThreadId::new().to_string();
+        let background_core = core.clone();
+        let background_tid = tid.clone();
+        let background = tokio::spawn(async move {
+            let request = Request {
+                client: DraftClient::default(),
+                is_owner: false,
+                id: json!(1),
+                method: "chat.muse.fastloop".into(),
+                params: json!({"threadId": background_tid, "text": "blocked-background", "effort": "off"}),
+            };
+            response_for_request(&background_core, &request, Instant::now()).await
+        });
+        tokio::time::timeout(Duration::from_secs(5), gate.entered.notified())
+            .await
+            .expect("background fast ask must reach the blocked provider stream");
+        assert!(
+            !background.is_finished(),
+            "the provider latch holds the background ask open"
+        );
+        let foreground = Request {
+            client: DraftClient::default(),
+            is_owner: false,
+            id: json!(2),
+            method: "chat.muse.fastloop".into(),
+            params: json!({"threadId": tid, "question": "alpha", "effort": "off", "isolate": true}),
+        };
+        let reply = tokio::time::timeout(
+            Duration::from_secs(5),
+            response_for_request(&core, &foreground, Instant::now()),
+        )
+        .await
+        .expect("foreground ask must not wait for the blocked background stream");
+        assert_eq!(
+            reply.result.unwrap(),
+            json!({"threadId": tid, "text": "answer:alpha", "isolated": true})
+        );
+        assert!(
+            !background.is_finished(),
+            "background must stay unfinished until the latch opens"
+        );
+        assert!(output_rx.try_recv().is_err());
+        gate.release.notify_one();
+        let background = tokio::time::timeout(Duration::from_secs(5), background)
+            .await
+            .expect("released background ask must finish")
+            .unwrap();
+        let result = background.result.unwrap();
+        assert_eq!(result["text"], "answer:blocked-background");
+        assert_eq!(result.as_object().unwrap().len(), 4);
+        let requests = seen.lock().await;
+        assert_eq!(requests.len(), 2);
+        let foreground_wire = requests
+            .iter()
+            .find(|r| r["messages"][1]["content"] == "alpha")
+            .unwrap();
+        assert_eq!(foreground_wire["messages"].as_array().unwrap().len(), 2);
+        drop(requests);
+        server.abort();
+        drop(core);
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn muse_fastloop_requests_stay_outside_the_main_queue() {
+        assert!(request_runs_outside_main_queue("chat.muse.fastloop"));
+        assert!(request_runs_outside_main_queue("chat.muse.inbox"));
     }
 
     /// The `runtime.status.get` payload must carry the same four canonical ids

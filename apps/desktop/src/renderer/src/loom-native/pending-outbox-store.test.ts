@@ -2,7 +2,10 @@ import { beforeEach,expect,it,vi } from 'vitest'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { deleteOutbox,enqueueOutbox,readOutbox,updateOutbox,type PendingRecord } from './pending-outbox-store'
-import { checkOutboxDelivery,PendingInboxList } from './PendingInbox'
+import { applyOutboxCheck,checkOutboxDelivery,PendingInboxList } from './PendingInbox'
+import { emptyComposer, transitionComposer } from './LoomApp'
+import { settleOutboxAttempt } from './service'
+import type { StoredCommandResult } from '@contracts'
 it('checks delivery by replaying the exact saved send identity and params',async()=>{
  const record=row()
  const command={status:'accepted'}
@@ -72,6 +75,37 @@ it('rejects malformed or attachment-bearing ledgers as a whole',()=>{
 })
 it('reports storage failures without pretending success',()=>{
  expect(()=>enqueueOutbox(row(),{...storage,setItem:()=>{throw new Error('blocked')}})).toThrow('blocked')
+})
+it('settles exact command locks and consumes only that failed original by commandId',()=>{
+ const recovery=new Map<string,unknown>([[`loom-native-send:t`,{commandId:'c',fingerprint:'f'}]])
+ const client={request:vi.fn(),editingRecovery:{get:(k:string)=>recovery.get(k),set:(k:string,v:unknown)=>recovery.set(k,v)}} as unknown as import('../camp-client').ThreadClient
+ vi.stubGlobal('window',{localStorage:storage})
+ try{
+  const pendingRow={...row(),state:'unconfirmed' as const}
+  enqueueOutbox(pendingRow,storage)
+  expect(applyOutboxCheck(client,pendingRow,{status:'accepted'} as StoredCommandResult)).toBe('accepted')
+  expect(recovery.get('loom-native-send:t')).toBeNull()
+  expect(readOutbox('t',storage)[0]?.state).toBe('accepted')
+  recovery.set('loom-native-send:t',{commandId:'other',fingerprint:'f'})
+  settleOutboxAttempt(client,'t','c')
+  expect(recovery.get('loom-native-send:t')).toMatchObject({commandId:'other'})
+  const rejected={...pendingRow,id:'c2',commandId:'c2',fingerprint:'f2',params:{...pendingRow.params,commandId:'c2'}}
+  recovery.set('loom-native-send:t',{commandId:'c2',fingerprint:'f2'})
+  enqueueOutbox(rejected,storage)
+  expect(applyOutboxCheck(client,rejected,{status:'rejected'} as StoredCommandResult)).toBe('rejected')
+  expect(readOutbox('t',storage)[0]?.state).toBe('rejected')
+  expect(recovery.get('loom-native-send:t')).toBeNull()
+ } finally { vi.unstubAllGlobals() }
+ const first={text:'同文',files:[],commandId:'c'}
+ const second={text:'同文',files:[],commandId:'other'}
+ let state=transitionComposer(emptyComposer(),{type:'edit',key:'t',patch:{text:'新稿'}})
+ state=transitionComposer(state,{type:'fail',key:'t',failure:{message:'x',diagnostic:null},recovery:first})
+ state=transitionComposer(state,{type:'fail',key:'t',failure:{message:'x',diagnostic:null},recovery:second})
+ state=transitionComposer(state,{type:'fail',key:'isolated',failure:{message:'x',diagnostic:null},recovery:first})
+ state=transitionComposer(state,{type:'consume-command',threadId:'t',commandId:'c'})
+ expect(state.errors.get('isolated')?.recovery).toBe(first)
+ expect(state.drafts.get('t')?.text).toBe('新稿')
+ expect(state.errors.get('t')?.recoveries?.map(item=>item.commandId)).toEqual(['other'])
 })
 it('renders plain-language states, explicit actions and a collapsed completed list',()=>{
  const rows=(['pending','sending','unconfirmed','rejected','accepted'] as const).map(state=>({...row(),id:state,state}))

@@ -1,0 +1,290 @@
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import * as Dialog from '@radix-ui/react-dialog'
+import { useUiText } from '../interface-language'
+import { Avatar } from './Avatar'
+import { FormMessage } from './Controls'
+import { QuickCapture } from './QuickCapture'
+import { Icon } from './icons'
+import {
+  cycleQuickAskAgent,
+  defaultQuickAskAgentId,
+  quickAskAgents,
+  readQuickAskDraft,
+  type QuickAskDrafts
+} from './quick-ask'
+import type { AgentProfile } from './types'
+
+export type QuickAskProps = {
+  open: boolean
+  theme?: 'day' | 'night'
+  agents: readonly AgentProfile[]
+  initialAgentId?: string | null
+  drafts: QuickAskDrafts
+  onDraft(agentId: string, text: string): void
+  onClose(): void
+  onSubmit(input: { agentId: string; text: string; files?: File[] }): void
+  busy?: boolean
+  error?: string | null
+  /** Changes when the connection/account changes; confirmed captures are cleared. */
+  connection?: unknown
+  /** Opener captured before the modal mounts; Esc/close returns focus here. */
+  returnFocus?: HTMLElement | null
+  /** Opt-in system shortcut state; omitted when the desktop bridge is unavailable. */
+  systemShortcut?: {
+    enabled: boolean
+    busy?: boolean
+    refusal?: 'conflict' | 'rejected' | null
+    onSetEnabled(enabled: boolean): void
+  }
+  /** Independent opt-in floating entry; omitted on Web and unsupported hosts. */
+  floatingEntry?: {
+    enabled: boolean
+    busy?: boolean
+    refusal?: 'rejected' | null
+    onSetEnabled(enabled: boolean): void
+  }
+}
+
+/** Lightweight in-app quick ask. It only creates a new thread and fills its
+ * draft through the caller's existing composer state; it never sends directly
+ * and never touches the currently selected thread's draft or attachments.
+ * Interaction reference: rokbot `packages/web-ui/src/components/workspace/SpotlightShell.tsx`
+ * (MIT, see LICENSES.md); LOOM keeps its own dialog, state and handoff contract. */
+export function QuickAsk({
+  open,
+  theme = 'day',
+  agents,
+  initialAgentId = null,
+  drafts,
+  onDraft,
+  onClose,
+  onSubmit,
+  busy = false,
+  error = null,
+  connection,
+  returnFocus = null,
+  systemShortcut,
+  floatingEntry
+}: QuickAskProps) {
+  const t = useUiText()
+  const available = useMemo(() => quickAskAgents(agents), [agents])
+  const [selectedId, setSelectedId] = useState('')
+  const [pickerOpen, setPickerOpen] = useState(false)
+  const [capture, setCapture] = useState<{ agentId: string; scopeGeneration: number; file: File } | null>(null)
+  const dialogRef = useRef<HTMLDivElement>(null)
+  const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const triggerRef = useRef<HTMLButtonElement>(null)
+  const openerRef = useRef<HTMLElement | null>(null)
+  const composingRef = useRef(false)
+  // Monotonic connection generation: A -> B -> A still invalidates captures from the first A,
+  // even when the connection object identity returns to the earlier value.
+  const connectionValueRef = useRef(connection)
+  const scopeGenerationRef = useRef(0)
+  if (!Object.is(connectionValueRef.current, connection)) {
+    connectionValueRef.current = connection
+    scopeGenerationRef.current += 1
+  }
+  const scopeGeneration = scopeGenerationRef.current
+
+  const fallbackId = defaultQuickAskAgentId(available, initialAgentId)
+  const activeId = available.some(agent => agent.agentId === selectedId) ? selectedId : fallbackId
+  const selected = available.find(agent => agent.agentId === activeId) ?? null
+  const draft = readQuickAskDraft(drafts, activeId)
+  const confirmedFile = capture && open && capture.agentId === activeId && capture.scopeGeneration === scopeGeneration ? capture.file : null
+
+  useEffect(() => {
+    if (!open) return
+    setSelectedId(current => available.some(agent => agent.agentId === current) ? current : fallbackId)
+  }, [open, available, fallbackId])
+
+  useEffect(() => {
+    if (!open) {
+      setPickerOpen(false)
+      composingRef.current = false
+    }
+  }, [open])
+
+  useEffect(() => {
+    setCapture(null)
+    if (!open) setSelectedId('')
+  }, [activeId, open, scopeGeneration])
+
+  const handleOpenAutoFocus = (event: Event) => {
+    const active = document.activeElement
+    if (active instanceof HTMLElement && active !== document.body && !active.closest('[data-testid="quick-ask-dialog"]')) openerRef.current = active
+    if (textareaRef.current && !textareaRef.current.disabled) {
+      event.preventDefault()
+      textareaRef.current.focus()
+    }
+  }
+
+  const handleCloseAutoFocus = (event: Event) => {
+    const target = returnFocus && returnFocus.isConnected ? returnFocus : openerRef.current
+    if (target && target.isConnected) {
+      event.preventDefault()
+      target.focus({ preventScroll: true })
+    }
+  }
+
+  const handleOpenChange = (next: boolean) => {
+    if (!next) onClose()
+  }
+
+  const handleEscapeKeyDown = (event: KeyboardEvent) => {
+    const reviewClose = dialogRef.current?.querySelector<HTMLButtonElement>(
+      '[data-testid="quick-capture-review-dialog"] [data-testid="quick-capture-review-close"]'
+    )
+    // Radix runs on document capture. Don't let QuickCapture also handle this key on bubble.
+    if (reviewClose) event.stopPropagation()
+    if (event.defaultPrevented || event.repeat || composingRef.current || event.isComposing || event.keyCode === 229) {
+      event.preventDefault()
+      return
+    }
+    if (reviewClose) {
+      event.preventDefault()
+      const reviewTrigger = dialogRef.current?.querySelector<HTMLButtonElement>(
+        '[data-testid="quick-capture-open-review"][aria-pressed="true"], [data-testid="quick-capture-open-previous"][aria-pressed="true"]'
+      )
+      reviewClose.click()
+      reviewTrigger?.focus({ preventScroll: true })
+      return
+    }
+    if (!pickerOpen) return
+    event.preventDefault()
+    setPickerOpen(false)
+    triggerRef.current?.focus()
+  }
+
+  const chooseAgent = (agentId: string) => {
+    if (busy) return
+    setPickerOpen(false)
+    if (agentId !== activeId) {
+      setCapture(null)
+      setSelectedId(agentId)
+    }
+    textareaRef.current?.focus()
+  }
+
+  const submit = () => {
+    if (busy || !selected || (!draft.trim() && !confirmedFile)) return
+    setPickerOpen(false)
+    onSubmit({ agentId: selected.agentId, text: draft, ...(confirmedFile ? { files: [confirmedFile] } : {}) })
+  }
+
+  const onTextareaKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
+    if (composingRef.current || event.nativeEvent.isComposing || event.keyCode === 229) return
+    if (event.defaultPrevented) return
+    if (event.key === 'Tab' && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+      // Forward Tab cycles assistants only while the question input is focused.
+      // Shift+Tab is left to the browser so keyboard users can leave the input
+      // for the close/action controls; with one assistant Tab is also normal.
+      if (available.length > 1 && !busy) {
+        event.preventDefault()
+        const nextId = cycleQuickAskAgent(available, activeId, 1)
+        if (nextId && nextId !== activeId) { setCapture(null); setSelectedId(nextId) }
+      }
+      return
+    }
+    if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey) {
+      event.preventDefault()
+      submit()
+    }
+  }
+
+  return <Dialog.Root open={open} onOpenChange={handleOpenChange}>
+    <Dialog.Portal>
+      <div className="ln-portal" data-theme={theme}>
+        <Dialog.Overlay className="ln-modal-backdrop ln-nested-backdrop"/>
+        <Dialog.Content ref={dialogRef} className="ln-dialog ln-search-dialog" data-slot="dialog" data-testid="quick-ask-dialog"
+          aria-describedby={undefined} aria-busy={busy}
+          onOpenAutoFocus={handleOpenAutoFocus} onCloseAutoFocus={handleCloseAutoFocus}
+          onEscapeKeyDown={handleEscapeKeyDown}>
+          <header>
+            <Dialog.Title>{t('快问')}</Dialog.Title>
+            <button type="button" className="ln-icon-button" data-testid="quick-ask-close" aria-label={t('关闭（Esc）')} title={t('关闭（Esc）')} onClick={onClose}>
+              <Icon name="close"/>
+            </button>
+          </header>
+          <div className="ln-computer-target">
+            <button ref={triggerRef} type="button" className="ln-choice" data-testid="quick-ask-agent-select"
+              aria-haspopup="listbox" aria-expanded={pickerOpen} aria-label={t('选择助手')}
+              disabled={busy || !available.length} onClick={() => setPickerOpen(value => !value)}>
+              {selected && <Avatar agent={selected} size={24}/>}
+              <span>{selected ? selected.displayName : t('选择助手')}</span>
+              <Icon name="down" size={13}/>
+            </button>
+            <span className="ln-computer-target-hint">{selected?.teamRole || t('助手')}</span>
+          </div>
+          {pickerOpen && <div role="listbox" data-testid="quick-ask-picker" aria-label={t('助手')} className="ln-global-search-results">
+            {available.length === 0
+              ? <div className="ln-search-empty"><Icon name="search" size={28}/><p>{t('还没有可选的助手')}</p></div>
+              : available.map(agent => <button key={agent.agentId} type="button" role="option" disabled={busy}
+                aria-selected={agent.agentId === activeId} className="ln-global-search-hit"
+                onMouseDown={event => event.preventDefault()} onClick={() => chooseAgent(agent.agentId)}>
+                <Avatar agent={agent} size={32}/>
+                <span><strong>{agent.displayName}</strong>{agent.teamRole && <small>{agent.teamRole}</small>}</span>
+                {agent.agentId === activeId && <Icon name="check" size={14}/>}
+              </button>)}
+          </div>}
+          <label className="ln-field">
+            <span>{t('问题')}</span>
+            <textarea ref={textareaRef} value={draft} rows={4} disabled={busy || !selected}
+              placeholder={t('写下要交给助手的问题…')}
+              onChange={event => { if (activeId) onDraft(activeId, event.target.value) }}
+              onKeyDown={onTextareaKeyDown}
+              onCompositionStart={() => { composingRef.current = true }}
+              onCompositionEnd={() => { composingRef.current = false }}/>
+          </label>
+          <QuickCapture key={`${activeId}:${scopeGeneration}`} scope={connection} disabled={!open || busy || !selected} file={confirmedFile}
+            onFile={file => { setCapture(current => {
+              if (file && open && !busy && activeId) {
+                return { agentId: activeId, scopeGeneration, file }
+              }
+              // A late clear from an older connection/assistant scope must not erase a newer file.
+              return current && current.agentId === activeId && current.scopeGeneration === scopeGeneration ? null : current
+            }) }}/>
+          <p className="ln-computer-target-hint">{t('Tab 切助手，Shift+Tab 离开输入框，Esc 收起。')}</p>
+          <p className="ln-computer-target-hint">{t('会新开独立对话并填入草稿，原对话、草稿和附件不受影响；不会自动发送消息或消耗模型额度。')}</p>
+          {systemShortcut && <div className="ln-computer-target">
+            <button type="button" className="ln-action" data-testid="quick-ask-system-shortcut"
+              aria-pressed={systemShortcut.enabled} disabled={Boolean(systemShortcut.busy)}
+              onClick={() => systemShortcut.onSetEnabled(!systemShortcut.enabled)}>
+              {systemShortcut.enabled ? t('关闭系统级快捷键') : t('开启系统级快捷键')}
+            </button>
+            <span className="ln-computer-target-hint">
+              {systemShortcut.refusal === 'conflict'
+                ? t('该快捷键已被占用，应用内 Ctrl/Cmd+Shift+K 仍可使用。')
+                : systemShortcut.refusal === 'rejected'
+                  ? t('系统拒绝注册，应用内 Ctrl/Cmd+Shift+K 仍可使用。')
+                  : systemShortcut.enabled
+                    ? t('在其他应用中按 Ctrl/Cmd+Alt+Shift+J 唤起快问。')
+                    : t('默认关闭；开启后可在应用外唤起快问。')}
+            </span>
+          </div>}
+          {floatingEntry && <div className="ln-computer-target">
+            <button type="button" className="ln-action" data-testid="quick-ask-float-entry"
+              aria-pressed={floatingEntry.enabled} disabled={Boolean(floatingEntry.busy)}
+              onClick={() => floatingEntry.onSetEnabled(!floatingEntry.enabled)}>
+              {floatingEntry.enabled ? t('关闭悬浮入口') : t('开启悬浮入口')}
+            </button>
+            <span className="ln-computer-target-hint">
+              {floatingEntry.refusal === 'rejected'
+                ? t('悬浮入口设置未生效，请重试。')
+                : floatingEntry.enabled
+                  ? t('悬浮入口已开启，点击悬浮入口可唤起快问。')
+                  : t('默认关闭；开启后显示桌面悬浮入口，点击可唤起快问。')}
+            </span>
+          </div>}
+          {error && <FormMessage error>{error}</FormMessage>}
+          <div className="ln-form-actions">
+            <button type="button" className="ln-action" onClick={onClose}>{t('取消')}</button>
+            <button type="button" className="ln-action is-primary" data-testid="quick-ask-submit"
+              disabled={busy || !selected || (!draft.trim() && !confirmedFile)} onClick={submit}>
+              {busy ? t('正在新建…') : selected ? t('交给 {0}', selected.displayName) : t('交给某个助手')}
+            </button>
+          </div>
+        </Dialog.Content>
+      </div>
+    </Dialog.Portal>
+  </Dialog.Root>
+}

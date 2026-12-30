@@ -94,6 +94,16 @@ describe('run activity line (Mikka activityLine)', () => {
     expect(runActivitySummary(run({ status: 'failed' }))).toBe('工作了 39 分 17 秒 · 失败')
     expect(runActivitySummary(run({ status: 'cancelled' }))).toBe('工作了 39 分 17 秒 · 已停止')
   })
+  it('keeps a terminal run without endedAt at its status label instead of growing with now', () => {
+    const first = '2026-11-22T01:00:00.000Z'
+    const later = '2026-11-22T03:00:00.000Z'
+    expect(runActivitySummary(run({ status: 'succeeded', endedAt: null }), first)).toBe('运行完成')
+    expect(runActivitySummary(run({ status: 'failed', endedAt: null }), first)).toBe('运行失败')
+    expect(runActivitySummary(run({ status: 'cancelled', endedAt: null }), first)).toBe('已停止')
+    expect(runActivitySummary(run({ status: 'failed', endedAt: null }), later)).toBe('运行失败')
+    const startedAtLater = runActivitySummary(run({ status: 'succeeded', endedAt: null, startedAt: later, createdAt: later }), first)
+    expect(startedAtLater).toBe('运行完成')
+  })
   it('reports the line on screen instead of only in the activity dialog', () => {
     const html = renderToStaticMarkup(createElement(RunActivityLine, { run: run({ status: 'failed' }) }))
     expect(html).toContain('ln-run-activity')
@@ -130,6 +140,35 @@ describe('running row (Mikka agent-activity working row)', () => {
     const stopped = conversation({ snapshot: { agentRuns: [run({ status: 'cancelled' })] } })
     expect(stopped).not.toContain('aria-label="停止本次运行"')
     expect(stopped).toContain('>Nova</span><span>已停止</span>')
+  })
+  it('summarizes multiple assistants with the real blocker first', () => {
+    const html = conversation({
+      agents: [profile(), profile({ agentId: 'b', displayName: 'Iris' })],
+      snapshot: {
+        agentRuns: [
+          run({ id: 'r1', agentId: 'a', status: 'running', endedAt: null }),
+          run({ id: 'r2', agentId: 'b', status: 'waiting', waitReason: 'approval', endedAt: null })
+        ],
+        approvals: [approval({ id: 'ap1', actionId: 'ac1', agentRunId: 'r2', agentId: 'b' })]
+      },
+      onStopRun: () => {}
+    })
+    expect(html).toContain('2 位助手 · 1 项等待审批')
+    expect(html).not.toContain('1 项正在处理')
+    expect(html).not.toContain('data-testid="stop-current-run"')
+  })
+  it('keeps a stopping run labeled as stopping while withholding stop for approval', () => {
+    const html = conversation({
+      snapshot: {
+        agentRuns: [run({ status: 'waiting', waitReason: 'approval', endedAt: null, cancelRequestedAt: '2026-11-22T00:01:00.000Z' })],
+        approvals: [approval()]
+      },
+      onStopRun: () => {}
+    })
+    expect(html).toContain('Nova · 正在停止…')
+    expect(html).toContain('data-state="stopping"')
+    expect(html).not.toContain('Nova · 等待审批')
+    expect(html).not.toContain('data-testid="stop-current-run"')
   })
   it('inserts terminal run events into the timed flow as clickable grey lines', () => {
     const first = snapshot().messages[0]
@@ -283,7 +322,9 @@ describe('approval request (Mikka approval-card)', () => {
       agentRuns: [run({ status: 'waiting', waitReason: 'approval', endedAt: null })],
       approvals: [approval()]
     } })
-    expect(html).toContain('Nova · 等你回答')
+    expect(html).toContain('Nova · 等待审批')
+    expect(html).not.toContain('Nova · 等你回答')
+    expect(html).not.toContain('data-testid="stop-current-run"')
     expect(html).not.toContain('ln-run-failure')
     expect(html).toContain('ln-approval-request')
     expect(html).toContain('data-state="pending"')

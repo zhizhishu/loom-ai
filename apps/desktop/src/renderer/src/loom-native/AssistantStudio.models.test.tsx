@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { AgentProfile, MemberRuntimeConfiguration, ModelDescriptor } from '@contracts'
 import type { BusinessEnvironment } from '../business-environment'
 import { AssistantStudio } from './AssistantStudio'
+import { explicitModelSelection } from './ComposerModelPicker'
 
 vi.mock('../MemberAvatar', () => ({ MemberAvatar: () => null }))
 vi.mock('./Controls', async original => ({
@@ -98,6 +99,51 @@ describe('Assistant Studio model routes', () => {
         command: expect.objectContaining({ agentId: 'legacy', model: { mode: 'explicit', modelId: rows[4].id, options: { effort: 'high' } } })
       })])
 
+    } finally {
+      await act(async () => root.unmount())
+      host.remove()
+    }
+  })
+
+  it('filters Pi thinking levels, keeps hidden saved values, and omits hidden defaults for new selection', async () => {
+    const piModel: ModelDescriptor = {
+      id: 'pi://model?provider=loom&id=deepseek-v4.1-flash', displayName: 'deepseek-v4.1-flash', isDefault: false, hidden: false, deprecated: false,
+      runtimeMetadata: { piThinkingLevels: ['off', 'low', 'high', 'max'] },
+      options: [{ key: 'thinking_level', label: '思考强度', valueType: 'enum', scope: 'session', defaultValue: 'medium',
+        values: ['off', 'minimal', 'low', 'medium', 'high', 'max'].map(value => ({ value, label: value })) }]
+    }
+    const config: MemberRuntimeConfiguration = {
+      adapterKind: 'pi', model: { mode: 'explicit', modelId: piModel.id, options: { thinking_level: 'medium' } },
+      permissions: { adapterKind: 'pi', schemaVersion: 1, values: {} }, piPurge: { mode: 'off', persona: '' }
+    }
+    const agent: AgentProfile = {
+      agentId: 'pi', displayName: 'Pi', avatarRef: null, accent: null, teamRole: '',
+      professionalResponsibilities: '', personalityTraits: [], workingPrinciples: '', growthTopic: '',
+      defaultCapabilities: [], presence: 'present', runtimeReadiness: { status: 'ready', blockers: [] },
+      memberOrder: 0, version: 1, createdAt: '', updatedAt: '', removedAt: null, runtimeConfiguration: config
+    }
+    const request = vi.fn(async (method: string) => {
+      if (method === 'runtime.installations.list') return [{ adapterKind: 'pi', installationClass: 'managed_default', authScope: 'default', enabled: true,
+        pathState: 'valid', memberRuntimeDefaults: config, snapshot: { models: [piModel], permissionOptions: [], permissionSchemaVersion: 1 } }]
+      if (method === 'members.executionTarget.get') return { memberId: 'pi', revision: 1, selection: null, availableWorkspaces: [], runtimeDescriptors: [] }
+      throw new Error('Unexpected RPC: ' + method)
+    })
+    const host = document.createElement('div')
+    document.body.append(host)
+    const root = createRoot(host)
+    try {
+      await act(async () => root.render(<AssistantStudio open agents={[agent]} initialAgentId="pi"
+        environment={{ client: { request } } as unknown as BusinessEnvironment} onClose={() => {}} onRefresh={async () => {}}/>))
+      await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="assistant-tab-runtime"]')!.click())
+      const thinking = host.querySelector<HTMLButtonElement>('[aria-label="思考强度"]')!
+      expect(thinking.textContent).toContain('中')
+      await act(async () => thinking.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'Enter' })))
+      const radios = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')]
+      expect(radios.map(radio => radio.textContent)).toEqual(['中 · 已保存', '关', '低', '高', '最高'])
+      expect(radios[0].getAttribute('aria-disabled')).toBe('true')
+      // Hidden default is not copied into a newly selected model's options; non-Pi defaults stay.
+      expect(explicitModelSelection(piModel, 'pi').options).toEqual({})
+      expect(explicitModelSelection({ ...piModel, options: [{ key: 'effort', label: 'Effort', valueType: 'enum', scope: 'run', defaultValue: 'low', values: [{ value: 'low', label: 'Low' }] }] }, 'claude-code-cli').options).toEqual({ effort: 'low' })
     } finally {
       await act(async () => root.unmount())
       host.remove()
