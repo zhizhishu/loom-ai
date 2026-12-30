@@ -272,6 +272,22 @@ export function moveCardsById(cards: readonly CanvasCard[], ids: ReadonlySet<str
   return cards.map(card => ids.has(card.id) ? { ...card, x: card.x + dx, y: card.y + dy } : card)
 }
 
+/** A group moves its original contents by the same delta. Never save out-of-range coordinates. */
+export function repositionCanvasCard(cards: readonly CanvasCard[], id: string, next: CanvasRect): CanvasCard[] | null {
+  const primary = cards.find(row => row.id === id)
+  if (!primary || !finiteInRange(next.x, -CANVAS_MAX_COORD, CANVAS_MAX_COORD)
+    || !finiteInRange(next.y, -CANVAS_MAX_COORD, CANVAS_MAX_COORD)
+    || !finiteInRange(next.width, Math.min(primary.width, CANVAS_MIN_CARD_WIDTH), CANVAS_MAX_CARD_SIZE)
+    || !finiteInRange(next.height, Math.min(primary.height, CANVAS_MIN_CARD_HEIGHT), CANVAS_MAX_CARD_SIZE)) return null
+  const moving = primary.kind === 'group' ? [primary, ...cardsInsideGroup(primary, cards)] : [primary]
+  const dx = next.x - primary.x, dy = next.y - primary.y
+  if (moving.some(card => !finiteInRange(card.x + dx, -CANVAS_MAX_COORD, CANVAS_MAX_COORD)
+    || !finiteInRange(card.y + dy, -CANVAS_MAX_COORD, CANVAS_MAX_COORD))) return null
+  const result = moveCardsById(cards, new Set(moving.map(row => row.id)), dx, dy)
+  result[cards.indexOf(primary)] = { ...primary, x: next.x, y: next.y, width: next.width, height: next.height }
+  return result
+}
+
 export function nearestSide(rect: CanvasRect, point: CanvasPoint): CanvasSide {
   const candidates: Array<{ side: CanvasSide; point: CanvasPoint }> = CANVAS_SIDES.map(side => ({ side, point: anchorPoint(rect, side) }))
   let best = candidates[0]

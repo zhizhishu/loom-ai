@@ -21,6 +21,7 @@ import { useInterfaceLanguage, useUiText } from '../interface-language'
 import { ConfirmDialog, FormMessage, SurfaceDialog } from './Controls'
 import { Icon } from './icons'
 import { canvasImageData, generateCanvasImage } from './canvas-image-gen'
+import { canvasNudgeDelta } from './canvas-nudge'
 import './infinite-canvas.css'
 import {
   CANVAS_AI_MODEL_CHOICES,
@@ -32,6 +33,8 @@ import {
   CANVAS_MAX_BOARDS,
   CANVAS_MAX_BOARD_NAME,
   CANVAS_MAX_CARDS,
+  CANVAS_MAX_CARD_SIZE,
+  CANVAS_MAX_COORD,
   CANVAS_MAX_CARD_TEXT,
   CANVAS_MAX_CARD_TITLE,
   CANVAS_MAX_IMAGE_PROMPT,
@@ -68,6 +71,8 @@ import {
   panViewport,
   parseCanvasDocument,
   patchCanvasCard,
+  rectCenter,
+  repositionCanvasCard,
   readCanvasAiConfig,
   readCanvasDocument,
   renderCanvasBoardPng,
@@ -288,7 +293,10 @@ export function InfiniteCanvasWorkspace({ environment, theme }: InfiniteCanvasWo
   const [teachingSelection, setTeachingSelection] = useState<string[]>([])
   const [referenceCard, setReferenceCard] = useState<CanvasImageCard | null>(null)
   const [previewCard, setPreviewCard] = useState<CanvasImageCard | null>(null)
-  const overlayOpen = renameOpen || deleteBoardOpen || aiOpen || teachingOpen || previewCard !== null
+  const [editingLayout, setEditingLayout] = useState<{ boardId: string; id: string } | null>(null)
+  const layoutCard = editingLayout?.boardId === board.id && board.cards.find(item => item.id === editingLayout.id)
+  useEffect(() => { if (editingLayout && !layoutCard) setEditingLayout(null) }, [editingLayout, layoutCard])
+  const overlayOpen = renameOpen || deleteBoardOpen || aiOpen || teachingOpen || previewCard !== null || !!layoutCard
   const overlayOpenRef = useRef(overlayOpen)
   overlayOpenRef.current = overlayOpen
 
@@ -1032,6 +1040,7 @@ export function InfiniteCanvasWorkspace({ environment, theme }: InfiniteCanvasWo
     if (target.closest('input, textarea, button, select, a, [data-no-drag]')) return
     event.stopPropagation()
     event.preventDefault()
+    event.currentTarget.focus({ preventScroll: true })
     setSelectedCardId(card.id)
     setSelectedArrowId(null)
     if (event.pointerType === 'touch') touchRef.current.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY })
@@ -1095,9 +1104,44 @@ export function InfiniteCanvasWorkspace({ environment, theme }: InfiniteCanvasWo
 
   // ─── Canvas keyboard & paste (scoped to this surface, never window-wide) ───
 
+  const openLayout = useCallback((id: string) => {
+    if (gestureRef.current || overlayOpenRef.current || !cardsRef.current.some(card => card.id === id)) return
+    setSpaceHeld(false)
+    setSelectedCardId(id); setSelectedArrowId(null)
+    setEditingLayout({ boardId: boardRef.current.id, id })
+  }, [])
+
   const onRootKeyDown = (event: ReactKeyboardEvent<HTMLElement>) => {
-    if (overlayOpenRef.current) return
+    if (overlayOpenRef.current || event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return
     if (isEditableTarget(event.target)) return
+    const target = event.target instanceof HTMLElement ? event.target : null
+    if (!target || !event.currentTarget.contains(target)) return
+    const focused = target.matches('.ln-canvas-card') ? target.dataset.cardId : undefined
+    const cardId = focused ?? (target === rootRef.current ? selectedCardId : null)
+    if (cardId && !gestureRef.current && !touchRef.current.pinch && !spaceHeld && tool === 'select') {
+      if (focused && event.code === 'Space' && !event.altKey && !event.ctrlKey && !event.metaKey) {
+        event.preventDefault()
+        setSelectedCardId(focused); setSelectedArrowId(null)
+        return
+      }
+      if (event.key === 'Enter' && !event.repeat && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        event.preventDefault()
+        openLayout(cardId)
+        return
+      }
+      const delta = canvasNudgeDelta(event)
+      if (delta) {
+        event.preventDefault()
+        setSelectedCardId(cardId); setSelectedArrowId(null)
+        updateActiveBoard(current => {
+          const item = current.cards.find(row => row.id === cardId)
+          if (!item) return current
+          const cards = repositionCanvasCard(current.cards, cardId, { ...item, x: item.x + delta.x, y: item.y + delta.y })
+          return cards ? { ...current, cards } : current
+        })
+        return
+      }
+    }
     if (event.code === 'Space') {
       if (isButtonTarget(event.target)) return
       event.preventDefault()
@@ -1105,7 +1149,8 @@ export function InfiniteCanvasWorkspace({ environment, theme }: InfiniteCanvasWo
       return
     }
     if (event.key === 'Delete' || event.key === 'Backspace') {
-      if (isButtonTarget(event.target)) return
+      // Tabbing to a different card must never delete the previous selection.
+      if (isButtonTarget(event.target) || gestureRef.current || (focused && focused !== selectedCardId) || event.repeat) return
       if (selectedArrowId) {
         event.preventDefault()
         deleteArrow(selectedArrowId)
@@ -1118,6 +1163,7 @@ export function InfiniteCanvasWorkspace({ environment, theme }: InfiniteCanvasWo
       return
     }
     if (event.key === 'Escape') {
+      if (focused) rootRef.current?.focus({ preventScroll: true })
       setSelectedCardId(null)
       setSelectedArrowId(null)
     }
@@ -1272,6 +1318,7 @@ export function InfiniteCanvasWorkspace({ environment, theme }: InfiniteCanvasWo
   const selectedArrowLabelPosition = selectedArrowGeometry ? worldToScreen(viewportRef.current, selectedArrowGeometry.label) : null
 
   const cardHandlers = useMemo(() => ({
+    onLayout: openLayout,
     onStartDrag: beginCardDrag,
     onStartResize: beginCardResize,
     onStartArrow: beginArrow,
@@ -1282,7 +1329,7 @@ export function InfiniteCanvasWorkspace({ environment, theme }: InfiniteCanvasWo
     onDownload: downloadCardImage,
     onRefine: refineImage,
     onFocus: focusImageCard
-  }), [beginArrow, beginCardDrag, beginCardResize, deleteCard, downloadCardImage, duplicateCard, focusImageCard, openPreview, refineImage, updateCard])
+  }), [beginArrow, beginCardDrag, beginCardResize, deleteCard, downloadCardImage, duplicateCard, focusImageCard, openLayout, openPreview, refineImage, updateCard])
 
   return (
     <section
@@ -1483,6 +1530,20 @@ export function InfiniteCanvasWorkspace({ environment, theme }: InfiniteCanvasWo
       <input ref={uploadInputRef} className="ln-canvas-hidden-input" type="file" accept="image/*" multiple onChange={onUploadChange} aria-hidden="true" tabIndex={-1} />
       <input ref={jsonInputRef} className="ln-canvas-hidden-input" type="file" accept="application/json,.json" onChange={onJsonChange} aria-hidden="true" tabIndex={-1} />
 
+      {layoutCard && <CardLayoutDialog key={layoutCard.id} theme={theme} board={board} card={layoutCard}
+        onClose={() => setEditingLayout(null)} onApply={(cards, arrow) => {
+          updateActiveBoard(current => current.id !== board.id || current.cards !== board.cards || current.arrows !== board.arrows
+            ? current : { ...current, cards, arrows: arrow ? [...current.arrows, arrow] : current.arrows })
+          const moved = cards.find(item => item.id === layoutCard.id)
+          if (moved) {
+            const size = surfaceSize(), point = worldToScreen(viewportRef.current, rectCenter(moved))
+            if (point.x < 0 || point.x > size.width || point.y < 0 || point.y > size.height) {
+              applyViewport(focusCardViewport(moved, size.width, size.height))
+            }
+          }
+          setEditingLayout(null)
+        }}/>}
+
       <ConfirmDialog
         open={deleteBoardOpen}
         theme={theme}
@@ -1569,7 +1630,62 @@ export function InfiniteCanvasWorkspace({ environment, theme }: InfiniteCanvasWo
 
 // ─── Card surface ───
 
+function CardLayoutDialog({ theme, board, card, onClose, onApply }: {
+  theme: InfiniteCanvasTheme; board: CanvasBoard; card: CanvasCard
+  onClose(): void; onApply(cards: CanvasCard[], arrow?: CanvasArrow): void
+}) {
+  const t = useUiText()
+  const [error, setError] = useState('')
+  const fields = [
+    ['x', t('横坐标'), -CANVAS_MAX_COORD, CANVAS_MAX_COORD], ['y', t('纵坐标'), -CANVAS_MAX_COORD, CANVAS_MAX_COORD],
+    ['width', t('卡片宽度'), Math.min(card.width, CANVAS_MIN_CARD_WIDTH), CANVAS_MAX_CARD_SIZE],
+    ['height', t('卡片高度'), Math.min(card.height, CANVAS_MIN_CARD_HEIGHT), CANVAS_MAX_CARD_SIZE]
+  ] as const
+  return <SurfaceDialog open theme={theme} title={t('调整卡片')} description={cardAriaLabel(t, card)}
+    className="ln-canvas-ai-dialog" onClose={onClose}>
+    <form className="ln-canvas-form" onSubmit={event => {
+      event.preventDefault()
+      const values = new FormData(event.currentTarget)
+      const number = (name: string) => Number(values.get(name) || Number.NaN)
+      const cards = repositionCanvasCard(board.cards, card.id, {
+        x: number('x'), y: number('y'), width: number('width'), height: number('height')
+      })
+      if (!cards) { setError(t('位置或尺寸超出画板范围')); return }
+      const to = values.get('target')
+      if (!to) { onApply(cards); return }
+      const from = cards.find(row => row.id === card.id)!
+      const target = cards.find(row => row.id === to && row.id !== card.id)
+      if (!target) { setError(t('请选择另一张卡片')); return }
+      if (board.arrows.length >= CANVAS_MAX_ARROWS) { setError(t('这个画板的箭头数量已达上限。')); return }
+      onApply(cards, { id: newCanvasId('arrow'), label: '',
+        from: { cardId: from.id, side: nearestSide(from, rectCenter(target)) },
+        to: { cardId: target.id, side: nearestSide(target, rectCenter(from)) } })
+    }}>
+      <div className="ln-canvas-coordinates">
+        {fields.map(([key, label, min, max]) => <label key={key} className="ln-canvas-field">
+          <span>{label}</span><input type="number" name={key} defaultValue={card[key]} min={min} max={max} step="any" required/>
+        </label>)}
+      </div>
+      {board.cards.length > 1 && <label className="ln-canvas-field">
+        <span>{t('添加连线到')}</span>
+        <select name="target" defaultValue="">
+          <option value="">{t('不添加连线')}</option>
+          {board.cards.map((item, index) => item.id !== card.id && <option key={item.id} value={item.id}>
+            {index + 1} · {cardAriaLabel(t, item)}
+          </option>)}
+        </select>
+      </label>}
+      {error && <FormMessage error>{error}</FormMessage>}
+      <footer className="ln-canvas-form-actions">
+        <button type="button" className="ln-canvas-quiet" onClick={onClose}>{t('取消')}</button>
+        <button type="submit" className="ln-canvas-primary">{t('保存')}</button>
+      </footer>
+    </form>
+  </SurfaceDialog>
+}
+
 interface CardViewProps {
+  onLayout(id: string): void
   card: CanvasCard
   selected: boolean
   arrowTarget: boolean
@@ -1597,6 +1713,8 @@ const CardView = memo(function CardView(props: CardViewProps) {
     <article
       className={`ln-canvas-card is-${card.kind}${selected ? ' is-selected' : ''}${arrowTarget ? ' is-arrow-target' : ''}`}
       data-card-id={card.id}
+      tabIndex={0}
+      aria-description={t('方向键移动，按住 Shift 加大步长，回车调整位置、大小或连线')}
       data-kind={card.kind}
       data-color={'color' in card ? card.color : undefined}
       style={style}
@@ -1675,6 +1793,7 @@ const CardView = memo(function CardView(props: CardViewProps) {
       )}
       {selected && (
         <div className="ln-canvas-card-actions">
+          <button type="button" aria-label={t('调整卡片')} title={t('调整卡片')} onClick={() => props.onLayout(card.id)}><Icon name="settings" size={14} /></button>
           <button type="button" aria-label={t('复制卡片')} title={t('复制卡片')} onClick={() => props.onCopy(card.id)}><Icon name="copy" size={14} /></button>
           <button type="button" aria-label={t('删除卡片')} title={t('删除卡片')} onClick={() => props.onDelete(card.id)}><Icon name="close" size={14} /></button>
         </div>
@@ -1688,6 +1807,7 @@ const CardView = memo(function CardView(props: CardViewProps) {
           aria-label={t('从{0}边拉出箭头', sideLabel(t, side))}
           title={t('拖到另一张卡片上连一条线')}
           onPointerDown={event => props.onStartArrow(event, card, side)}
+          onClick={event => { if (event.detail === 0) props.onLayout(card.id) }}
         />
       ))}
       <button
@@ -1696,6 +1816,7 @@ const CardView = memo(function CardView(props: CardViewProps) {
         aria-label={t('调整卡片大小')}
         title={t('拖动调整大小')}
         onPointerDown={event => props.onStartResize(event, card)}
+        onClick={event => { if (event.detail === 0) props.onLayout(card.id) }}
       />
     </article>
   )

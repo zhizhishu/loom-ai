@@ -293,6 +293,38 @@ describe('infinite canvas surface', () => {
     expect(titles[1].value).toBe('新的想法')
   })
 
+  it('moves a focused card without stealing text arrows and applies a link and size together', async () => {
+    await mount()
+    await click(buttonByLabel('新建便签', host))
+    const [first, second] = host.querySelectorAll<HTMLElement>('.ln-canvas-card')
+    const key = async (element: HTMLElement, value: string) => {
+      const event = new KeyboardEvent('keydown', { key: value, bubbles: true, cancelable: true })
+      await act(async () => { element.focus(); element.dispatchEvent(event) })
+      return event.defaultPrevented
+    }
+    const before = first.style.transform
+    expect(await key(first, 'Delete')).toBe(false)
+    expect(second.isConnected).toBe(true)
+    expect(await key(first.querySelector('input')!, 'ArrowLeft')).toBe(false)
+    expect(first.style.transform).toBe(before)
+    expect(await key(first, 'ArrowLeft')).toBe(true)
+    expect(first.classList.contains('is-selected')).toBe(true)
+    expect(first.style.transform).not.toBe(before)
+    expect(await key(first, 'Enter')).toBe(true)
+    const form = document.querySelector<HTMLFormElement>('.ln-canvas-form')!
+    await typeInto(form.querySelector<HTMLInputElement>('input[name=width]')!, '345')
+    form.querySelector<HTMLSelectElement>('select')!.value = second.dataset.cardId!
+    await click(form.querySelector('button[type=submit]'))
+    expect(first.style.width).toBe('345px')
+    expect(host.querySelectorAll('.ln-canvas-arrow')).toHaveLength(1)
+    await click(buttonByLabel('调整卡片', first))
+    const cancel = document.querySelector<HTMLFormElement>('.ln-canvas-form')!
+    await typeInto(cancel.querySelector<HTMLInputElement>('input[name=width]')!, '640')
+    await click(buttonByText('取消', cancel))
+    expect(first.style.width).toBe('345px')
+    expect(host.querySelectorAll('.ln-canvas-arrow')).toHaveLength(1)
+  })
+
   it('creates, renames and deletes boards through the centered confirm dialog', async () => {
     await mount()
     await click(buttonByLabel('新建画板', host))

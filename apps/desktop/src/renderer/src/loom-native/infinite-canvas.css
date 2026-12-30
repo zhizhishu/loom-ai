@@ -25,7 +25,6 @@
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  outline: none;
   color: var(--ic-ink);
   background:
     radial-gradient(circle at 18% -10%, rgba(255, 255, 255, 0.92), transparent 46%),
@@ -55,11 +54,12 @@
   color: inherit;
 }
 
-.ln-canvas :where(button):focus-visible,
-.ln-canvas :where(input, textarea, select):focus-visible {
-  outline: 2px solid var(--ic-accent);
+.ln-canvas:focus-visible, .ln-canvas .ln-canvas-card:focus-visible,
+.ln-canvas :is(button, input, textarea, select):focus-visible {
+  outline: 2px solid var(--ln-focus);
   outline-offset: 2px;
 }
+.ln-canvas:focus-visible, .ln-canvas :is(.ln-canvas-card-title,.ln-canvas-note-text):focus-visible { outline-offset:-2px }
 
 /* ─── Top bar ─── */
 
@@ -314,6 +314,7 @@
   background: color-mix(in srgb, var(--ic-card-border) 25%, transparent);
 }
 
+.ln-canvas-card.is-selected .ln-canvas-card-head { padding-inline-end:min(100px,65%) }
 .ln-canvas-card.is-image .ln-canvas-card-head { display: none }
 
 .ln-canvas .ln-canvas-card-title {
@@ -327,7 +328,6 @@
   font-size: 15px;
   font-weight: 650;
   line-height: 1.35;
-  outline: none;
   user-select: text;
 }
 
@@ -344,7 +344,6 @@
   color: var(--ic-card-ink, var(--ic-ink));
   font-size: 13.5px;
   line-height: 1.62;
-  outline: none;
   user-select: text;
   overflow: auto;
 }
@@ -474,6 +473,7 @@
   box-shadow: 0 1px 4px rgba(20, 40, 90, 0.24);
 }
 
+.ln-canvas .ln-canvas-anchor:focus-visible,
 .ln-canvas-card:hover .ln-canvas-anchor,
 .ln-canvas-card.is-selected .ln-canvas-anchor { opacity: 1 }
 
@@ -498,6 +498,7 @@
   transition: opacity 120ms ease;
 }
 
+.ln-canvas .ln-canvas-resize:focus-visible,
 .ln-canvas-card:hover .ln-canvas-resize,
 .ln-canvas-card.is-selected .ln-canvas-resize { opacity: 0.9 }
 
@@ -607,7 +608,6 @@
   border-radius: 6px;
   background: transparent;
   font-size: 12px;
-  outline: none;
 }
 
 .ln-canvas .ln-canvas-arrow-delete {
@@ -771,6 +771,8 @@
 .ln-portal .ln-canvas-primary:hover { filter: brightness(1.05) }
 .ln-portal .ln-canvas-primary:disabled { opacity: 0.55; box-shadow: none }
 
+.ln-portal .ln-canvas-coordinates { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px }
+.ln-portal .ln-canvas-coordinates input { box-sizing:border-box; min-width:0 }
 .ln-portal .ln-canvas-field {
   display: flex;
   flex-direction: column;
