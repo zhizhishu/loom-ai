@@ -147,6 +147,11 @@ export function settingsSectionDef(id: SettingsSectionId): SettingsSectionDef {
   return sectionsById.get(id) ?? defaultSectionDef
 }
 
+/** Some browsers deny access to the storage getter itself. */
+export function settingsStorage(): Storage | null {
+  try { return window.localStorage } catch { return null }
+}
+
 /** 记住的分区：读取失败（存储被禁、隐私模式）只是回到默认页，不影响页面可用。 */
 export function readStoredSettingsSection(storage: Pick<Storage, 'getItem'> | null | undefined): SettingsSectionId {
   try {

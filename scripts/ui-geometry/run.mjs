@@ -88,6 +88,9 @@ async function run() {
         await wait('[data-message-id="answer"] .ln-thinking-toggle')
         if (s.order === 'warm') {
           stage = 'warm-settings'; await settings()
+          await wait('.ln-frame[inert] .ln-conversation')
+          await click('[data-testid="settings-close"]')
+          await browser.wait('!' + sel('.ln-settings-surface') + ' && !!' + sel('.ln-frame:not([inert]) .ln-conversation'))
           await click('[data-testid="workspace-menu-toggle"]')
           await click('.ln-rail [aria-label="对话"]')
           await wait('.ln-sidebar')

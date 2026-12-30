@@ -63,9 +63,9 @@ afterEach(async () => {
   vi.unstubAllGlobals()
 })
 
-async function mount(request: ReturnType<typeof vi.fn>) {
+async function mount(request: ReturnType<typeof vi.fn>, canProbe?: boolean) {
   const client = { request } as unknown as ThreadClient
-  await act(async () => { root.render(createElement(McpConnections, { client, theme: 'day', onChanged() {} })) })
+  await act(async () => { root.render(createElement(McpConnections, { client, theme: 'day', onChanged() {}, canProbe })) })
 }
 
 const button = (scope: ParentNode, text: string) =>
@@ -124,7 +124,7 @@ describe('unified MCP management', () => {
 
   it('surfaces permission trouble as explicit Settings guidance without a fake repair control', async () => {
     const request = vi.fn().mockResolvedValue(config({ permissionIssue: true }))
-    await mount(request)
+    await mount(request, true)
 
     expect(request.mock.calls).toEqual([['mcp.config.get']])
     const text = host.textContent ?? ''
@@ -138,6 +138,9 @@ describe('unified MCP management', () => {
     expect((button(host, '启用') as HTMLButtonElement).disabled).toBe(true)
     expect((button(host, '编辑') as HTMLButtonElement).disabled).toBe(true)
     expect((button(host, '删除') as HTMLButtonElement).disabled).toBe(true)
+    expect(button(host, '检测地址')).toBeUndefined()
+    expect(host.querySelector('.ln-mcp-probe')).toBeNull()
+    expect(request.mock.calls).toEqual([['mcp.config.get']])
   })
 
   it('shows configuration and file issues as real errors without leaking their definitions', async () => {
@@ -153,5 +156,168 @@ describe('unified MCP management', () => {
     expect(host.textContent).not.toContain('synthetic-arg-secret')
     expect(host.textContent).not.toContain('synthetic-secret-value')
     expect(request.mock.calls).toEqual([['mcp.config.get']])
+  })
+
+  it('sends only one enable request for two events before React commits the busy state', async () => {
+    const request = vi.fn().mockResolvedValueOnce(config()).mockResolvedValueOnce({ status: 'invalid', issues: [] })
+    await mount(request, true)
+    const enable = button(host, '启用') as HTMLButtonElement
+    await act(async () => { enable.click(); enable.click() })
+    expect(request.mock.calls).toEqual([['mcp.config.get'], ['mcp.servers.setEnabled', {
+      expectedConfigDigest: DIGEST, serverId: 'server-node', enabled: true, acknowledgeHighRisk: false
+    }]])
+  })
+
+  it('hides the probe control and never requests it without canProbe exactly true', async () => {
+    const request = vi.fn().mockResolvedValue(config())
+    await mount(request)
+    expect(request.mock.calls).toEqual([['mcp.config.get']])
+    expect(button(host, '检测地址')).toBeUndefined()
+    expect(host.querySelector('.ln-mcp-probe')).toBeNull()
+    await act(async () => { (button(host, '重新读取') as HTMLButtonElement).click() })
+    expect(request.mock.calls).toEqual([['mcp.config.get'], ['mcp.config.get']])
+    expect(button(host, '检测地址')).toBeUndefined()
+
+    const denied = vi.fn().mockResolvedValue(config())
+    await mount(denied, false)
+    expect(denied.mock.calls).toEqual([['mcp.config.get']])
+    expect(button(host, '检测地址')).toBeUndefined()
+    expect(host.querySelector('.ln-mcp-probe')).toBeNull()
+  })
+
+  it('probes only a saved HTTP row on click when permitted, never stdio or the first read', async () => {
+    const request = vi.fn().mockResolvedValueOnce(config())
+      .mockResolvedValueOnce({ status: 'reachable', classification: 'sse', httpStatus: 200, strategy: 'discover', latencyMs: 12 })
+    await mount(request, true)
+    expect(request.mock.calls).toEqual([['mcp.config.get']])
+    const [stdio, http] = host.querySelectorAll('article')
+    expect(button(stdio, '检测地址')).toBeUndefined()
+    expect(stdio.querySelector('.ln-mcp-probe')).toBeNull()
+    const probe = button(http, '检测地址') as HTMLButtonElement
+    await act(async () => { probe.click(); probe.click() })
+    expect(request.mock.calls).toEqual([['mcp.config.get'], ['mcp.servers.probe', { serverId: 'server-host', expectedConfigDigest: DIGEST }]])
+    expect(http.querySelector('[role="status"]')?.textContent).toContain('服务返回了 SSE 事件流。')
+    expect(http.textContent).toContain('HTTP 200')
+  })
+
+  it('drops an in-flight receipt once permission is revoked and does not revive it on restore', async () => {
+    let settle: (value: unknown) => void = () => {}
+    const pending = new Promise(resolve => { settle = resolve })
+    const request = vi.fn().mockResolvedValueOnce(config()).mockReturnValueOnce(pending)
+    const client = { request } as unknown as ThreadClient
+    const render = (canProbe: boolean) => act(async () => {
+      root.render(createElement(McpConnections, { client, theme: 'day', onChanged() {}, canProbe }))
+    })
+    await render(true)
+    const http = host.querySelectorAll('article')[1]
+    await act(async () => { (button(http, '检测地址') as HTMLButtonElement).click() })
+    await render(false)
+    expect(host.querySelector('.ln-mcp-probe')).toBeNull()
+    expect(button(host, '检测地址')).toBeUndefined()
+    await act(async () => {
+      settle({ status: 'reachable', classification: 'sse', httpStatus: 200, strategy: 'discover', latencyMs: 4 })
+      await pending
+    })
+    expect(host.textContent).not.toContain('服务返回了 SSE 事件流。')
+    await render(true)
+    expect(button(host, '检测地址')).toBeDefined()
+    expect(host.querySelector('.ln-mcp-probe-result')).toBeNull()
+    expect(host.textContent).not.toContain('服务返回了 SSE 事件流。')
+    expect(request.mock.calls).toEqual([['mcp.config.get'], ['mcp.servers.probe', { serverId: 'server-host', expectedConfigDigest: DIGEST }]])
+  })
+
+  it('suppresses probing while reloading and never leaks a late receipt across digests', async () => {
+    const NEXT = 'sha256:' + 'b'.repeat(64)
+    let settleOld: (value: unknown) => void = () => {}
+    let settleReload: (value: unknown) => void = () => {}
+    const oldProbe = new Promise(resolve => { settleOld = resolve })
+    const reload = new Promise(resolve => { settleReload = resolve })
+    const request = vi.fn()
+      .mockResolvedValueOnce(config())
+      .mockReturnValueOnce(oldProbe)
+      .mockReturnValueOnce(reload)
+      .mockResolvedValueOnce({ status: 'reachable', classification: 'mcp_discover', httpStatus: 200, strategy: 'discover', latencyMs: 6 })
+    await mount(request, true)
+    const http = host.querySelectorAll('article')[1]
+    await act(async () => { (button(http, '检测地址') as HTMLButtonElement).click() })
+    const reloadButton = button(host, '重新读取') as HTMLButtonElement
+    expect(reloadButton).toBeDefined()
+    await act(async () => { reloadButton.click() })
+    expect(host.querySelector('.ln-mcp-probe')).toBeNull()
+    expect(button(host, '检测地址')).toBeUndefined()
+    const readingButton = button(host, '正在读取连接…') as HTMLButtonElement
+    expect(readingButton).toBeDefined()
+    expect(readingButton.disabled).toBe(true)
+    await act(async () => { settleReload(config({ configDigest: NEXT })); await reload })
+    expect(button(host, '检测地址')).toBeDefined()
+    await act(async () => {
+      settleOld({ status: 'reachable', classification: 'sse', httpStatus: 200, strategy: 'discover', latencyMs: 4 })
+      await oldProbe
+    })
+    expect(host.querySelector('.ln-mcp-probe-result')).toBeNull()
+    expect(host.textContent).not.toContain('服务返回了 SSE 事件流。')
+    await act(async () => { (button(host, '检测地址') as HTMLButtonElement).click() })
+    expect(request.mock.calls[3]).toEqual(['mcp.servers.probe', { serverId: 'server-host', expectedConfigDigest: NEXT }])
+    expect(host.querySelector('.ln-mcp-probe-result')?.textContent).toContain('已识别出 MCP 服务。')
+  })
+
+  it('keeps a previous client receipt out of a replacement client', async () => {
+    let settle: (value: unknown) => void = () => {}
+    const pending = new Promise(resolve => { settle = resolve })
+    const requestA = vi.fn().mockResolvedValueOnce(config()).mockReturnValueOnce(pending)
+    const requestB = vi.fn().mockResolvedValueOnce(config())
+    const clientA = { request: requestA } as unknown as ThreadClient
+    const clientB = { request: requestB } as unknown as ThreadClient
+    const render = (client: ThreadClient) => act(async () => {
+      root.render(createElement(McpConnections, { client, theme: 'day', onChanged() {}, canProbe: true }))
+    })
+    await render(clientA)
+    await act(async () => { (button(host.querySelectorAll('article')[1], '检测地址') as HTMLButtonElement).click() })
+    await render(clientB)
+    await act(async () => {
+      settle({ status: 'reachable', classification: 'sse', httpStatus: 200, strategy: 'discover', latencyMs: 4 })
+      await pending
+    })
+    expect(requestB.mock.calls).toEqual([['mcp.config.get']])
+    expect(host.querySelector('.ln-mcp-probe-result')).toBeNull()
+    expect(host.textContent).not.toContain('服务返回了 SSE 事件流。')
+  })
+
+  it('clears an unsaved draft and old rows immediately when the client changes', async () => {
+    let settleB: (value: unknown) => void = () => {}
+    const readB = new Promise(resolve => { settleB = resolve })
+    const requestA = vi.fn().mockResolvedValueOnce(config())
+    const requestB = vi.fn().mockReturnValueOnce(readB)
+    const clientA = { request: requestA } as unknown as ThreadClient
+    const clientB = { request: requestB } as unknown as ThreadClient
+    const render = (client: ThreadClient, canProbe: boolean) => act(async () => {
+      root.render(createElement(McpConnections, { client, theme: 'day', onChanged() {}, canProbe }))
+    })
+    await render(clientA, true)
+    await act(async () => { (button(host, '添加 MCP') as HTMLButtonElement).click() })
+    const setValue = (selector: string, value: string) => {
+      const input = host.querySelector(selector) as HTMLInputElement
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+      setter?.call(input, value)
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    }
+    await act(async () => {
+      setValue('[aria-label="MCP 连接名称"]', 'old-draft-name')
+      setValue('[aria-label="MCP 连接地址"]', 'https://old-draft.invalid/mcp')
+    })
+    expect((host.querySelector('form input[aria-label="MCP 连接名称"]') as HTMLInputElement).value).toBe('old-draft-name')
+    await render(clientA, false)
+    expect((host.querySelector('form input[aria-label="MCP 连接名称"]') as HTMLInputElement).value).toBe('old-draft-name')
+    await render(clientB, true)
+    expect(requestB.mock.calls).toEqual([['mcp.config.get']])
+    expect(host.querySelector('form')).toBeNull()
+    expect(host.querySelectorAll('article')).toHaveLength(0)
+    expect(host.textContent).toContain('正在读取连接…')
+    expect(host.textContent).not.toContain('old-draft-name')
+    expect(host.textContent).not.toContain('host-tool')
+    await act(async () => { settleB(config({ servers: [server({ serverId: 'b', name: 'client-b-tool' })] })); await readB })
+    expect(host.querySelector('form')).toBeNull()
+    expect(host.textContent).not.toContain('old-draft-name')
+    expect(host.textContent).toContain('client-b-tool')
   })
 })

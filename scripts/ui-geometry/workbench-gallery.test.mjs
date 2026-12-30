@@ -23,6 +23,17 @@ test('gallery browser entry names the .tsx fixture, not the Node driver', async 
     'the Node driver keeps its explicit .mjs import')
 })
 
+test('gallery engine fixtures cannot start a real check or grant a device', async () => {
+  // The scope test starts with a cold gallery. Do not share this fixture's module state.
+  const { client, setGalleryMode } = await import('./fixture.ts?gallery-settings')
+  await assert.rejects(client.request('runtime.status.get'), /Not provided/)
+  setGalleryMode('single')
+  const status = await client.request('runtime.status.get')
+  assert.deepEqual(status.runtimeAvailability.map(row => row.status), ['ready', 'authentication_required', 'found_uninspected'])
+  await assert.rejects(client.request('runtime.product.check', { runtimeKind: 'pi' }), /Not provided/)
+  await assert.rejects(client.request('computer.agents.grant'), /Not provided/)
+})
+
 test('gallery sessions have a stable recent clock and scoped, readable tool records', async () => {
   const { client, setGalleryMode } = await import('./fixture.ts')
   const page = 'agentRunExecution.page'

@@ -182,7 +182,7 @@ try {
   }
   async function pushRows() {
     const body = q('.ln-settings-body'), heading = q('#settings-push')
-    const distance = '(() => {const b=' + body + '.getBoundingClientRect(),h=' + heading + '.getBoundingClientRect();return {x:b.x+b.width/2,y:b.y+b.height/2,dy:h.top-b.top-36}})()'
+    const distance = '(() => {const b=' + body + '.getBoundingClientRect(),h=' + heading + '.getBoundingClientRect();return {x:b.x+b.width/2,y:b.y+b.height/2,dy:h.top-b.top-80}})()'
     for (let i = 0; i < 40; i++) {
       const { x, y, dy } = await browser.evaluate(distance)
       if (Math.abs(dy) < 12) break
@@ -242,6 +242,8 @@ try {
     }
     await end('03-overlay-1024')
     await settingsTour('04-day'); await end('04-day-memory')
+    await click('[data-testid="settings-close"]')
+    await browser.wait('!' + q('.ln-settings-surface') + ' && !!' + q('.ln-frame:not([inert])'))
     await click('[data-testid="workspace-menu-toggle"]')
     await click('.ln-rail [aria-label="对话"]'); await wait('.ln-conversation')
     await click('.ln-sidebar [aria-label="收起会话列表"]')

@@ -26,7 +26,9 @@ describe('large-screen conversation column', () => {
     expect(native).toMatch(/\.ln-results,\.ln-transcript\{[^}]*width:min\(100%,800px\);margin-inline:auto/)
     expect(native).toMatch(/\.ln-results,\.ln-transcript\{[^}]*gap:var\(--ln-message-gap\)/)
     expect(native).toMatch(/\.ln-composer-area\{[^}]*width:min\(100%,800px\);margin-inline:auto/)
-    expect(settings).toMatch(/\.ln-settings-content\{[^}]*max-width:1040px/)
+    expect(native).toMatch(/\.ln-settings-surface\{[^}]*width:min\(860px,100% - 40px\);height:min\(660px,100% - 40px\)/)
+    expect(settings).toMatch(/\.ln-settings-list\{[^}]*flex:0 0 232px/)
+    expect(settings).toMatch(/\.ln-settings-content\{[^}]*overflow-wrap:anywhere/)
     // 正文与输入同列（含内边距）：桌面 24、1200 下 20、980 下 16、手机 12。
     expect(native).toMatch(/\.ln-results,\.ln-transcript\{[^}]*padding:12px 24px 24px/)
     expect(native).toMatch(/\.ln-composer-area\{[^}]*padding:0 24px 16px/)

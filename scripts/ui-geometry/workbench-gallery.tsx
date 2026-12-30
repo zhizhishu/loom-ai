@@ -17,7 +17,19 @@ window.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
 // Clean run-local storage for the gallery, without touching the default fixture or any real profile.
 localStorage.removeItem('loom.settings.section')
 
+// Read-only pairing fixture. No owner port and no pairing, checking or revocation side effects.
+const galleryEnvironment = { ...environment, nodes: {
+  list: async () => ({ nodes: ['online', 'offline'].map((status, index) => ({
+    nodeId: 'gallery-' + index, displayName: index ? '随身电脑' : '工作室', role: 'remote', revocable: true,
+    status, os: index ? 'linux' : 'macOS', arch: null, pairedAt: '2026-01-01T09:00:00Z', revokedAt: null,
+    lastHeartbeat: null, activeRunCount: 0, activeRuns: [], clis: [], computer: { advertised: true, version: 1 }
+  })) }),
+  async revoke(): Promise<never> { throw Error('Read-only gallery') },
+  async pair(): Promise<never> { throw Error('Read-only gallery') },
+  async output(): Promise<never> { throw Error('Read-only gallery') }
+} }
+
 /** Local opt-in gallery host: real LOOM components and fixture, no remote host. */
 export function GalleryFixture() {
-  return <ThreadClientProvider client={client}><LoomApp environment={environment}/></ThreadClientProvider>
+  return <ThreadClientProvider client={client}><LoomApp environment={galleryEnvironment}/></ThreadClientProvider>
 }

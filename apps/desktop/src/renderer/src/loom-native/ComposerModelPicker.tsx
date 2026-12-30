@@ -56,9 +56,9 @@ export function explicitModelSelection(row: ModelDescriptor, adapterKind?: strin
   return { mode: 'explicit', modelId: row.id, options, ...(dshSource ? { dshSource } : {}) }
 }
 
-export function ComposerModelPicker({ client, agent, permissions, catalog, theme = 'day', onSaved, onRetry }: {
+export function ComposerModelPicker({ client, agent, permissions, catalog, theme = 'day', onSaved, onRetry, onUnconfirmed, surface = 'composer' }: {
   client: ThreadClient; agent: AgentProfile; permissions?: ComputerAgentPort | null; catalog: ComposerModelCatalog
-  theme?: 'day' | 'night'; onSaved: RuntimeSaved; onRetry(): void
+  theme?: 'day' | 'night'; onSaved: RuntimeSaved; onRetry(): void; onUnconfirmed?(): void; surface?: 'composer' | 'settings'
 }) {
   const t = useUiText()
   const [busy, setBusy] = useState(false)
@@ -120,6 +120,7 @@ export function ComposerModelPicker({ client, agent, permissions, catalog, theme
         setNotice({ error: true, text: [t('模型已保存，刷新助手资料失败'), cause instanceof Error ? cause.message : ''].filter(Boolean).join('：') })
       }
     } catch (cause) {
+      onUnconfirmed?.()
       setNotice({ error: true, text: cause instanceof Error ? cause.message : t('模型保存失败，请重试') })
     } finally { pending.current = false; setBusy(false) }
   }
@@ -127,7 +128,7 @@ export function ComposerModelPicker({ client, agent, permissions, catalog, theme
   const feedback = busy ? <small role="status">{t('正在保存模型…')}</small> : notice && <small role={notice.error ? 'alert' : 'status'}>{notice.text}</small>
 
   return <><Menu.Root open={menu !== null} onOpenChange={open => setMenu(current => open ? current ?? 'model' : null)}>
-    <Menu.Trigger asChild><button type="button" className="ln-action ln-composer-picker is-model" data-testid="composer-model"
+    <Menu.Trigger asChild><button type="button" className="ln-action ln-composer-picker is-model" data-testid={surface === 'settings' ? 'settings-model' : 'composer-model'}
       aria-label={target} title={access ? target + ' · ' + t('右键或长按设置助手权限') : target}
       aria-keyshortcuts={access ? 'Shift+F10' : undefined} {...press}
       onContextMenu={event => { if (access) event.stopPropagation(); press.onContextMenu?.(event) }}
@@ -171,7 +172,7 @@ export function ComposerModelPicker({ client, agent, permissions, catalog, theme
       {feedback}
       </>}
     </Menu.Content></div></Menu.Portal></Menu.Root>
-    <Menu.Root><Menu.Trigger asChild><button type="button" className="ln-action ln-composer-picker" data-testid="composer-thinking"
+    <Menu.Root><Menu.Trigger asChild><button type="button" className="ln-action ln-composer-picker" data-testid={surface === 'settings' ? 'settings-thinking' : 'composer-thinking'}
       disabled={unavailable} title={hint}>
       <span className="ln-composer-picker-label">{shownLevel && !(explicit && !selected) ? t('思考：{0}', displayLevel(shownLevel)) : t('思考')}</span><Icon name="bulb" size={16}/>
     </button></Menu.Trigger><Menu.Portal><div className="ln-portal" data-theme={theme}>

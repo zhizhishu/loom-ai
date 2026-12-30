@@ -504,7 +504,7 @@ describe('McpConnections pre-flight control', () => {
       Array.from(scope.querySelectorAll('button')).find(b => b.textContent === text)
     try {
       await act(async () => {
-        root.render(createElement(McpConnections, { client: rpc(request) as ThreadClient, theme: 'day', onChanged }))
+        root.render(createElement(McpConnections, { client: rpc(request) as ThreadClient, theme: 'day', onChanged, canProbe: true }))
       })
       const [stdio, http] = host.querySelectorAll('article')
       expect(stdio.textContent).toContain('本机与设备')

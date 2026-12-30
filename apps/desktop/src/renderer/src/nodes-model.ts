@@ -47,6 +47,28 @@ export function statusLabel(node: ExecutionNodeRecord): { kind: 'ok' | 'stale'; 
   return { kind: 'stale', text: uiAttribute('离线') }
 }
 
+export type DeviceFilter = 'all' | 'online' | 'offline' | 'revoked'
+
+function hasRevokedAt(node: ExecutionNodeRecord): boolean {
+  return !(node.revokedAt == null || node.revokedAt === '')
+}
+
+export function deviceMatchesFilter(node: ExecutionNodeRecord, filter: DeviceFilter): boolean {
+  if (filter === 'all') return true
+  if (filter === 'revoked') return hasRevokedAt(node)
+  if (hasRevokedAt(node)) return false
+  return filter === 'online' ? node.status === 'online' : node.status !== 'online'
+}
+
+export function deviceScreenCapability(node: ExecutionNodeRecord): 'available' | 'unsupported' | 'unknown' | 'offline' | 'revoked' {
+  if (hasRevokedAt(node)) return 'revoked'
+  if (node.status !== 'online') return 'offline'
+  const advertised = node.computer?.advertised
+  if (advertised === true) return 'available'
+  if (advertised === false) return 'unsupported'
+  return 'unknown'
+}
+
 export function nodeMeta(node: ExecutionNodeRecord, now: number): string {
   const os = node.os || uiAttribute('未知')
   const arch = node.arch || uiAttribute('未知')
@@ -124,6 +146,20 @@ export function canConfirmRevoke(node: ExecutionNodeRecord, typed: string): bool
   if (isLocalNode(node) || !node.revocable || node.revokedAt) return false
   if (node.activeRunCount > 0) return typed === node.displayName
   return true
+}
+
+export function currentRevokeTarget(
+  nodes: readonly ExecutionNodeRecord[] | null,
+  original: ExecutionNodeRecord
+): ExecutionNodeRecord | null {
+  if (!nodes || isLocalNode(original) || !original.revocable || hasRevokedAt(original)) return null
+  const sameId = nodes.filter(node => node.nodeId === original.nodeId)
+  if (sameId.length !== 1) return null
+  const current = sameId[0]!
+  if (!original.nodeId?.trim() || !original.pairedAt?.trim() || current.pairedAt !== original.pairedAt) return null
+  if (isLocalNode(current) || !current.revocable || hasRevokedAt(current)) return null
+  if (!Number.isSafeInteger(current.activeRunCount) || current.activeRunCount < 0) return null
+  return current
 }
 
 export function listFailureDetail(code: string): string {

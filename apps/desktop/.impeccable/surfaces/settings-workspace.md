@@ -27,13 +27,13 @@ preference, detected availability, editable source and current effective state.
 
 ## Shared composition
 
-Settings replaces the common 270px App rail with the grouped settings navigation defined by
-[`app-shell-navigation.md`](../../../../docs/ui/components/app-shell-navigation.md). Every category
-uses the shared borderless header, a direct title/description and page-specific actions. Appearance,
-Reminder and Agent Runtime use a solid content plane without a decorative top edge, gradient wash or
-header divider. Agent Runtime uses a centered `1040px` title/body track;
-its catalog uses one quiet surface with individually raised rows. General, Notifications, Channels,
-Diagnostics and About use open content rows and fine separators instead of nested gray containers. Skills and MCP instead use the capability library/detail composition below; other categories do not add a second navigation column or page-sized outer card.
+In the native shell, Settings is a single modal over the retained conversation. The desktop
+surface is 860 × 660 logical pixels with a 232px navigation column, bounded by the viewport.
+At 760px and below, show one title and a scrollable bottom sheet for search and sections.
+A direct link need not start chat before dismissal. The close button, backdrop, Escape and
+navigation share the unsaved-edits guard. Nested editors and sheets dismiss first.
+See [DESIGN.md](../../../../DESIGN.md) for the native surface; historical standalone layout
+contracts below do not replace these constraints.
 
 Controls follow [DESIGN.md](../../../../DESIGN.md#colors), including checkboxes and Portal menus.
 Selection uses a quiet fill and neutral text without a left stripe; status/provider colors keep their meaning.

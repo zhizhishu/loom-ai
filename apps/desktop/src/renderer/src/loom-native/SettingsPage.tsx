@@ -15,8 +15,9 @@ import { ConfirmDialog, FormMessage, SurfaceDialog } from './Controls'
 import { Avatar } from './Avatar'
 import { Icon } from './icons'
 import { writeClipboardText } from '../clipboard'
-import { SettingsSidebar } from './SettingsSidebar'
-import { availableSettingsSection, DEFAULT_SETTINGS_SECTION, settingsSectionDef, visibleSettingsSections, writeStoredSettingsSection, type SettingsSectionId } from './settings-sections'
+import { SettingsSidebar, usePhoneSettingsNav } from './SettingsSidebar'
+import { preferenceAnchor } from './settings-sidebar-search'
+import { availableSettingsSection, DEFAULT_SETTINGS_SECTION, settingsSectionDef, settingsStorage, visibleSettingsSections, writeStoredSettingsSection, type SettingsSectionId } from './settings-sections'
 import {
   AboutSection, AccountSection, AccountTabs, DiagnosticsSection, MemorySection, PreferencesSection,
   type AccountDraftState, type SettingsPersonalProps
@@ -34,6 +35,8 @@ export type SettingsPageProps = {
   onSection(section: SettingsSectionId): void
   environment: BusinessEnvironment
   agents: AgentProfile[]
+  modelAgent?: SettingsMachineProps['modelAgent']
+  onRuntimeSaved?: SettingsMachineProps['onRuntimeSaved']
   theme: 'day' | 'night'
   onTheme(theme: 'day' | 'night'): void
   threadId?: string
@@ -80,23 +83,22 @@ export function chooseSettingsSection({ dirty, current, next, close, switchTo, a
   guardSettingsLeave(dirty, () => { close(); switchTo() }, ask)
 }
 
-/**
- * 窗口内的设置页：窗口栏与图标轨道保持不动，分区列表是框架的第一列，分区正文在第二列
- * 里滚动。两个宽度档共用同一份 DOM：≥761px 恒两栏；≤760px 时分区列表收起成一行
- * 「当前分区 + 展开按钮」，搜索和全部分区都在可展开的面板里（`SettingsSidebar` 与
- * `settings-page.css` 的手机分支）。面板的开合状态由本页持有，这样收起永远能和
- * `guardSettingsLeave` 走同一条路径。
+/** 一份分区内容：桌面设置浮层和手机全屏面板共用同一条离开路径。
+ * 导航随部署显示，手机分区选择器只在切换成功后收起。
  *
  * 导航里画哪些分区由部署决定：桌面端 9 个，注入了管理端口的 Web 所有者 10 个（多一个「用户与权限」）。
  */
 export function SettingsPage({
-  section, onSection, environment, agents, theme, onTheme, threadId,
+  section, onSection, environment, agents, modelAgent, onRuntimeSaved, theme, onTheme, threadId,
   onLogout, onRefreshWorkspace, onManageAssistants, onStartWorkspace, onChanged, onLeaveGuard
 }: SettingsPageProps) {
   const t = useUiText()
   const [query, setQuery] = useState('')
   // 手机分区面板默认收起；桌面档的 CSS 不看这个值。
   const [navOpen, setNavOpen] = useState(false)
+  const phone = usePhoneSettingsNav()
+  const [jump, setJump] = useState<{ selector: string } | null>(null)
+  const pane = useRef<HTMLElement>(null)
   // 本页持有的两处未保存状态：「连接」分区里写到一半的 MCP 连接（McpConnections 上报），
   // 与「账户」分区里未保存的个人资料草稿（编辑器上报，含正在进行的保存/读图）。
   // 两者都只是本页的内部状态，不进 Host、不进 RPC。
@@ -163,6 +165,7 @@ export function SettingsPage({
   useEffect(() => {
     resetLeaveState()
     if (active !== 'connections') setConnectionRuntime(null)
+    if (active !== 'preferences') setJump(null)
   }, [active, resetLeaveState])
 
   const askLeave = useCallback((leave: () => void, keep?: () => void) => {
@@ -174,11 +177,12 @@ export function SettingsPage({
   useLeaveGuard(unsaved, onLeaveGuard, askLeave)
 
   const personal: SettingsPersonalProps = {
-    environment, agents, theme, onTheme, onLogout, onRefreshWorkspace,
-    onConnections: () => onSection('connections'), onRuntime: () => onSection('runtime'),
+    environment, agents, theme, onTheme, onRefreshWorkspace,
+    onLogout: onLogout && (() => guardSettingsLeave(unsaved, onLogout, askLeave)),
+    onConnections: () => go('connections'), onRuntime: () => go('runtime'),
     onAccountDraftChange: reportAccountDraft
   }
-  const machine: SettingsMachineProps = { environment, theme, threadId, onChanged }
+  const machine: SettingsMachineProps = { environment, theme, threadId, onChanged, modelAgent, onRuntimeSaved }
   // 分区正文的唯一出口：一张按分区 id 分派的表，页面只补 h1 与错误边界。
   const body = sectionBody(active, {
     personal,
@@ -190,20 +194,33 @@ export function SettingsPage({
     openRuntimeConnections: runtime => { setConnectionRuntime(runtime ?? null); onSection('connections') },
     startWorkspace: onStartWorkspace
   })
-  const go = (next: SettingsSectionId) => {
+  useEffect(() => {
+    if (!jump || active !== 'preferences') return
+    const target = pane.current?.querySelector<HTMLElement>(jump.selector)
+    if (!target) return
+    target.scrollIntoView?.({ block: 'center' })
+    target.tabIndex = -1
+    target.focus({ preventScroll: true })
+    return () => { target.removeAttribute('tabindex') }
+  }, [active, jump])
+  function go(next: SettingsSectionId) {
     chooseSettingsSection({
       dirty: unsaved, current: active, next,
-      close: () => setNavOpen(false),
+      close: () => {
+        setNavOpen(false)
+        const selector = next === 'preferences' ? preferenceAnchor(query) : null
+        setJump(selector ? { selector } : null)
+        setQuery('')
+      },
       switchTo: () => onSection(next),
       ask: askLeave
     })
   }
   return <div className="ln-settings">
     <SettingsSidebar sections={sections} current={active} query={query} onQuery={setQuery} onSelect={go} open={navOpen} onOpenChange={setNavOpen}/>
-    <main key={active} className="ln-settings-body" aria-label={t('设置：{0}', t(definition.title))}>
+    <main key={active} className="ln-settings-body" ref={pane} inert={phone && navOpen} aria-label={t('设置：{0}', t(definition.title))}>
       <div className="ln-settings-content">
-        {/* 每个分区自带页头的时代已经结束：全页只有这里一个 h1，分区内部从 h2 往下排。 */}
-        <h1 className="ln-settings-title">{t(definition.title)}</h1>
+        {!phone && <h1 className="ln-settings-title">{t(definition.title)}</h1>}
         <SectionErrorBoundary key={`${active}:${retryEpoch}`} title={definition.title} onRetry={() => setRetryEpoch(value => value + 1)}>
           {body}
         </SectionErrorBoundary>
@@ -475,7 +492,7 @@ export function CloudAccountsSection({ environment, theme }: { environment: Busi
  * 这些 id，把它写进 Core 是另一个批次的事；存储被禁（隐私模式等）也不许打断切换。 */
 function useRememberedSection(section: SettingsSectionId): void {
   useEffect(() => {
-    writeStoredSettingsSection(typeof localStorage === 'undefined' ? null : localStorage, section)
+    writeStoredSettingsSection(settingsStorage(), section)
   }, [section])
 }
 

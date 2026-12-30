@@ -166,6 +166,16 @@ describe('workspace search', () => {
       await act(async () => { button!.click() })
     }
 
+    expect(host.querySelector('.ln-frame')?.hasAttribute('inert')).toBe(true)
+    expect(host.querySelector('.ln-settings-surface')?.contains(draft)).toBe(true)
+    await act(async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: ',', ctrlKey: true })) })
+    expect(draft.value).toBe('not saved')
+    expect(draft.isConnected).toBe(true)
+    expect(onSection.mock.calls).toEqual([['connections']])
+    await act(async () => { host.querySelector<HTMLButtonElement>('[data-testid="settings-close"]')!.click() })
+    await decide('继续编辑')
+    expect(draft.isConnected).toBe(true)
+    expect(draft.value).toBe('not saved')
     await jump('mcp', 'metaKey') // Already here: keep the draft without a discard prompt.
     expect(document.querySelector('[role="alertdialog"]')).toBeNull()
     for (const query of ['automation', 'unlisted']) {

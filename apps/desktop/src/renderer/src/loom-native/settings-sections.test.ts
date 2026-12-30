@@ -12,7 +12,7 @@ import {
   visibleSettingsSections,
   type SettingsSectionGroup
 } from './settings-sections'
-import { settingsItemVisible } from './settings-sidebar-search'
+import { preferenceAnchor, settingsItemVisible } from './settings-sidebar-search'
 import { ICON_NAMES } from './icons'
 
 const visible = (query: string) => SETTINGS_SECTIONS.filter(section => settingsItemVisible({
@@ -76,6 +76,12 @@ describe('settings sections table', () => {
     expect(visible('Admin')).toEqual(['users'])
     // 通知与快捷键并进偏好设置后，旧词仍然定位到同一页（中英文都要能找到）。
     for (const query of ['通知', '快捷键', 'notification', 'shortcut']) expect(visible(query)).toEqual(['preferences'])
+    for (const [query, target] of [['通知', '#settings-notifications'], ['keyboard', '#settings-shortcuts'],
+      ['主题', '#settings-appearance'], ['语言', '#settings-language'], ['回车发送', '[data-slot="composer-send-preference"]']]) {
+      expect(visible(query)).toContain('preferences')
+      expect(preferenceAnchor(query)).toBe(target)
+    }
+    expect(preferenceAnchor('mcp')).toBeNull()
     expect(visible('zzzz')).toEqual([])
   })
 })

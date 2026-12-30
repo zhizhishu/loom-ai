@@ -97,6 +97,18 @@ function galleryExecution(method: string, params: unknown) {
 }
 const request = async (method: string, params?: unknown) => {
   switch (method) {
+    case 'runtime.status.get': {
+      if (!galleryMode) throw Error('Not provided by geometry fixture: ' + method)
+      const states = [['pi', 'ready'], ['codex-cli', 'authentication_required'], ['deepseek-harness', 'found_uninspected']]
+      return { hostPlatform: 'linux-x64', runtimePlatformAdmission: states.map(([runtimeKind]) =>
+        ({ runtimeKind, platform: 'linux-x64', status: 'qualified' })),
+        runtimeDeploymentSelection: Object.fromEntries(states.map(([kind]) => [kind, true])),
+        runtimeAvailability: states.map(([runtimeKind, status]) => ({ runtimeKind, status, checking: false,
+          discovery: { discoveryStatus: 'found' }, installationId: null, failure: null, diagnosticCode: null, reportedVersion: null })) }
+    }
+    case 'skills.list':
+      if (!galleryMode) throw Error('Not provided by geometry fixture: ' + method)
+      return []
     case 'members.list': return agents
     case 'memory.list': return { memories: [], capacities: [] }
     case 'memory.hearthReviewItems.list': return []

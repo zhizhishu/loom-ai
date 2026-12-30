@@ -24,7 +24,7 @@ function Fixture() {
   return <ThreadClientProvider client={client}>{probe !== 'mcp' && <LoomApp environment={environment}/>}
     {probe === 'back' && <SurfaceDialog open presentation="page" title="检查连接" theme={theme} onClose={() => setProbe(null)}><span>检查记录</span></SurfaceDialog>}
     {probe === 'mcp' && <div className="ln-portal" data-theme={theme} id="geometry-mcp">
-      <Suspense><Mcp client={client} theme={theme} onChanged={() => {}}/></Suspense>
+      <Suspense><Mcp canProbe client={client} theme={theme} onChanged={() => {}}/></Suspense>
     </div>}
   </ThreadClientProvider>
 }

@@ -5,7 +5,8 @@
   gap: 12px;
   min-width: 0;
 }
-.ln-device-tools { display: flex; justify-content: flex-end }
+.ln-device-tools { display:flex; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:8px }
+.ln-device-tools nav { margin-right:auto }
 .ln-device-card {
   color: var(--ln-text);
   overflow-wrap: anywhere;
@@ -140,7 +141,7 @@
   .ln-device-card > header { gap: 8px }
   .ln-device-value { grid-template-columns: minmax(0, 1fr) }
   .ln-device-value .is-code { text-align: center }
-  .ln-device-steps .ln-segment-tabs button { padding-inline: 4px }
+  :is(.ln-device-tools,.ln-device-steps) .ln-segment-tabs button { min-height:44px; min-width:44px; padding-inline:4px }
   .ln-device-list .ln-action, .ln-device-tabs button, .ln-device-steps button { min-height: 44px }
 }
 @media (prefers-reduced-motion: reduce) {

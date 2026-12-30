@@ -1,3 +1,16 @@
+// A Host switch must unmount drafts, pending dialogs and outstanding reads before
+// the new Host can render. These opaque keys are local to the renderer.
+const clientInstanceKeys = new WeakMap<object, number>()
+let nextClientInstanceKey = 0
+
+export function settingsPortKey(client: object): number {
+  const existing = clientInstanceKeys.get(client)
+  if (existing !== undefined) return existing
+  const key = ++nextClientInstanceKey
+  clientInstanceKeys.set(client, key)
+  return key
+}
+
 /** The caller can keep editing instead of running a pending navigation. */
 export type SettingsLeaveGuard = (leave: () => void, keep?: () => void) => void
 

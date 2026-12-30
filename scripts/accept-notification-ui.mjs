@@ -124,14 +124,11 @@ try {
   await assertNoHorizontalOverflow(compactApp.cdp, 'Night compact notification settings at 520px before zoom restore')
   await emulateDesktopZoom(compactApp.cdp, 1040, 700, 1)
 
-  await evaluate(compactApp.cdp, `document.querySelector('[data-testid="workspace-menu-toggle"]').click()`)
+  await clickWithPointer(compactApp.cdp, `document.querySelector('[data-testid="settings-close"]')`, 'close settings')
+  await waitForExpression(compactApp.cdp, `!document.querySelector('.ln-settings-surface') && !!document.querySelector('.ln-frame:not([inert])')`)
+  await clickWithPointer(compactApp.cdp, `document.querySelector('[data-testid="workspace-menu-toggle"]')`, 'the workspace menu')
   await waitForSelector(compactApp.cdp, '.ln-rail button[aria-label="对话"]')
-  const leftSettings = await evaluate(compactApp.cdp, `(() => {
-    const button = document.querySelector('.ln-rail button[aria-label="对话"]')
-    button?.click()
-    return Boolean(button)
-  })()`)
-  assert(leftSettings, 'Could not leave the native settings page through the workspace menu')
+  await clickWithPointer(compactApp.cdp, `document.querySelector('.ln-rail button[aria-label="对话"]')`, 'back to threads')
   await waitForExpression(compactApp.cdp, `(() => {
     return !document.querySelector('h2.ln-settings-section-title[id="settings-notifications-master"]')
       && Boolean(document.querySelector('.ln-app'))
@@ -210,11 +207,11 @@ async function openNotificationSettings(cdp) {
   // 分区条目是普通 button，onClick 足够。
   const section = await evaluate(cdp, `(() => {
     const item = [...document.querySelectorAll('.ln-settings-list .ln-settings-item')]
-      .find((candidate) => candidate.textContent?.trim() === '通知')
+      .find((candidate) => candidate.textContent?.trim() === '偏好设置')
     item?.click()
     return Boolean(item)
   })()`)
-  assert(section, 'Notification Settings entry was unavailable')
+  assert(section, 'Preferences entry was unavailable')
   // SettingsSection 把 `id` 挂在 h2（section 只有 aria-labelledby），不能等 section[id=…]。
   await waitForSelector(cdp, 'h2.ln-settings-section-title[id="settings-notifications-master"]')
 }
@@ -225,9 +222,9 @@ async function assertNotificationPreferences(cdp) {
   // 这里再等它的分区标题出现，九开关断言才有完整前提。
   await waitForSelector(cdp, 'h2.ln-settings-section-title[id="notification-scenario-task"]')
   await waitForExpression(cdp,
-    `document.querySelectorAll('.ln-settings-body .ln-toggle[role="switch"]').length === 9`)
+    `document.querySelectorAll('[aria-labelledby="settings-notifications"] .ln-toggle[role="switch"]').length === 9`)
   const state = await evaluate(cdp, `(() => {
-    const switches = [...document.querySelectorAll('.ln-settings-body .ln-toggle[role="switch"]')]
+    const switches = [...document.querySelectorAll('[aria-labelledby="settings-notifications"] .ln-toggle[role="switch"]')]
     // 原语把分区 ID 挂在 h2（SettingsPrimitives 的 SettingsSection），section 只带
     // aria-labelledby；从组标题回去拿它的 section，而不是把标题 ID 当 section ID。
     const scenarios = [...document.querySelectorAll('h2.ln-settings-section-title[id^="notification-scenario-"]')]

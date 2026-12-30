@@ -8,6 +8,7 @@ import { Icon, IconButton } from './icons'
 import { uiAttribute, useUiText } from '../interface-language'
 import { ExternalMcpSettingsCard } from './ExternalMcpSettingsCard'
 import './plugin-marketplace.css'
+import { settingsPortKey } from './settings-navigation'
 import './mcp-connections.css'
 
 export function McpLocationField({ value, theme, onChange, disabled, testId }: {
@@ -41,8 +42,10 @@ function ProbeAddress({ port, serverId, configDigest, disabled, onReload }: {
   type Attempt = { port: McpPort; result: 'pending' | 'failed' | McpProbeRead }
   const [attempt, setAttempt] = useState<Attempt | null>(null)
   const result = attempt?.port === port ? attempt.result : null
+  const probing = useRef(false)
   const check = async () => {
-    if (disabled || result === 'pending') return
+    if (disabled || probing.current || result === 'pending') return
+    probing.current = true
     const pending: Attempt = { port, result: 'pending' }
     setAttempt(pending)
     let next: McpProbeRead | 'failed'
@@ -50,7 +53,7 @@ function ProbeAddress({ port, serverId, configDigest, disabled, onReload }: {
       next = await port.probe({ serverId, expectedConfigDigest: configDigest })
     } catch {
       next = 'failed'
-    }
+    } finally { probing.current = false }
     // The row is keyed by saved revision. A replaced client/attempt must not
     // display a late result either, even if the new host has an identical file.
     setAttempt(current => current === pending ? { port, result: next } : current)
@@ -83,6 +86,7 @@ function SavedConnectionDialog({ action, theme, onClose, onReload, onSaved, onDi
   const [definition, setDefinition] = useState(row.definitionJson)
   const [location, setLocation] = useState(row.executionLocation)
   const [busy, setBusy] = useState(false)
+  const writing = useRef(false)
   const [stale, setStale] = useState(false)
   const [error, setError] = useState('')
   const [discard, setDiscard] = useState(false)
@@ -90,11 +94,12 @@ function SavedConnectionDialog({ action, theme, onClose, onReload, onSaved, onDi
   useEffect(() => { onDirty(dirty); return () => onDirty(false) }, [dirty, onDirty])
   const close = () => { if (!busy) { if (dirty) setDiscard(true); else onClose() } }
   const save = async () => {
-    if (busy || stale) return
+    if (writing.current || busy || stale) return
     setError('')
     if (edit) {
       try { JSON.parse(definition) } catch { setError(t('连接配置不是有效的 JSON，请检查括号和引号。')); return }
     }
+    writing.current = true
     setBusy(true)
     try {
       const identity = { serverId: row.serverId, expectedConfigDigest: digest }
@@ -110,7 +115,7 @@ function SavedConnectionDialog({ action, theme, onClose, onReload, onSaved, onDi
       }
       onSaved(edit ? t('连接已更新') : t('连接已删除'))
     } catch { setError(t('无法确认结果，请重新读取连接列表。')) }
-    finally { setBusy(false) }
+    finally { writing.current = false; setBusy(false) }
   }
   return <SurfaceDialog open title={edit ? t('编辑 MCP 连接') : t('删除 MCP 连接？')}
     description={row.name} theme={theme} onClose={close} className="ln-room-dialog">
@@ -133,9 +138,15 @@ function SavedConnectionDialog({ action, theme, onClose, onReload, onSaved, onDi
   </SurfaceDialog>
 }
 
-export function McpConnections({ client, theme, onChanged, onDirty }: {
-  client: ThreadClient; theme: 'day' | 'night'; onChanged(): void; onDirty?(value: boolean): void
-}) {
+type McpConnectionsProps = {
+  client: ThreadClient; theme: 'day' | 'night'; onChanged(): void; onDirty?(value: boolean): void; canProbe?: boolean
+}
+
+export function McpConnections(props: McpConnectionsProps) {
+  return <McpConnectionsEditor key={settingsPortKey(props.client)} {...props}/>
+}
+
+function McpConnectionsEditor({ client, theme, onChanged, onDirty, canProbe }: McpConnectionsProps) {
   const t = useUiText()
   const port = useMemo(() => createMcpPort(client), [client])
   const [read, setRead] = useState<McpConnectionsRead | null>(null)
@@ -146,6 +157,7 @@ export function McpConnections({ client, theme, onChanged, onDirty }: {
   const [reading, setReading] = useState(true)
   const [discardCreate, setDiscardCreate] = useState(false)
   const readTicket = useRef(0)
+  const writing = useRef(false)
   const [name, setName] = useState('')
   const [transport, setTransport] = useState<'stdio' | 'http'>('http')
   const [location, setLocation] = useState<McpExecutionLocation | null>(null)
@@ -158,13 +170,16 @@ export function McpConnections({ client, theme, onChanged, onDirty }: {
   const [notice, setNotice] = useState('')
   const [risk, setRisk] = useState<McpConnectionRead | null>(null)
   const draftDirty = creating && Boolean(name || endpoint || args || location || transport !== 'http' || pairs.some(pair => pair.key || pair.value))
-  const dirty = draftDirty || editDirty
+  const dirty = draftDirty || editDirty || busy
   useEffect(() => { onDirty?.(dirty); return () => onDirty?.(false) }, [dirty, onDirty])
   const load = useCallback(async () => {
     const ticket = ++readTicket.current
     setReading(true)
+    setRisk(null)
     const value = await port.read()
-    if (ticket === readTicket.current) { setRead(value); setReading(false) }
+    if (ticket !== readTicket.current) return false
+    setRead(value); setReading(false)
+    return true
   }, [port])
   useEffect(() => { setRead(null); void load(); return () => { ++readTicket.current } }, [load])
   const clearDraft = () => {
@@ -172,13 +187,16 @@ export function McpConnections({ client, theme, onChanged, onDirty }: {
     setTransport('http'); setLocation(null); setCreating(false)
   }
   const create = async () => {
-    if (busy || reading || read?.status !== 'ready' || read.permissionIssue || read.fileIssue) return
+    if (writing.current || busy || reading || read?.status !== 'ready' || read.permissionIssue || read.fileIssue) return
+    writing.current = true
+    const revision = readTicket.current
     setBusy(true); setError(''); setNotice('')
     try {
       const fields = transport === 'http'
         ? { transport: 'http' as const, name, url: endpoint, headers: pairs.filter(pair => pair.key || pair.value) }
         : { transport: 'stdio' as const, name, command: endpoint, args: args ? args.split('\n') : [], env: pairs.filter(pair => pair.key || pair.value) }
       const result = await port.create({ ...fields, executionLocation }, read.configDigest)
+      if (revision !== readTicket.current) return
       const failure = outcomeError(result)
       if (failure) {
         setError(failure)
@@ -187,25 +205,29 @@ export function McpConnections({ client, theme, onChanged, onDirty }: {
       }
       clearDraft()
       setNotice(t('连接已保存，启用后可在助手的「能力」里勾选'))
-      await load(); onChanged()
+      if (await load()) onChanged()
     } catch (cause) { setError(cause instanceof Error ? cause.message : t('没能保存，你填的内容还在')) }
-    finally { setBusy(false) }
+    finally { writing.current = false; setBusy(false) }
   }
   const enable = async (connection: McpConnectionRead, acknowledgeHighRisk = false) => {
-    if (busy || read?.status !== 'ready') return
+    if (writing.current || busy || reading || read?.status !== 'ready' || read.permissionIssue || read.fileIssue) return
+    writing.current = true
+    const revision = readTicket.current
     setBusy(true); setError(''); setNotice('')
     try {
       const result = await port.setEnabled({ serverId: connection.serverId, expectedConfigDigest: read.configDigest, enabled: !connection.enabled, acknowledgeHighRisk })
+      if (revision !== readTicket.current) return
       const failure = outcomeError(result)
       if (failure) {
         setError(failure)
         if (result.status === 'conflict') { setRisk(null); await load() }
         return
       }
-      setRisk(null); await load(); onChanged()
+      if (!await load()) return
+      onChanged()
       setNotice(connection.enabled ? t('已停用，正在进行的操作可能还会继续') : t('已启用，可在助手的「能力」里勾选'))
     } catch (cause) { setError(cause instanceof Error ? cause.message : t('没能更新连接状态')) }
-    finally { setBusy(false) }
+    finally { writing.current = false; setBusy(false) }
   }
   const term = query.trim().toLocaleLowerCase()
   const readyRead = read?.status === 'ready' ? read : null
@@ -216,6 +238,8 @@ export function McpConnections({ client, theme, onChanged, onDirty }: {
   const issueCount = connections.reduce((total, row) => total + row.configurationIssues.length, 0)
     + (readyRead?.fileIssue ? 1 : 0) + (readyRead?.permissionIssue ? 1 : 0)
   const visibleRows = readyRead ? connections.filter(row => !term || row.name.toLocaleLowerCase().includes(term)) : []
+  const probeAllowed = canProbe === true && !!readyRead?.configDigest.trim() && !reading && !busy
+    && !readyRead.permissionIssue && !readyRead.fileIssue
   return <section className="ln-mcp-connections" aria-label={t('MCP 连接管理')}>
     <ExternalMcpSettingsCard client={client}/>
     <div className="ln-panel-title">
@@ -280,8 +304,8 @@ export function McpConnections({ client, theme, onChanged, onDirty }: {
           <p>{connection.transport === 'http' ? t('HTTP 服务') : t('命令行程序')} · {connection.enabled ? t('已启用') : t('已停用')} · {t('{0} 位助手', connection.assignedAgentIds.length)}</p>
           <small>{connection.authentication.credential === 'none' ? t('未设置密钥') : t('密钥由主机保管')}{connection.risk.level === 'high' ? t(' · 高风险') : ''}</small>
           {connection.configurationIssues.map((issue,index) => <p className="ln-native-warning" key={index}>{issue.message}</p>)}
-          {connection.transport === 'http' && <ProbeAddress key={read.configDigest} port={port}
-            serverId={connection.serverId} configDigest={read.configDigest} disabled={busy || read.permissionIssue || Boolean(read.fileIssue)}
+          {connection.transport === 'http' && !!connection.serverId?.trim() && probeAllowed && <ProbeAddress key={read.configDigest} port={port}
+            serverId={connection.serverId} configDigest={read.configDigest} disabled={busy}
             onReload={() => { void load() }}/>}
         </div>
         <div className="ln-mcp-row-actions">
@@ -292,7 +316,7 @@ export function McpConnections({ client, theme, onChanged, onDirty }: {
       {!read.connections.length && !creating && <Empty className="ln-empty--inline"><EmptyHeader><EmptyMedia variant="icon"><Icon name="globe" size={18}/></EmptyMedia><EmptyTitle>{t('还没有 MCP 连接')}</EmptyTitle><EmptyDescription>{t('从市场安装，或填写服务地址或启动命令。新连接默认停用。')}</EmptyDescription></EmptyHeader><EmptyContent><button type="button" className="ln-action is-primary" disabled={busy || read.permissionIssue || Boolean(read.fileIssue)} onClick={() => { setCreating(true); setError(''); setNotice('') }}>{t('添加 MCP')}</button></EmptyContent></Empty>}
     </>}
     {discardCreate && <UnsavedNotice theme={theme} onKeep={() => setDiscardCreate(false)} onDiscard={() => { setDiscardCreate(false); clearDraft(); setError('') }}/>}
-    {savedAction?.client === client && <SavedConnectionDialog action={savedAction} theme={theme} onDirty={setEditDirty} onReload={load}
+    {savedAction?.client === client && <SavedConnectionDialog action={savedAction} theme={theme} onDirty={setEditDirty} onReload={async () => { await load() }}
       onClose={() => setSavedAction(null)} onSaved={message => { setSavedAction(null); setNotice(message); void load(); onChanged() }}/>}
     <SurfaceDialog open={risk !== null} title={t('启用高风险连接？')} description={t('启用后仍需单独选择能使用它的助手')} theme={theme} onClose={() => { if (!busy) setRisk(null) }} className="ln-room-dialog"><div className="ln-room-content"><div className="ln-review-card"><h3>{risk?.name}{risk && ' · '}{risk && mcpLocationLabel(risk.executionLocation)}</h3><p>{risk?.transport === 'stdio' ? t('程序可能读取或修改所在设备上的文件') : t('使用时可能向外部服务发送数据，或修改其中的内容')}</p></div>{error && <FormMessage error>{error}</FormMessage>}<div className="ln-form-actions"><button type="button" className="ln-action" disabled={busy} onClick={() => setRisk(null)}>{t('取消')}</button><button type="button" className="ln-action is-primary" disabled={busy || !risk} onClick={() => { if (risk) void enable(risk,true) }}>{t('确认并启用')}</button></div></div></SurfaceDialog>
   </section>

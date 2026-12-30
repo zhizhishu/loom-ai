@@ -90,6 +90,15 @@
 .ln-top-work{display:flex;align-items:center;justify-content:center;gap:5px;padding:3px 7px;height:30px;border-radius:9px;background:var(--ln-soft-fill);font-size:12px}
 .ln-top-work span{color:#815020;background:#fff1d9;border-radius:4px;padding:0 4px;min-width:16px}
 .ln-window-body{display:flex;flex:1;min-width:0;min-height:0;padding:0}
+/* Settings sits below all portalled editors and confirmations. Its lazy chunk owns the panes. */
+.ln-settings-shade{position:fixed;inset:0;z-index:90;background:#14141a3b;backdrop-filter:blur(1.35px);-webkit-app-region:no-drag}
+.ln-settings-surface{position:absolute;inset:0;z-index:91;display:flex;margin:auto;width:min(860px,100% - 40px);height:min(660px,100% - 40px);border-radius:var(--ln-radius-dialog);overflow:hidden;background:var(--ln-bg);box-shadow:0 20px 64px #0002,0 4px 16px #0001}
+.ln-settings-surface>[data-testid=settings-close]{position:absolute;top:10px;right:12px;z-index:2;width:44px;height:44px}
+@media(max-width:760px){
+  .ln-settings-surface{width:100%;height:100%;border-radius:0;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+  .ln-settings-surface>[data-testid=settings-close]{top:env(safe-area-inset-top);right:env(safe-area-inset-right)}
+  .ln-settings-shade{backdrop-filter:none}
+}
 .ln-rail{display:flex;flex-direction:column;gap:2px;min-width:0}
 .ln-rail .ln-profile-menu-item{width:100%;justify-content:flex-start}
 .ln-rail .ln-icon{width:16px;height:16px}.ln-rail .is-active{background:var(--ln-state-hover)}.ln-rail-bottom{display:flex;flex-direction:column;gap:2px;padding-top:4px;border-top:1px solid var(--ln-soft-line)}
@@ -204,7 +213,7 @@ section.ln-composer{max-height:50dvh;overflow:auto;padding:8px 12px;border-radiu
   .ln-composer-footer :is(.ln-action,.ln-icon-button,.ln-send-button){min-width:44px;min-height:44px;padding-inline:4px;flex-shrink:0}
   .ln-composer-footer .ln-composer-picker{width:44px;justify-content:center}
   .ln-composer-footer>textarea{min-height:44px;padding-block:10px}
-  .ln-composer-picker-label{position:absolute;clip-path:inset(50%);width:1px;height:1px}
+  .ln-composer-footer .ln-composer-picker-label{position:absolute;clip-path:inset(50%);width:1px;height:1px}
 }
 .ln-jump-latest{position:absolute;top:-42px;left:calc(50% - 15px);width:30px;height:30px;display:flex;align-items:center;justify-content:center;border:1px solid var(--ln-line)!important;border-radius:10px!important;background:var(--ln-bg)!important;box-shadow:var(--ln-shadow)!important}
 /* 新消息 pill（Mikka unread-pill）：主体跳最新，× 只关闭；仍放在输入框上方居中。 */

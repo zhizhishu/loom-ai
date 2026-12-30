@@ -7,7 +7,7 @@ const views = [
   { key: 'desktop', width: 1440, height: 900, theme: 'day' },
   { key: 'mobile', width: 390, height: 844, theme: 'night' }
 ]
-const stages = ['single-collapsed', 'single-expanded', 'foreground-ask', 'multi-collapsed', 'multi-expanded', 'quick-assistant', 'settings']
+const stages = ['single-collapsed', 'single-expanded', 'foreground-ask', 'multi-collapsed', 'multi-expanded', 'quick-assistant', 'settings', 'engines', 'mcp', 'computers']
 
 /** Opt-in photo evidence from the already-launched acceptance browser and local fixture. */
 export async function captureGallery(browser, origin, out) {
@@ -160,7 +160,9 @@ export async function captureGallery(browser, origin, out) {
 
       await click('[data-testid="quick-ask-close"]')
       await browser.wait('!' + q('[data-testid="quick-ask-dialog"]') + ' && document.activeElement === ' + q('[data-testid="quick-ask-trigger"]'))
-      await browser.evaluate('localStorage.removeItem("loom.settings.section")')
+      const draft = '保留这份尚未发送的草稿'
+      await insert('.ln-composer textarea', draft)
+      await browser.evaluate('window.galleryEditor = ' + q('.ln-composer textarea') + '; localStorage.removeItem("loom.settings.section")')
       await ctrlShortcut(',', 'Comma', 188)
       await waitPresent('.ln-settings')
       await waitPresent('h1.ln-settings-title')
@@ -170,6 +172,35 @@ export async function captureGallery(browser, origin, out) {
       await browser.wait(q('h1.ln-settings-title') + '.textContent.trim() === "偏好设置" && ' + q(current) + '?.textContent.trim() === "偏好设置"')
       shots.push(await shot('gallery-' + view.key + '-settings', view, 'single-running',
         'settings opened by Ctrl+, shortcut; default preferences section active'))
+      const section = async id => {
+        if (view.key === 'mobile') {
+          await click('.ln-settings-toggle')
+          await waitPresent('.ln-settings-panel[data-open=true]')
+          await settle()
+        }
+        const nav = '[data-settings-section="' + id + '"]'
+        await click(nav)
+        await browser.wait(q(nav) + '?.getAttribute("aria-current") === "page" && ' + q('.ln-settings-toggle') + '?.getAttribute("aria-expanded") === "false"')
+      }
+      await section('runtime')
+      await browser.wait(q('[data-runtime="codex-cli"]') + '?.textContent.includes("需要登录") && ' + q('[data-runtime="deepseek-harness"]') + '?.textContent.includes("已发现 · 待检查")')
+      if (await browser.evaluate('!!' + q('.ln-external-row .is-connected'))) throw Error('Unverified CLI reported as connected')
+      shots.push(await shot('gallery-' + view.key + '-engines', view, 'single-running', 'read-only engine status and login required'))
+      await section('connections')
+      await settle()
+      await click('[data-testid="plugins-mcp"]')
+      await waitPresent('[data-testid="mcp-connection"]')
+      if (await browser.evaluate('!!' + q('.ln-mcp-probe'))) throw Error('Member offered an owner-only probe')
+      shots.push(await shot('gallery-' + view.key + '-mcp', view, 'single-running', 'member view of saved connection'))
+      await section('devices')
+      await waitPresent('[data-node-id="gallery-0"] [data-screen-capability="available"]')
+      await waitPresent('[data-node-id="gallery-1"]')
+      if (await browser.evaluate('!!' + q('[data-node-id="gallery-1"] [data-screen-capability="available"]'))) throw Error('Stale screen capability on offline computer')
+      shots.push(await shot('gallery-' + view.key + '-computers', view, 'single-running', 'online and offline computer fixtures'))
+      await click('[data-testid="settings-close"]')
+      await browser.wait('!' + q('.ln-settings-surface') + ' && window.galleryEditor === ' + q('.ln-frame:not([inert]) .ln-composer textarea')
+        + ' && document.activeElement === window.galleryEditor && window.galleryEditor.value.includes(' + JSON.stringify(draft) + ')')
+      if (browser.errors.length) throw Error(browser.errors.join('\n'))
     }
     const expected = views.flatMap(({ key }) => stages.map(stage => 'gallery-' + key + '-' + stage))
     const missing = expected.filter(name => !shots.some(entry => entry.file === name + '.png'))

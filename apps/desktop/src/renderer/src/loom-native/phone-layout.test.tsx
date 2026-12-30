@@ -304,15 +304,16 @@ describe('phone CSS keeps the five flows usable at 390x844', () => {
     expect(settingsPhone).toMatch(/\.ln-settings-current\{[^}]*min-height:44px/)
     expect(settingsPhone).toMatch(/\.ln-settings-toggle\{[^}]*min-width:44px/)
     expect(settingsPhone).toMatch(/\.ln-settings-toggle\{[^}]*min-height:44px/)
-    // 展开面板：搜索 + 11 个分区共用一条单行横滚 chip 条。
-    expect(settingsPhone).toMatch(/\.ln-settings-nav\{[^}]*flex-direction:row/)
-    expect(settingsPhone).toMatch(/\.ln-settings-nav\{[^}]*flex-wrap:nowrap/)
-    expect(settingsPhone).toMatch(/\.ln-settings-nav\{[^}]*overflow-x:auto/)
-    expect(settingsPhone).toMatch(/\.ln-settings-nav\{[^}]*min-width:0/)
-    expect(settingsPhone).toMatch(/\.ln-settings-group\{display:contents\}/)
-    expect(settingsPhone).toMatch(/\.ln-settings-item\{[^}]*flex:0 0 auto/)
+    // Bottom sheet: single vertical scrollport, not a horizontal strip hiding sections.
+    expect(settingsPhone).toMatch(/\.ln-settings-panel\{[^}]*position:absolute;[^}]*inset:auto 0 0;[^}]*overflow:auto/)
+    expect(settingsPhone).toMatch(/\.ln-settings-panel\{[^}]*max-height:82%;[^}]*overscroll-behavior:contain/)
+    expect(settingsCss).toMatch(/\.ln-settings-nav\{[^}]*flex-direction:column;[^}]*min-width:0/)
+    expect(settingsPhone).not.toMatch(/\.ln-settings-nav\{[^}]*flex-direction:row/)
+    expect(settingsPhone).toMatch(/\.ln-settings-scrim\{[^}]*inset:0/)
+    expect(settingsPhone).toMatch(/\.ln-settings-search input\{[^}]*font-size:16px;[^}]*min-height:44px/)
     expect(settingsPhone).toMatch(/\.ln-settings-item\{[^}]*min-height:44px/)
     expect(settingsPhone).toMatch(/\.ln-settings-search\{[^}]*min-height:44px/)
+    expect(settingsPhone).toMatch(/\.ln-settings-current \.ln-settings-title\{[^}]*position:static/)
     // 收起后面板整块 display:none：不在 Tab 顺序里，也不进无障碍树。
     expect(settingsPhone).toMatch(/\.ln-settings-panel\[data-open="false"\]\{display:none\}/)
     // 同一个面板在桌面上仍要显示，所以 `hidden` 只在手机上生效；base 里的 [hidden] 规则负责让它压过 display。
@@ -320,9 +321,9 @@ describe('phone CSS keeps the five flows usable at 390x844', () => {
     // 没有任何超过触达尺寸的固定 min-width 能把 390px 视图撑出横向滚动。
     const fixedWidths = [...settingsPhone.matchAll(/min-width:(\d+)px/g)].map(match => Number(match[1]))
     expect(fixedWidths.every(width => width <= 44)).toBe(true)
-    // 桌面两栏保持现状：收起栏不出现，分区列仍是固定 240px 的第一栏。
+    // 桌面两栏保持现状：收起栏不出现，分区列为 232px 的第一栏。
     expect(settingsCss).toMatch(/\.ln-settings-current\{display:none\}/)
-    expect(settingsCss).toMatch(/\.ln-settings-list\{[^}]*flex:0 0 240px/)
+    expect(settingsCss).toMatch(/\.ln-settings-list\{[^}]*flex:0 0 232px/)
     expect(settingsCss).toMatch(/\.ln-settings-body\{[^}]*overflow:auto/)
   })
 
