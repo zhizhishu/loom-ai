@@ -115,9 +115,10 @@ commits atomically; a storage failure leaves the old registry usable. Last use i
 access and captured by existing registry writes, without a disk write per request. Older stored records without this
 optional field still load. Normal Host restart preserves every unexpired stored Session.
 
-The private auth document is still refused when it exceeds 65,536 bytes on read, so unbounded growth is limited by that
-size rather than by a count. An older build that still enforces the former 16-device and 32-Session limits refuses to
-load a document that exceeds them.
+`web-auth.json` is limited to 1 MiB (1,048,576 bytes) on both read and write. The Host rejects larger files before
+parsing JSON. If the serialized document would exceed the limit, the Host returns a storage error before creating a
+temporary file, leaving the committed file and live registry unchanged. Older builds may still enforce a 64 KiB read
+limit, a 16-device limit or a 32-Session limit.
 
 ### Session lifetime and renewal
 

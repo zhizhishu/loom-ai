@@ -31,6 +31,7 @@ const DEFAULT_DEVICE_LABEL: &str = "Web 设备";
 const LOGIN_ATTEMPTS: usize = 12;
 const LOGIN_WINDOW: Duration = Duration::from_secs(60);
 const STORE_FILE: &str = "web-auth.json";
+const MAX_STORE_BYTES: usize = 1024 * 1024;
 /// Additional fixed member identities for boundary multi-user simulation are
 /// read from this environment variable as `userId=token,userId=token`. The token
 /// text only bounds and de-duplicates the configured rows: a configured Token is
@@ -656,6 +657,7 @@ fn open_store_file(path: &Path) -> Result<std::fs::File> {
     })
 }
 fn write_store_file(path: &Path, bytes: &[u8]) -> Result<()> {
+    ensure!(bytes.len() <= MAX_STORE_BYTES, AuthStoreFailure::Save);
     #[cfg(windows)]
     let written = loom_core::platform::atomic_write_web_auth_bytes(
         path.parent().expect("store parent"),
@@ -711,10 +713,10 @@ fn read_store(path: &Path) -> Result<Option<StoredAuth>> {
     }
     let mut bytes = Vec::new();
     open_store_file(path)?
-        .take(65537)
+        .take(MAX_STORE_BYTES as u64 + 1)
         .read_to_end(&mut bytes)
         .context(AuthStoreFailure::Read)?;
-    ensure!(bytes.len() <= 65536, AuthStoreFailure::Content);
+    ensure!(bytes.len() <= MAX_STORE_BYTES, AuthStoreFailure::Content);
     let stored: StoredAuth = serde_json::from_slice(&bytes).context(AuthStoreFailure::Content)?;
     ensure!(
         matches!(stored.version, 1 | 2)
@@ -804,7 +806,7 @@ pub fn stored_administrator_token(data_dir: &Path) -> Result<Option<String>> {
 /// Explicit v2→v1 store rewrite used by the Host/Server rollback commands.
 /// Device rows and per-session device ids are v2-only and are dropped; the
 /// administrator token and all stored sessions survive. An older reader may
-/// still reject a document with more sessions than it supports.
+/// still reject a document that exceeds its byte or session count limit.
 /// Owner-created member accounts and their id reservations are also
 /// v2-only: an old binary cannot authenticate them at all, so they are dropped and
 /// must be re-created (by configuration or after the upgrade) once LOOM is
@@ -2451,7 +2453,6 @@ mod tests {
         drop(registry);
         for bytes in [
             b"{broken".to_vec(),
-            vec![b' '; 65537],
             serde_json::to_vec(&StoredAuth {
                 version: 3,
                 administrator_token: replacement.clone(),
@@ -2473,6 +2474,70 @@ mod tests {
             );
             assert_eq!(std::fs::read(&path).unwrap(), bytes);
         }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn auth_store_size_limit_applies_to_reads_and_writes_before_publication() {
+        let parent = std::fs::canonicalize(std::env::temp_dir()).unwrap();
+        let root = parent.join(format!("loom-auth-size-{}", new_token().unwrap()));
+        loom_core::platform::prepare_private_directory(&root).unwrap();
+        let path = root.join(STORE_FILE);
+        let clock = Arc::new(|| 1_800_000_000_000_u64);
+        let open = || Sessions::open_with_clock(&root, None, clock.clone());
+        let registry = open().unwrap();
+        let (bearer, _) = registry.login(&registry.administrator_token()).unwrap();
+        drop(registry);
+
+        // Fill the document in one write, leaving less than one device row free.
+        let mut store = read_store(&path).unwrap().unwrap();
+        let device = store.devices[0].clone();
+        let row_bytes = serde_json::to_vec(&device).unwrap().len() + 1; // leading comma
+        let remaining = MAX_STORE_BYTES - serde_json::to_vec(&store).unwrap().len();
+        for index in 0..remaining / row_bytes {
+            store.devices.push(StoredDevice {
+                id: format!("{index:064x}"),
+                ..device.clone()
+            });
+        }
+        let mut bytes = serde_json::to_vec(&store).unwrap();
+        assert!(bytes.len() > 64 * 1024 && bytes.len() <= MAX_STORE_BYTES);
+        bytes.resize(MAX_STORE_BYTES, b' ');
+        write_store_file(&path, &bytes).unwrap();
+        let registry = open().unwrap();
+        let live = registry.authenticate(&bearer).unwrap();
+
+        // A real issuance cannot fit, even after serialization drops the padding.
+        let ticket = registry.login_ticket().unwrap();
+        let grant = registry.authorize_ticket(&ticket).unwrap();
+        assert!(matches!(
+            registry.issue_ticket(grant, new_token().unwrap()),
+            Err(LoginFailure::Storage(AuthStoreFailure::Save))
+        ));
+        assert!(registry.authorize_ticket(&ticket).is_ok());
+        assert!(registry.is_live(&live));
+        assert_eq!(registry.count(), 1);
+        assert!(registry.state.lock().unwrap().devices == store.devices);
+        assert!(std::fs::read(&path).unwrap() == bytes);
+        drop(registry);
+
+        // One more space is still valid JSON. Only the byte limit can reject it.
+        bytes.push(b' ');
+        let error = write_store_file(&path, &bytes).unwrap_err();
+        assert_eq!(
+            error.downcast_ref::<AuthStoreFailure>(),
+            Some(&AuthStoreFailure::Save)
+        );
+        assert!(std::fs::read(&path).unwrap() == bytes[..MAX_STORE_BYTES]);
+
+        // Simulate an external writer bypassing the size guard on the private file.
+        std::fs::write(&path, &bytes).unwrap();
+        let error = open().err().expect("oversized store must fail");
+        assert_eq!(
+            error.downcast_ref::<AuthStoreFailure>(),
+            Some(&AuthStoreFailure::Content)
+        );
+        assert!(std::fs::read(&path).unwrap() == bytes);
         std::fs::remove_dir_all(root).unwrap();
     }
 
