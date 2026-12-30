@@ -100,24 +100,24 @@ The browser checks the response protocol before mounting business pages or sendi
 Fresh login creates a Core-owned random 256-bit editor identity and an independent random recovery proof.
 Core persists only the proof digest, bound to the current Owner; the Host first verifies administrator authentication,
 a valid login ticket or an existing Bearer Session before resolving the editor. A client ID, Draft ID or proof alone never authenticates
-a Session. Another client's proof cannot resume the named editor. Reauthentication replaces that editor's old Session,
-including at session capacity. Rotation and explicit Web disable fence an in-flight login as well as existing Sessions.
+a Session. Another client's proof cannot resume the named editor. Reauthentication replaces that editor's old Session. Rotation and explicit Web disable fence an in-flight login as well as existing Sessions.
 
-### Bounded Session admission
+### Session admission
 
-The registry retains at most 32 Sessions. Login, QR exchange and fork first remove expired Sessions and replace any
-Session for the same proven editor. If still full, admission reclaims the least recently authenticated idle Session.
-An authenticated in-flight request or open SSE stream pins its Session; the fork request also pins its parent. Selection,
-authentication and persistence share the registry lock, so a newly authenticated request cannot race with reclamation.
-If all slots are in use, admission returns the existing capacity error instead of revoking an online Session.
+The registry sets no limit on the number of Sessions or login devices. Login, QR exchange and fork first remove expired
+Sessions and replace any Session for the same proven editor. No idle Session is reclaimed and no new login is refused
+because of how many Sessions or devices exist; a new device never removes a revoked or offline device record.
+Session expiry, explicit revocation, logout, rotation and the login attempt throttle are unchanged.
 
-Closing a tab does not revoke credentials. Sequential closes/reopens can reclaim older idle records without exhausting
-the cap, while live tabs retain their independent Bearers and drafts. An idle Session reclaimed under capacity pressure
-cannot authenticate or renew; the unchanged long login Token can issue another Session using the same admission policy.
-Reclamation never extends expiry or transfers editor/draft ownership. The removal and new Session commit atomically;
-a storage failure leaves the old registry usable. Last use is updated in memory on authenticated access and captured by
-existing registry writes, without a disk write per request. Older stored records without this optional field load with
-the oldest priority. Normal Host restart preserves the bounded registry and cannot resurrect a reclaimed Session.
+Closing a tab does not revoke credentials. Sequential closes/reopens keep every unexpired Session, and live tabs retain
+their independent Bearers and drafts. Admission never extends expiry or transfers editor/draft ownership. The new Session
+commits atomically; a storage failure leaves the old registry usable. Last use is updated in memory on authenticated
+access and captured by existing registry writes, without a disk write per request. Older stored records without this
+optional field still load. Normal Host restart preserves every unexpired stored Session.
+
+The private auth document is still refused when it exceeds 65,536 bytes on read, so unbounded growth is limited by that
+size rather than by a count. An older build that still enforces the former 16-device and 32-Session limits refuses to
+load a document that exceeds them.
 
 ### Session lifetime and renewal
 
