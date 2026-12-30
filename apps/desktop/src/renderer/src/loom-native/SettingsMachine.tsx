@@ -53,7 +53,7 @@ import { readMcpConnections } from './mcp-service'
 import { RuntimeConnectionSettings } from './RuntimeConnectionSettings'
 import { Avatar } from './Avatar'
 import { ComposerModelPicker, type RuntimeSaved } from './ComposerModelPicker'
-import { settingsPortKey } from './settings-navigation'
+import { ownerAdminPort, settingsPortKey } from './settings-navigation'
 import type { AgentProfile } from './types'
 import {
   createRuntimeSetupPort,
@@ -241,7 +241,7 @@ export function RuntimeSection(props: SettingsMachineProps & {
   onConnections(runtime?: ProductRuntimeKind): void; onManageAssistants(): void
 }) {
   const { environment } = props
-  const canManage = Boolean(environment.desktop) || environment.admin?.viewer?.role === 'owner'
+  const canManage = Boolean(environment.desktop || ownerAdminPort(environment.admin))
   return <RuntimeSettings key={`${settingsPortKey(environment.client)}:${canManage}`} {...props} canManage={canManage}/>
 }
 
@@ -543,7 +543,7 @@ export function ConnectionsSection({ environment, theme, threadId, onChanged, on
   const t = useUiText()
   const client = environment.client
   const workbench = environment.workbench
-  const canManageConnections = Boolean(environment.desktop) || environment.admin?.viewer?.role === 'owner'
+  const canManageConnections = Boolean(environment.desktop || ownerAdminPort(environment.admin))
   const capabilityPort = useMemo(() => createCapabilityPort(client), [client])
   const [catalog, setCatalog] = useState<NativeCatalog | null>(null)
   const [discoveryError, setDiscoveryError] = useState('')

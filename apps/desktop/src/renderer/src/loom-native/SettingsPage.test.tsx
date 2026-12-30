@@ -311,6 +311,18 @@ describe('settings page', () => {
     expect(source).toContain('const active = availableSettingsSection(section, { admin: adminPort !== undefined })')
     expect(source).toContain('onSection(DEFAULT_SETTINGS_SECTION)')
   })
+  it('does not expose admin navigation or a users deep link for a member or an unidentified owner', () => {
+    for (const viewer of [{ role: 'member', userId: 'member' }, { role: 'owner', userId: ' ' }] as const) {
+      const admin = { viewer }
+      const html = page('users', new Proxy(desktopEnvironment(), {
+        get: (target, key) => key === 'admin' ? admin : Reflect.get(target, key)
+      }))
+      expect(html).toContain('aria-label="设置：偏好设置"')
+      expect(html).not.toContain('多用户管理')
+      expect(html).not.toContain('发信邮箱')
+      expect(html.match(/class="ln-settings-item/g)).toHaveLength(9)
+    }
+  })
   it('renders the admin console on its own page for an owner with an admin port', () => {
     const html = page('users', adminEnvironment())
     expect(h1(html)).toBe(1)

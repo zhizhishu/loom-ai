@@ -7,6 +7,7 @@ import { hostFeatureError, type NativeCapability, type NativeCatalog } from './h
 import { CapabilityDraftFields } from './CapabilityHubPanels'
 import { ChoiceMenu, FormMessage, SurfaceDialog } from './Controls'
 import { McpConnections } from './McpConnections'
+import { ownerAdminPort } from './settings-navigation'
 import { McpBadges, useManagedMcp } from './CapabilityLibrary'
 import { hookRunSupport } from './CapabilityPanel'
 import { hookRiskWarning, sourceStateLabel, sourceExplanation, sourceTotals, discoveryExplanation } from './native-source-presentation'
@@ -49,7 +50,7 @@ export function AssistantCapabilityPicker({ environment, catalogAgentId, runtime
   const [notice,setNotice] = useState('')
   const [review,setReview] = useState<NativeImportReview | null>(null)
   const [connections,setConnections] = useState(false)
-  const canManageMcp = Boolean(environment.desktop) || environment.admin?.viewer?.role === 'owner'
+  const canManageMcp = Boolean(environment.desktop || ownerAdminPort(environment.admin))
   const [importOpen,setImportOpen] = useState(false)
   const [importView,setImportView] = useState<'menu' | 'native'>('menu')
   const [skillVersions,setSkillVersions] = useState<Record<string,number>>({})

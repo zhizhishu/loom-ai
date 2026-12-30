@@ -19,7 +19,7 @@ import {
   identityDraftIssue,
   type IdentityDraft
 } from '../member-identity-draft'
-import { assertApplied } from '../member-runtime-commands'
+import { assertApplied, commandCodeLabel } from '../member-runtime-commands'
 import { getInterfaceLanguage, uiAttribute } from '../interface-language'
 import { displayAgentName, displayAgentPurpose, displayAgentRole } from '../seed-copy'
 
@@ -382,6 +382,14 @@ export function assistantRuntimeAvailabilityLabel(option: AssistantRuntimeOption
   return uiAttribute('{0} 个可选模型', option.models.length) + (option.models.length === 0 ? uiAttribute(' · 默认模型需运行验证') : '')
 }
 
+/** Only an explicit Core rejection establishes a conflict. A lost or incomplete receipt does not. */
+export class AssistantRuntimeReviewRequired extends Error {
+  constructor(readonly reason: 'conflict' | 'unconfirmed', message = uiAttribute('智能体配置的保存结果暂时不可用，请重新载入后核对。')) {
+    super(message)
+    this.name = 'AssistantRuntimeReviewRequired'
+  }
+}
+
 /** Save one exact-version Runtime choice; returns the receipt's new profile version. */
 export async function saveAssistantRuntime({
   client,
@@ -409,19 +417,25 @@ export async function saveAssistantRuntime({
     permissions: structuredClone(choice.permissions),
     ...(choice.adapterKind === 'pi' && choice.piPurge ? { piPurge: structuredClone(choice.piPurge) } : {})
   }
-  const result = await client.request<StoredCommandResult | null>('members.runtime.set', {
-    commandId: newCommandId(),
-    command
-  })
-  if (!result || typeof result.status !== 'string') {
-    throw new Error(uiAttribute('智能体配置的保存结果暂时不可用，请重新载入后核对。'))
+  let result: StoredCommandResult | null
+  try {
+    result = await client.request<StoredCommandResult | null>('members.runtime.set', { commandId: newCommandId(), command })
+  } catch {
+    throw new AssistantRuntimeReviewRequired('unconfirmed')
   }
-  assertApplied(result)
-  const version = result.payload.version
-  if (result.status !== 'applied' || !Number.isSafeInteger(version) || (version as number) <= agent.version) {
-    throw new Error(uiAttribute('智能体配置已提交，但暂时无法确认最新版本，请重新载入后核对。'))
+  if (result?.status === 'rejected' && typeof result.code === 'string' && result.code) {
+    if (result.code === 'agent_profile.version_conflict' || result.code === 'version_conflict') {
+      throw new AssistantRuntimeReviewRequired('conflict', commandCodeLabel(result.code))
+    }
+    assertApplied({ ...result, payload: result.payload ?? {} })
   }
-  return { version: version as number }
+  if (result?.status !== 'applied') throw new AssistantRuntimeReviewRequired('unconfirmed')
+  const version = result.payload?.version
+  if (typeof version !== 'number' || !Number.isSafeInteger(version) || version <= command.expectedVersion
+    || (result.payload.agentId !== undefined && result.payload.agentId !== command.agentId)) {
+    throw new AssistantRuntimeReviewRequired('unconfirmed', uiAttribute('智能体配置已提交，但暂时无法确认最新版本，请重新载入后核对。'))
+  }
+  return { version }
 }
 
 // ------------------------------------------------------------------- identity

@@ -4,14 +4,14 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentProfile } from '@contracts'
 import { ThreadClientProvider, type ThreadClient } from '../camp-client'
-import { ComputerAgentAccess } from './ComputerAgentAccess'
+import { ComputerAgentAccess, computerAgentMaxGrantSeconds } from './ComputerAgentAccess'
 import { ComputerPanel } from './ComputerPanel'
 import type { ComputerAgentPort, ComputerPort } from './host-services'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 const agent = { agentId: 'solo', displayName: 'Solo', runtimeConfiguration: { adapterKind: 'pi' } } as unknown as AgentProfile
 let host: HTMLDivElement, root: Root
-async function flushPromises(): Promise<void> { for (let step = 0; step < 6; step += 1) await Promise.resolve() }
+async function flushPromises(): Promise<void> { for (let step = 0; step < 12; step += 1) await Promise.resolve() }
 beforeEach(() => { vi.useFakeTimers(); host = document.createElement('div'); document.body.append(host); root = createRoot(host) })
 afterEach(() => { act(() => root.unmount()); host.remove(); vi.useRealTimers() })
 
@@ -422,5 +422,185 @@ describe('computer approval polling', () => {
     await act(async () => { vi.advanceTimersByTime(400) })
     expect(host.querySelectorAll('.ln-approval-request')).toHaveLength(0)
     expect(onTarget).toHaveBeenLastCalledWith(null)
+  })
+
+  it('confirms assistant, computer, scope and the Host maximum before granting', async () => {
+    const client = { request: vi.fn(async () => ({ configDigest: 'd'.repeat(64), servers: [] })) } as unknown as ThreadClient
+    const bounds = { x: 0, y: 0, width: 800, height: 600 }
+    const device = { deviceId: 'screen', platform: 'linux', bounds }
+    const now = Date.now()
+    const created = { grantId: 'g1', assistantId: 'solo', deviceId: 'screen', nodeId: 'node-a', serverId: null,
+      scope: 'control', state: 'active', expiresAt: now + 120_000, validForSeconds: 120 }
+    const list = vi.fn()
+      .mockResolvedValueOnce({ grants: [], limits: { configured: true, runtimes: ['pi'], piEnabled: true, maxGrantSeconds: 120 } })
+      .mockResolvedValue({ grants: [created], limits: { configured: true, runtimes: ['pi'], piEnabled: true, maxGrantSeconds: 120 } })
+    const grant = vi.fn().mockResolvedValue(created)
+    const port = { list, grant } as unknown as ComputerAgentPort
+    await act(async () => { root.render(<ThreadClientProvider client={client}><ComputerAgentAccess port={port} client={client} agent={agent}
+      device={device} nodeId="node-a" theme="day"/></ThreadClientProvider>) })
+    await act(async () => { await flushPromises() })
+    expect(host.textContent).toContain('每次最长 2 分钟')
+    expect(host.textContent).not.toContain('五分钟')
+    await act(async () => { [...host.querySelectorAll('button')].find(button => button.textContent === '授权电脑操作')!.click() })
+    await act(async () => { await flushPromises() })
+    const confirmCard = document.querySelector('[data-confirm="grant"]')!
+    expect(confirmCard.querySelector('[data-confirm-field="assistant"]')?.textContent).toContain('Solo')
+    expect(confirmCard.querySelector('[data-confirm-field="device"]')?.textContent).toContain('远程设备')
+    expect(confirmCard.querySelector('[data-confirm-field="device"]')?.textContent).toContain('node-a')
+    expect(confirmCard.querySelector('[data-confirm-field="device"]')?.textContent).toContain('screen')
+    expect(confirmCard.querySelector('[data-confirm-field="scope"]')?.textContent).toContain('查看与点击、输入')
+    expect(confirmCard.querySelector('[data-confirm-field="duration"]')?.textContent).toContain('2 分钟')
+    expect(confirmCard.textContent).not.toContain('五分钟')
+    expect(document.querySelector('[data-slot="dialog"]')?.textContent).toContain('本次授权最长 2 分钟')
+    await act(async () => { [...document.querySelectorAll('button')].find(button => button.textContent === '允许本次')!.click() })
+    await act(async () => { await flushPromises() })
+    expect(grant).toHaveBeenCalledWith({ assistantId: 'solo', deviceId: 'screen', scope: 'control', expectedConfigDigest: 'd'.repeat(64), ttlSeconds: 120 })
+    expect(host.textContent).toContain('已授权。下次发消息时，助手就能使用电脑工具。')
+    expect(host.querySelector('.ln-computer-grant-row')?.getAttribute('data-state')).toBe('active')
+  })
+
+  it('does not invalidate the first mode receipt on a second click in the same turn', async () => {
+    const client = {} as ThreadClient
+    const setMode = vi.fn(async () => ({ assistantId: 'solo', mode: 'full' }))
+    const port = { list: vi.fn(async () => ({ grants: [], limits: { configured: true, runtimes: ['pi'], piEnabled: true, maxGrantSeconds: 300 } })),
+      modeStatus: vi.fn(async () => ({ assistantId: 'solo', mode: 'ask' })), setMode } as unknown as ComputerAgentPort
+    await act(async () => { root.render(<ThreadClientProvider client={client}><ComputerAgentAccess port={port} client={client}
+      agent={agent} allowModeChange device={null} theme="day"/></ThreadClientProvider>) })
+    const full = [...host.querySelectorAll('button')].find(button => button.textContent === '全权限')!
+    await act(async () => { full.click(); full.click(); await flushPromises() })
+    expect(setMode).toHaveBeenCalledTimes(1)
+    expect(full.classList.contains('is-primary')).toBe(true)
+  })
+
+  it('never requests longer than the product limit, even if a server offers more', () => {
+    const limits = { configured: true, reason: null, maxGrants: 64, runtimes: ['pi'], piEnabled: true, maxGrantSeconds: 3600 }
+    expect(computerAgentMaxGrantSeconds(limits)).toBe(300)
+    expect(computerAgentMaxGrantSeconds({ ...limits, maxGrantSeconds: 90 })).toBe(90)
+    expect(computerAgentMaxGrantSeconds(undefined)).toBeNull()
+  })
+
+  it('refuses to open a grant when the Host publishes no positive maximum', async () => {
+    const client = {} as ThreadClient
+    const device = { deviceId: 'screen', platform: 'linux', bounds: { x: 0, y: 0, width: 800, height: 600 } }
+    const port = { list: vi.fn().mockResolvedValue({ grants: [], limits: { configured: true, runtimes: ['pi'], piEnabled: true, maxGrantSeconds: 0 } }) } as unknown as ComputerAgentPort
+    await act(async () => { root.render(<ThreadClientProvider client={client}><ComputerAgentAccess port={port} client={client} agent={agent} device={device} theme="day"/></ThreadClientProvider>) })
+    await act(async () => { await flushPromises() })
+    expect(host.textContent).toContain('当前连接未公布最长授权时长，暂时无法发起授权。')
+    expect(host.textContent).not.toContain('五分钟')
+    expect([...host.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === '授权查看')!.disabled).toBe(true)
+    expect([...host.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === '授权电脑操作')!.disabled).toBe(true)
+  })
+
+  it('sends at most one grant and one revoke from two clicks in the same tick', async () => {
+    const client = { request: vi.fn(async () => ({ configDigest: 'd'.repeat(64), servers: [] })) } as unknown as ThreadClient
+    const bounds = { x: 0, y: 0, width: 800, height: 600 }
+    const device = { deviceId: 'screen', platform: 'linux', bounds }
+    const now = Date.now()
+    const limits = { configured: true, runtimes: ['pi'], piEnabled: true, maxGrantSeconds: 300 }
+    const created = { grantId: 'g1', assistantId: 'solo', deviceId: 'screen', nodeId: 'node-a', serverId: null,
+      scope: 'view', state: 'active', expiresAt: now + 300_000, validForSeconds: 300 }
+    let finishGrant!: (value: unknown) => void
+    const grant = vi.fn(() => new Promise(resolve => { finishGrant = resolve }))
+    let finishRevoke!: (value: unknown) => void
+    const revoke = vi.fn(() => new Promise(resolve => { finishRevoke = resolve }))
+    const list = vi.fn()
+      .mockResolvedValueOnce({ grants: [], limits })
+      .mockResolvedValueOnce({ grants: [created], limits })
+      .mockResolvedValueOnce({ grants: [{ ...created, state: 'revoked' }], limits })
+      .mockResolvedValueOnce({ grants: [created], limits })
+    const port = { list, grant, revoke } as unknown as ComputerAgentPort
+    await act(async () => { root.render(<ThreadClientProvider client={client}><ComputerAgentAccess port={port} client={client} agent={agent}
+      device={device} nodeId="node-a" theme="day"/></ThreadClientProvider>) })
+    await act(async () => { await flushPromises() })
+    await act(async () => { [...host.querySelectorAll('button')].find(button => button.textContent === '授权查看')!.click() })
+    await act(async () => { await flushPromises() })
+    const confirm = [...document.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === '允许本次')!
+    await act(async () => { confirm.click(); confirm.click() })
+    expect(grant).toHaveBeenCalledTimes(1)
+    await act(async () => { finishGrant(created); await flushPromises() })
+    expect(host.querySelector('.ln-computer-grant-row')?.getAttribute('data-state')).toBe('active')
+    const revokeButton = [...host.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === '撤销')!
+    await act(async () => { revokeButton.click(); revokeButton.click() })
+    expect(revoke).toHaveBeenCalledTimes(1)
+    await act(async () => { finishRevoke({ revoked: true, grantId: 'g1' }); await flushPromises() })
+    expect(host.querySelector('.ln-computer-grant-row')?.getAttribute('data-state')).toBe('revoked')
+    expect(host.textContent).toContain('已撤销电脑权限。')
+    await act(async () => { [...host.querySelectorAll('button')].find(button => button.textContent === '刷新')!.click(); await flushPromises() })
+    expect(host.querySelector('.ln-computer-grant-row')?.getAttribute('data-state')).toBe('revoked')
+    expect(host.querySelector<HTMLButtonElement>('[data-action="revoke-grant"]')?.disabled).toBe(true)
+  })
+
+  it('keeps an unconfirmed revoke visible as unconfirmed, reconciles by reading, and never replays', async () => {
+    const client = {} as ThreadClient
+    const bounds = { x: 0, y: 0, width: 800, height: 600 }
+    const device = { deviceId: 'screen', platform: 'linux', bounds }
+    const now = Date.now()
+    const active = { grantId: 'g1', assistantId: 'solo', deviceId: 'screen', nodeId: 'node-a', serverId: null,
+      scope: 'view', state: 'active', expiresAt: now + 60_000, validForSeconds: 60 }
+    const limits = { configured: true, runtimes: ['pi'], piEnabled: true, maxGrantSeconds: 300 }
+    const list = vi.fn().mockResolvedValue({ grants: [active], limits })
+    const revoke = vi.fn().mockResolvedValue({ revoked: true, grantId: 'another-grant' })
+    const port = { list, revoke } as unknown as ComputerAgentPort
+    await act(async () => { root.render(<ThreadClientProvider client={client}><ComputerAgentAccess port={port} client={client} agent={agent}
+      device={device} nodeId="node-a" theme="day"/></ThreadClientProvider>) })
+    await act(async () => { await flushPromises() })
+    expect(list).toHaveBeenCalledTimes(1)
+    await act(async () => { [...host.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === '撤销')!.click() })
+    await act(async () => { await flushPromises() })
+    expect(revoke).toHaveBeenCalledTimes(1)
+    expect(list).toHaveBeenCalledTimes(2)
+    expect(host.textContent).toContain('尚未确认权限已撤销，请刷新检查。')
+    expect(host.textContent).not.toContain('已撤销电脑权限。')
+    expect(host.querySelector('.ln-computer-grant-row')?.getAttribute('data-state')).toBe('active')
+    await act(async () => { vi.advanceTimersByTime(6000) })
+    expect(revoke).toHaveBeenCalledTimes(1)
+    expect(list).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not claim success when the grant receipt names another node or is already unusable', async () => {
+    const client = { request: vi.fn(async () => ({ configDigest: 'd'.repeat(64), servers: [] })) } as unknown as ThreadClient
+    const bounds = { x: 0, y: 0, width: 800, height: 600 }
+    const device = { deviceId: 'screen', platform: 'linux', bounds }
+    const now = Date.now()
+    const limits = { configured: true, runtimes: ['pi'], piEnabled: true, maxGrantSeconds: 300 }
+    const receipt = { grantId: 'g1', assistantId: 'solo', deviceId: 'screen', nodeId: 'node-b', serverId: null,
+      scope: 'view', state: 'active', expiresAt: now + 60_000, validForSeconds: 60 }
+    const list = vi.fn()
+      .mockResolvedValueOnce({ grants: [], limits })
+      .mockResolvedValue({ grants: [], limits })
+    const grant = vi.fn().mockResolvedValue(receipt)
+    const port = { list, grant } as unknown as ComputerAgentPort
+    await act(async () => { root.render(<ThreadClientProvider client={client}><ComputerAgentAccess port={port} client={client} agent={agent}
+      device={device} nodeId="node-a" theme="day"/></ThreadClientProvider>) })
+    await act(async () => { await flushPromises() })
+    await act(async () => { [...host.querySelectorAll('button')].find(button => button.textContent === '授权查看')!.click() })
+    await act(async () => { await flushPromises() })
+    await act(async () => { [...document.querySelectorAll('button')].find(button => button.textContent === '允许本次')!.click() })
+    await act(async () => { await flushPromises() })
+    expect(grant).toHaveBeenCalledTimes(1)
+    expect(list).toHaveBeenCalledTimes(2)
+    expect(host.textContent).toContain('暂时无法确认授权结果，请刷新后查看。')
+    expect(host.textContent).not.toContain('已授权。')
+    expect(host.querySelectorAll('.ln-computer-grant-row')).toHaveLength(0)
+  })
+
+  it('shows the earlier Host deadline as remaining time and drops usability and success once it passes', async () => {
+    const client = {} as ThreadClient
+    const bounds = { x: 0, y: 0, width: 800, height: 600 }
+    const device = { deviceId: 'screen', platform: 'linux', bounds }
+    const now = Date.now()
+    const grant = { grantId: 'g1', assistantId: 'solo', deviceId: 'screen', nodeId: 'node-a', serverId: null,
+      scope: 'control', state: 'active', expiresAt: now + 300_000, validForSeconds: 300, visibleUntil: now + 2000 }
+    const port = { list: vi.fn().mockResolvedValue({ grants: [grant], limits: { configured: true, runtimes: ['pi'], piEnabled: true, maxGrantSeconds: 300 } }) } as unknown as ComputerAgentPort
+    await act(async () => { root.render(<ThreadClientProvider client={client}><ComputerAgentAccess port={port} client={client} agent={agent}
+      device={device} nodeId="node-a" theme="day"/></ThreadClientProvider>) })
+    await act(async () => { await flushPromises() })
+    expect(host.querySelector('.ln-computer-grant-row')?.getAttribute('data-state')).toBe('active')
+    expect(host.textContent).toContain('剩余约 2 秒')
+    await act(async () => { vi.advanceTimersByTime(2500) })
+    expect(host.querySelector('.ln-computer-grant-row')?.getAttribute('data-state')).toBe('expired')
+    expect(host.querySelector('.ln-computer-agent-access > [role="status"]')?.getAttribute('data-state')).toBe('cleanup')
+    expect(host.textContent).not.toContain('剩余约')
+    expect(host.textContent).toContain('已失效，可清理')
   })
 })

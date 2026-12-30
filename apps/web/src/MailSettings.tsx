@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { FormMessage } from '../../desktop/src/renderer/src/loom-native/Controls'
 import { SettingsLoading } from '../../desktop/src/renderer/src/loom-native/SettingsPrimitives'
 import type { AdminConsolePort } from './AdminConsole'
@@ -38,34 +38,43 @@ function credential(value: string, retain: boolean): Credential {
   return value ? { action: 'replace', value } : { action: retain ? 'retain' : 'clear' }
 }
 
-export function MailSettings({ port }: { port: AdminConsolePort }) {
+export type MailDraftState = { dirty: boolean; busy: boolean }
+type MailSettingsProps = { port: AdminConsolePort; onDraftChange?(state: MailDraftState): void }
+type MailRead = { port: AdminConsolePort; userId: string; config?: AdminMailConfig; failure?: string }
+
+export function MailSettings({ port, onDraftChange }: MailSettingsProps) {
   const t = useAuthMailText()
-  const [config, setConfig] = useState<AdminMailConfig | null>(null)
-  const [failure, setFailure] = useState('')
+  const userId = port.viewer?.role === 'owner' && typeof port.viewer.userId === 'string' ? port.viewer.userId : ''
+  const [loaded, setLoaded] = useState<MailRead | null>(null)
   const [retry, setRetry] = useState(0)
   useEffect(() => {
-    if (!port.adminMailConfig) return
+    setLoaded(null)
+    if (!userId.trim() || !port.adminMailConfig) return
     let current = true
-    setFailure('')
-    void port.adminMailConfig().then(value => {
-      if (current) setConfig(value)
-    }).catch(cause => { if (current) setFailure(authMailError(cause)) })
+    void port.adminMailConfig().then(config => {
+      if (current) setLoaded({ port, userId, config })
+    }).catch(cause => { if (current) setLoaded({ port, userId, failure: authMailError(cause) }) })
     return () => { current = false }
-  }, [port, retry])
+  }, [port, userId, retry])
+  if (!userId.trim()) return null
   if (!port.adminMailConfig) return <FormMessage>{t('当前版本不支持设置发信邮箱')}</FormMessage>
-  if (failure) return <div className="ln-settings-rows ln-settings-inset ln-admin-panel">
-    <FormMessage error>{t(failure)}</FormMessage>
+  // 换身份的第一帧就卸掉旧表单，不能等新端口读完才换掉输入框。
+  const result = loaded?.port === port && loaded.userId === userId ? loaded : null
+  if (result?.failure) return <div className="ln-settings-rows ln-settings-inset ln-admin-panel">
+    <FormMessage error>{t(result.failure)}</FormMessage>
     <button className="ln-action" type="button" onClick={() => setRetry(value => value + 1)}>{t('重试')}</button>
   </div>
-  if (!config) return <SettingsLoading label={t('正在加载发信设置…')} rows={3}/>
-  return <MailForm port={port} initial={config}/>
+  if (!result?.config) return <SettingsLoading label={t('正在加载发信设置…')} rows={3}/>
+  return <MailForm port={port} initial={result.config} onDraftChange={onDraftChange}/>
 }
 
-function MailForm({ port, initial }: { port: AdminConsolePort; initial: AdminMailConfig }) {
+function MailForm({ port, initial, onDraftChange }: MailSettingsProps & { initial: AdminMailConfig }) {
   const t = useAuthMailText()
   const [saved, setSaved] = useState(initial)
   const [draft, setDraft] = useState(() => fields(initial))
   const [busy, setBusy] = useState<'save' | 'test' | null>(null)
+  const inFlight = useRef<symbol | null>(null)
+  const userId = port.viewer.userId
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
   const [recipient, setRecipient] = useState('')
@@ -78,12 +87,34 @@ function MailForm({ port, initial }: { port: AdminConsolePort; initial: AdminMai
     && saved.smtp.security === draft.security && saved.smtp.user === draft.user.trim()
   const keepKey = saved.transport === draft.transport && !!saved.http?.keySet && saved.http.url === draft.url.trim()
   const ready = !dirty && saved.mailEnabled && saved.originReady && saved.source !== 'none'
+  // 只借给设置页两个布尔值；凭据、收件人和配置始终只在当前表单里。
+  useLayoutEffect(() => { onDraftChange?.({ dirty, busy: !!busy }) }, [dirty, busy, onDraftChange])
+  useLayoutEffect(() => () => { onDraftChange?.({ dirty: false, busy: false }) }, [onDraftChange])
+  useLayoutEffect(() => () => { inFlight.current = null }, [])
+
   const update = (changes: Partial<typeof draft>) => {
+    if (managed || !port.saveAdminMailConfig || inFlight.current) return
     setError(''); setMessage('')
     setDraft(previous => ({ ...previous, ...changes }))
   }
-  const save = async () => {
-    if (!port.saveAdminMailConfig || managed || busy) return
+  // 保存和测试共用同步锁，不依赖下一次渲染才生效的 disabled。
+  const submit = async <T,>(kind: 'save' | 'test', request: () => Promise<T>, accept: (reply: T) => void) => {
+    const owner = () => port.viewer?.role === 'owner' && port.viewer.userId === userId
+    if (inFlight.current || !owner()) return
+    const ticket = Symbol()
+    inFlight.current = ticket
+    const current = () => inFlight.current === ticket && owner()
+    setBusy(kind); setError(''); setMessage('')
+    try {
+      const reply = await request()
+      if (current()) accept(reply)
+    } catch (cause) { if (current()) setError(authMailError(cause)) }
+    finally {
+      if (current()) { inFlight.current = null; setBusy(null) }
+    }
+  }
+  const save = () => {
+    if (!port.saveAdminMailConfig || managed || !dirty) return
     const input: AdminMailConfigInput = { transport: draft.transport, from: draft.from.trim() }
     if (smtp && (draft.transport === 'smtp' || draft.host.trim() || draft.user.trim() || draft.password)) {
       input.smtp = { host: draft.host.trim(), port: Number(draft.port), security: draft.security,
@@ -92,25 +123,17 @@ function MailForm({ port, initial }: { port: AdminConsolePort; initial: AdminMai
     if (http && (draft.transport === 'http' || draft.url.trim() || draft.key)) {
       input.http = { url: draft.url.trim(), key: credential(draft.key, keepKey) }
     }
-    setBusy('save'); setError(''); setMessage('')
-    try {
-      const next = await port.saveAdminMailConfig(input)
-      setSaved(next); setDraft(fields(next)); setMessage('已保存')
-    } catch (cause) { setError(authMailError(cause)) }
-    finally { setBusy(null) }
+    void submit('save', () => port.saveAdminMailConfig!(input), next => {
+      setDraft(fields(next)); setSaved(next); setMessage('已保存')
+    })
   }
-  const send = async () => {
-    if (!port.testMail || !ready || busy) return
-    setBusy('test'); setError(''); setMessage('')
-    try {
-      await port.testMail(recipient.trim())
-      setMessage('已提交测试邮件，请查看收件箱')
-    } catch (cause) { setError(authMailError(cause)) }
-    finally { setBusy(null) }
+  const send = () => {
+    if (!port.testMail || !ready || !recipient.trim()) return
+    void submit('test', () => port.testMail!(recipient.trim()), () => setMessage('已提交测试邮件，请查看收件箱'))
   }
 
   return <>
-    <form className="ln-settings-rows ln-settings-inset ln-admin-panel" onSubmit={event => { event.preventDefault(); void save() }}>
+    <form className="ln-settings-rows ln-settings-inset ln-admin-panel" autoComplete="off" onSubmit={event => { event.preventDefault(); save() }}>
       <fieldset className="ln-admin-form" disabled={managed || !!busy || !port.saveAdminMailConfig}>
         <div className="ln-admin-tabs ln-admin-wide ln-segment-tabs" role="group" aria-label={t('发信方式')}>
           {(['smtp', 'http', 'auto'] as const).map(mode =>
@@ -172,10 +195,10 @@ function MailForm({ port, initial }: { port: AdminConsolePort; initial: AdminMai
           : !saved.originReady ? t('请先在服务器上设置公开访问地址') : t('发信服务尚未启用')}</small>}
     </form>
     {ready && port.testMail && <form className="ln-settings-rows ln-settings-inset ln-admin-panel ln-admin-test"
-      onSubmit={event => { event.preventDefault(); void send() }}>
+      onSubmit={event => { event.preventDefault(); send() }}>
       <label className="ln-field"><span>{t('收件邮箱')}</span>
-        <input type="email" autoComplete="email" required value={recipient} disabled={!!busy}
-          onChange={e => { setRecipient(e.target.value); setMessage(''); setError('') }}/>
+        <input type="email" autoComplete="off" required value={recipient} disabled={!!busy}
+          onChange={e => { if (!inFlight.current) { setRecipient(e.target.value); setMessage(''); setError('') } }}/>
       </label>
       <button type="submit" className="ln-action" disabled={!!busy}>
         {busy === 'test' ? t('正在发送…') : t('发一封测试邮件')}</button>

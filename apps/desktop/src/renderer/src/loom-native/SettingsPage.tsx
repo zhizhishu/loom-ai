@@ -1,12 +1,14 @@
 // LOOM 设置工作台的组装层，属 LOOM 自有实现。
+// 浮层与分区交互参考 rokbot packages/web-ui/src/components/settings/SettingsModal.tsx:319-445
+// Copyright (c) 2026 rokbot contributors · MIT；沿用 LOOM 的 ConfirmDialog 和离开确认。
 // 职责边界：本文件只负责四件事——持有当前分区与手机分区面板的开合、把「未保存改动」
-// （连接草稿与个人资料草稿）的离开 guard 借给宿主（轨道/会话等离开路径都要先问过）、为每个分区画全页唯一的 h1 并套上
+// （连接、个人资料、发信设置）的离开 guard 借给宿主（轨道/会话等离开路径都要先问过）、为每个分区画全页唯一的 h1 并套上
 // 只重载本区的错误边界、把「运行端」里点开的引擎带进「连接」分区。分区内容一律由
 // SettingsPersonal / SettingsMachine 及其引用的业务模块提供，本页不自己读写 Host。
 // 「账户」仅在 Web 接线注入 `account` 端口时分栏；
 // 「用户与权限」整区只在注入 `admin` 端口（Web 的所有者）时进导航，桌面端与成员看不到，
 // 拿着 `?section=users` 深链接进来也会落回偏好设置。旧的云账号区（发成员 Token）已退役、不再挂载。
-import { Component, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Component, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { WorkspaceSelection } from '@contracts'
 import type { BusinessEnvironment, CloudPeopleApi, CloudUser, CloudUserCreation } from '../business-environment'
 import { uiAttribute, useUiText } from '../interface-language'
@@ -25,7 +27,7 @@ import {
 import { ConnectionsSection, DeviceSection, RuntimeSection, WorkspaceDirectorySection, type SettingsMachineProps } from './SettingsMachine'
 import { AdminConsole } from '../../../../../web/src/AdminConsole'
 import type { ProductRuntimeKind } from './runtime-setup-service'
-import type { SettingsLeaveGuard } from './settings-navigation'
+import { ownerAdminPort, settingsPortKey, type SettingsLeaveGuard } from './settings-navigation'
 export type { SettingsLeaveGuard } from './settings-navigation'
 import './settings-page.css'
 
@@ -99,57 +101,55 @@ export function SettingsPage({
   const phone = usePhoneSettingsNav()
   const [jump, setJump] = useState<{ selector: string } | null>(null)
   const pane = useRef<HTMLElement>(null)
-  // 本页持有的两处未保存状态：「连接」分区里写到一半的 MCP 连接（McpConnections 上报），
-  // 与「账户」分区里未保存的个人资料草稿（编辑器上报，含正在进行的保存/读图）。
-  // 两者都只是本页的内部状态，不进 Host、不进 RPC。
+  // 个人资料和发信设置分属互斥的分区。当前编辑器只上报离开所需的两个标记，不上交草稿。
   const [dirty, setDirty] = useState(false)
-  const [accountDraft, setAccountDraft] = useState<AccountDraftState>({ dirty: false, busy: false })
+  const [editorDraft, setEditorDraft] = useState<AccountDraftState>({ dirty: false, busy: false })
   const [pendingLeave, setPendingLeave] = useState<PendingLeave | null>(null)
   const pendingLeaveRef = useRef<PendingLeave | null>(null)
   // 错误边界「重试」用的代次：只重挂当前分区，不动侧栏。
   const [retryEpoch, setRetryEpoch] = useState(0)
   // 「运行端 › 查看能力」点开的引擎，带进「连接」分区当初始筛选。
   const [connectionRuntime, setConnectionRuntime] = useState<ProductRuntimeKind | null>(null)
-  // 管理端口只在 Web 的所有者那里注入；没有它就没有「用户与权限」这一区。
-  const adminPort = environment.admin
+  // 只有 Web 端口明确标识当前所有者时，才显示管理分区。
+  const adminPort = ownerAdminPort(environment.admin)
   const sections = useMemo(() => visibleSettingsSections({ admin: adminPort !== undefined }), [adminPort])
   // 桌面端或成员拿着 `?section=users` 深链接进来：正文与导航都落回默认分区。
   const active = availableSettingsSection(section, { admin: adminPort !== undefined })
+  // 端口重建或同一端口更换登录者，都要销毁旧管理台、回执和待确认的离开动作。
+  const adminKey = active === 'users' && adminPort ? `${settingsPortKey(adminPort)}:${adminPort.viewer.userId}` : null
   const droppedSection = active !== section
   const definition = settingsSectionDef(active)
 
   const resetLeaveState = useCallback(() => {
     setDirty(false)
-    setAccountDraft(current => current.dirty || current.busy ? { dirty: false, busy: false } : current)
+    setEditorDraft(current => current.dirty || current.busy ? { dirty: false, busy: false } : current)
   }, [])
-  // 同一份草稿状态只采纳真的变化：编辑器每次渲染都会上报，相同事实不触发重渲染（也就不会回环）。
-  const reportAccountDraft = useCallback((next: AccountDraftState) => {
-    setAccountDraft(current => current.dirty === next.dirty && current.busy === next.busy ? current : next)
+  const reportDraft = useCallback((next: AccountDraftState) => {
+    setEditorDraft(current => current.dirty === next.dirty && current.busy === next.busy ? current : next)
   }, [])
-  // 两处未保存状态任一存在，本页就有东西会在导航时丢掉：未保存草稿与在飞的写入都算。
-  const unsaved = dirty || accountDraft.dirty || accountDraft.busy
-  // 离开的原因不同，「放弃什么」也不同：个人资料草稿与连接草稿不能共用一句不准确的话。
-  const leaveTitle = accountDraft.dirty
-    ? t('放弃未保存的个人资料修改？')
-    : accountDraft.busy
-      ? t('个人资料还有操作在进行中，仍要离开吗？')
-      : t('放弃未保存的连接修改？')
-  // 只是「个人资料里有一次操作还在飞」：没有草稿可丢，对话框不能拿「还有未保存的修改」当正文。
-  const busyOnly = accountDraft.busy && !accountDraft.dirty && !dirty
-  // 两个分支共用同一条离开路径：清掉待定动作、归还干净状态，再执行宿主给的 leave。
+  const unsaved = dirty || editorDraft.dirty || editorDraft.busy
+  // 请求可能在确认框打开时完成。不能把离开说成撤销请求，也不提示放弃已保存的草稿。
+  const mail = active === 'users'
+  const mailRequest = mail && pendingLeave !== null && (editorDraft.busy || !editorDraft.dirty)
+  const leaveTitle = mail
+    ? mailRequest ? t('离开发信设置？') : t('放弃未保存的发信设置？')
+    : editorDraft.dirty ? t('放弃未保存的个人资料修改？')
+      : editorDraft.busy ? t('个人资料还有操作在进行中，仍要离开吗？') : t('放弃未保存的连接修改？')
+  const busyOnly = editorDraft.busy && !editorDraft.dirty && !dirty
   const confirmLeave = () => {
     const pending = pendingLeaveRef.current
     pendingLeaveRef.current = null
     setPendingLeave(null)
-    resetLeaveState()
+    // 宿主动作未必真的卸载表单（例如退出失败）；发信草稿由表单在卸载时归还。
+    if (!mail) resetLeaveState()
     pending?.leave()
   }
-  const keepEditing = () => {
+  const keepEditing = useCallback(() => {
     const pending = pendingLeaveRef.current
     pendingLeaveRef.current = null
     setPendingLeave(null)
     pending?.keep?.()
-  }
+  }, [])
   useEffect(() => () => { pendingLeaveRef.current?.keep?.() }, [])
 
   useRememberedSection(active)
@@ -161,12 +161,12 @@ export function SettingsPage({
     reportedFallback.current = true
     onSection(DEFAULT_SETTINGS_SECTION)
   }, [droppedSection, onSection])
-  // 换到新分区时清掉脏标记：能走到这里说明离开已经被确认（草稿已放弃）或本来就没有。
-  useEffect(() => {
+  useLayoutEffect(() => {
+    if (pendingLeaveRef.current) keepEditing()
     resetLeaveState()
     if (active !== 'connections') setConnectionRuntime(null)
     if (active !== 'preferences') setJump(null)
-  }, [active, resetLeaveState])
+  }, [active, adminKey, keepEditing, resetLeaveState])
 
   const askLeave = useCallback((leave: () => void, keep?: () => void) => {
     pendingLeaveRef.current?.keep?.()
@@ -176,11 +176,12 @@ export function SettingsPage({
   }, [])
   useLeaveGuard(unsaved, onLeaveGuard, askLeave)
 
+  const requestLeave = (leave: () => void) => guardSettingsLeave(unsaved, leave, askLeave)
   const personal: SettingsPersonalProps = {
     environment, agents, theme, onTheme, onRefreshWorkspace,
-    onLogout: onLogout && (() => guardSettingsLeave(unsaved, onLogout, askLeave)),
+    onLogout: onLogout && (() => requestLeave(onLogout)),
     onConnections: () => go('connections'), onRuntime: () => go('runtime'),
-    onAccountDraftChange: reportAccountDraft
+    onAccountDraftChange: reportDraft
   }
   const machine: SettingsMachineProps = { environment, theme, threadId, onChanged, modelAgent, onRuntimeSaved }
   // 分区正文的唯一出口：一张按分区 id 分派的表，页面只补 h1 与错误边界。
@@ -189,7 +190,7 @@ export function SettingsPage({
     machine,
     connectionRuntime,
     reportDirty: setDirty,
-    switchAccountTab: leave => guardSettingsLeave(unsaved, leave, askLeave),
+    adminKey, reportMailDraft: reportDraft, switchTab: requestLeave,
     manageAssistants: onManageAssistants,
     openRuntimeConnections: runtime => { setConnectionRuntime(runtime ?? null); onSection('connections') },
     startWorkspace: onStartWorkspace
@@ -227,10 +228,9 @@ export function SettingsPage({
       </div>
     </main>
     <ConfirmDialog open={pendingLeave !== null} title={leaveTitle} theme={theme} danger
-      description={busyOnly
-        ? t('个人资料里还有操作在进行中；离开后这次操作的结果不会再显示。')
-        : t('还有未保存的修改。')}
-      cancelLabel={t('继续编辑')} confirmLabel={busyOnly ? t('仍然离开') : t('放弃修改并关闭')}
+      description={mailRequest ? t('离开不会取消已提交的请求，操作结果将不再显示。')
+        : busyOnly ? t('个人资料里还有操作在进行中；离开后这次操作的结果不会再显示。') : t('还有未保存的修改。')}
+      cancelLabel={t('继续编辑')} confirmLabel={busyOnly || mailRequest ? t('仍然离开') : mail ? t('放弃修改') : t('放弃修改并关闭')}
       onCancel={keepEditing} onConfirm={confirmLeave}/>
   </div>
 }
@@ -242,7 +242,9 @@ type SectionSlot = {
   /** 「运行端 › 查看能力」选中的引擎，作为「连接」分区的初始筛选。 */
   connectionRuntime: ProductRuntimeKind | null
   reportDirty(dirty: boolean): void
-  switchAccountTab(leave: () => void): void
+  adminKey: string | null
+  reportMailDraft(state: AccountDraftState): void
+  switchTab(leave: () => void): void
   manageAssistants(): void
   openRuntimeConnections(runtime: ProductRuntimeKind | undefined): void
   startWorkspace(value: WorkspaceSelection): void
@@ -254,10 +256,11 @@ function sectionBody(section: SettingsSectionId, slot: SectionSlot): ReactNode {
     case 'users': {
       // 管理台只在 Web 所有者那里有端口；没有端口时这一区本来也到不了（见 availableSettingsSection）。
       const admin = slot.personal.environment.admin
-      return admin ? <AdminConsole port={admin}/> : null
+      return admin && slot.adminKey ? <AdminConsole key={slot.adminKey} port={admin}
+        onMailDraftChange={slot.reportMailDraft} onSwitch={slot.switchTab}/> : null
     }
     case 'account': return slot.personal.environment.account
-      ? <AccountTabs personal={slot.personal} port={slot.personal.environment.account} onSwitch={slot.switchAccountTab}/>
+      ? <AccountTabs personal={slot.personal} port={slot.personal.environment.account} onSwitch={slot.switchTab}/>
       : <AccountSection {...slot.personal}/>
     case 'preferences': return <PreferencesSection {...slot.personal}/>
     case 'memory': return <MemorySection {...slot.personal}/>
@@ -499,7 +502,7 @@ function useRememberedSection(section: SettingsSectionId): void {
 /** 把本页的未保存 guard 借给宿主：注册只依赖脏标记，卸载时一定归还 null，
  * 宿主才不会拿着过期的 guard 拦下已经干净的离开。 */
 function useLeaveGuard(dirty: boolean, register: ((guard: SettingsLeaveGuard | null) => void) | undefined, ask: (leave: () => void, keep?: () => void) => void): void {
-  useEffect(() => {
+  useLayoutEffect(() => {
     register?.((leave, keep) => guardSettingsLeave(dirty, leave, next => ask(next, keep)))
     return () => register?.(null)
   }, [dirty, register, ask])

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { writeClipboardText } from '../../desktop/src/renderer/src/clipboard'
-import { MailSettings, type AdminMailConfig, type AdminMailConfigInput } from './MailSettings'
+import { ownerAdminPort } from '../../desktop/src/renderer/src/loom-native/settings-navigation'
+import { MailSettings, type AdminMailConfig, type AdminMailConfigInput, type MailDraftState } from './MailSettings'
 import './admin-console.css'
 import { errorNotice, type ErrorNotice } from './error-notice'
 import { useUiText } from '../../desktop/src/renderer/src/interface-language'
@@ -101,7 +102,11 @@ export type AdminConsolePort = {
   prepareExport?(input: { userId: string; kind: AdminExportKind }): Promise<AdminDownloadTicket>
 }
 
-export type AdminConsoleProps = { port: AdminConsolePort }
+export type AdminConsoleProps = {
+  port: AdminConsolePort
+  onMailDraftChange(state: MailDraftState): void
+  onSwitch(leave: () => void): void
+}
 
 type Attempt<T> = { ok: true; value: T } | { ok: false }
 type Confirm =
@@ -128,7 +133,7 @@ function inviteUrl(token: string): string {
   return url.href
 }
 
-export function AdminConsole({ port }: AdminConsoleProps) {
+export function AdminConsole({ port, onMailDraftChange, onSwitch }: AdminConsoleProps) {
   const t = useUiText()
   const [tab, setTab] = useState<Tab>('成员')
   const [settingsFailed, setSettingsFailed] = useState(false)
@@ -158,7 +163,7 @@ export function AdminConsole({ port }: AdminConsoleProps) {
   // 写入互斥：一次只发一条 Host 写入，写的时候也不再发新的读取。
   const acting = useRef(false)
 
-  const owner = port.viewer.role === 'owner'
+  const owner = ownerAdminPort(port) !== undefined
 
   useEffect(() => {
     if (!owner || !port.settings) return
@@ -205,10 +210,12 @@ export function AdminConsole({ port }: AdminConsoleProps) {
 
   const select = (next: Tab) => {
     if (next === tab || acting.current) return
-    ticket.current++
-    setIssued(null); setCopied('idle'); setActionError(null); setActionNotice(''); setReadError(null)
-    setConfirm(null); setNewPassword(''); setTyped(''); setInspected(null); setDownload(null)
-    setUsers(null); setInvites(null); setGlobalAudit(null); setTab(next)
+    onSwitch(() => {
+      ticket.current++
+      setIssued(null); setCopied('idle'); setActionError(null); setActionNotice(''); setReadError(null)
+      setConfirm(null); setNewPassword(''); setTyped(''); setInspected(null); setDownload(null)
+      setUsers(null); setInvites(null); setGlobalAudit(null); setTab(next)
+    })
   }
 
   /** 一次写入：失败只报失败，成功由调用方决定要不要重读。`ok:false` 与“真的返回了 null”可区分。 */
@@ -439,7 +446,7 @@ export function AdminConsole({ port }: AdminConsoleProps) {
             </article>
           }))}
     </section>}
-    {tab === '发信邮箱' && <MailSettings port={port}/>}
+    {tab === '发信邮箱' && <MailSettings port={port} onDraftChange={onMailDraftChange}/>}
     {tab === '审计日志' && !port.listAudit && <FormMessage>{t('当前服务不提供审计日志')}</FormMessage>}
     {tab === '审计日志' && !readError && port.listAudit && <SettingsSection id="settings-admin-global-audit" title={t('审计日志')}>
       {globalAudit === null ? <SettingsLoading label={t('正在加载审计日志…')} rows={3}/>

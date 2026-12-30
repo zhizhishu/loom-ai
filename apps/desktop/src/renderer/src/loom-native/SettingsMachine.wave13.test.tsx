@@ -276,8 +276,8 @@ it('binds HTTP detection to the verified owner and drops it on permission loss',
     serverId: 'http-a', name: 'test', enabled: false, assignedAgentIds: ['agent-1', 'agent-2'], riskLevel: 'standard',
     source: 'manual', transport: 'streamable_http', executionLocation: 'host', endpoint: 'https://fixture.invalid/', definitionJson: '{}'
   }] })
-  const render = (owner: boolean) => act(async () => root.render(<ConnectionsSection {...props}
-    environment={{ ...environment, admin: owner ? { viewer: { role: 'owner' } } : undefined } as BusinessEnvironment}/>))
+  const render = (owner: boolean, userId = 'owner') => act(async () => root.render(<ConnectionsSection {...props}
+    environment={{ ...environment, admin: owner ? { viewer: { role: 'owner', userId } } : undefined } as BusinessEnvironment}/>))
   await render(false)
   await click(button('工具 MCP'))
   await click(host.querySelector<HTMLElement>('[data-mcp-detail] > summary')!)
@@ -286,6 +286,9 @@ it('binds HTTP detection to the verified owner and drops it on permission loss',
   expect(host.querySelector('.ln-mcp-probe')).toBeNull()
   expect(host.querySelector('[data-mcp-inbound]')).toBeNull()
   expect(host.querySelector('.ln-mcp-row-actions button')).toBeNull()
+  await render(true, ' ')
+  expect(host.querySelector('.ln-mcp-probe, [data-mcp-inbound], .ln-mcp-row-actions button')).toBeNull()
+  expect(host.querySelector('[data-testid="mcp-connection-summary"]')?.textContent).toContain('只读')
   await render(true)
   expect(host.querySelector('[data-mcp-assign]')).not.toBeNull()
   expect(host.querySelector('.ln-mcp-probe')).not.toBeNull()

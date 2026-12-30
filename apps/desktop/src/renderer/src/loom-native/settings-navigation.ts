@@ -1,3 +1,11 @@
+import type { BusinessEnvironment } from '../business-environment'
+
+/** Only the Web identity adapter supplies the signed-in owner's administration port. */
+export function ownerAdminPort(port: BusinessEnvironment['admin']) {
+  const viewer = port?.viewer
+  return viewer?.role === 'owner' && typeof viewer.userId === 'string' && viewer.userId.trim() ? port : undefined
+}
+
 // A Host switch must unmount drafts, pending dialogs and outstanding reads before
 // the new Host can render. These opaque keys are local to the renderer.
 const clientInstanceKeys = new WeakMap<object, number>()

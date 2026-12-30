@@ -8,6 +8,7 @@ describe('settings entry points', () => {
   it('keeps only the avatar menu as the settings entry', () => {
     for (const gone of ['icon="settings"', 'setSetupOpen', 'NativeSetup', '连接与设备', '连接与设置']) expect(app).not.toContain(gone)
     expect(app).toContain('<ProfileMenu')
+    expect(app).toContain('onLogout={onLogout && (() => leaveSettings(() => leaveAutomations(() => safeInspectorAction(onLogout))))}')
     expect(app).toContain("event.key === ','")
     expect(app).toMatch(/<section[^>]*className="ln-frame"[\s\S]*<SettingsPage/)
     expect(app).toContain("menuItem('files', railLabel('工作目录','Workspace folders'), () => leaveSettings(() => openSettings('workspace')), { active: settingsSection === 'workspace' })")

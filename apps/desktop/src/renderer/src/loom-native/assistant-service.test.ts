@@ -13,6 +13,7 @@ import {
   ASSISTANT_RUNTIME_KINDS,
   ASSISTANT_RUNTIME_REGISTRY,
   AssistantCreateRejected,
+  AssistantRuntimeReviewRequired,
   assistantIdentityDraft,
   editedAssistantIdentityPatch,
   assistantIdentityOf,
@@ -426,6 +427,25 @@ describe('assistant Runtime choice and save', () => {
     expect(nativeDraft.permissions.values).toEqual({})
     expect(nativeDraft.piPurge.persona).toBe('Keep this draft.')
     expect(missingGrant).toHaveBeenCalledTimes(1)
+  })
+
+  it('distinguishes explicit version conflicts from ambiguous receipts without retrying the write', async () => {
+    const request = vi.fn()
+    const save = () => saveAssistantRuntime({ client: client(request), agent: profile, choice: defaults })
+    for (const code of ['agent_profile.version_conflict', 'version_conflict']) {
+      request.mockResolvedValueOnce({ ...applied({ version: 9 }), status: 'rejected', code })
+      await expect(save()).rejects.toMatchObject({ reason: 'conflict', message: expect.stringContaining('重新载入') })
+    }
+    for (const receipt of [null, { ...applied({ version: 9 }), status: 'accepted' }, { status: 'applied' },
+      applied({ version: 3 }), applied({ version: 9, agentId: 'another' })]) {
+      request.mockResolvedValueOnce(receipt)
+      await expect(save()).rejects.toMatchObject({ reason: 'unconfirmed' })
+    }
+    request.mockRejectedValueOnce(Object.assign(new Error('version_conflict'), { code: 'version_conflict' }))
+    const lost = await save().catch((error: unknown) => error)
+    expect(lost).toBeInstanceOf(AssistantRuntimeReviewRequired)
+    expect(lost).toMatchObject({ reason: 'unconfirmed' })
+    expect(request).toHaveBeenCalledTimes(8)
   })
 
   it('surfaces a Core rejection and refuses an unconfirmed version', async () => {

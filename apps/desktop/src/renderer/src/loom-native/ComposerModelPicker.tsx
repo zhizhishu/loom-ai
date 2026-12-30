@@ -1,9 +1,10 @@
-import { useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import * as Menu from '@radix-ui/react-dropdown-menu'
 import type { AgentProfile, MemberRuntimeConfiguration, ModelDescriptor, ModelSelection } from '@contracts'
 import type { ThreadClient } from '../camp-client'
 import { useUiText } from '../interface-language'
-import { saveAssistantRuntime } from './assistant-service'
+import { AssistantRuntimeReviewRequired, readAssistant, saveAssistantRuntime } from './assistant-service'
+import { settingsPortKey } from './settings-navigation'
 import { Icon } from './icons'
 import { useSortableList } from './useSortableList'
 import { FullPermissionToggle } from './FullPermissionToggle'
@@ -56,24 +57,58 @@ export function explicitModelSelection(row: ModelDescriptor, adapterKind?: strin
   return { mode: 'explicit', modelId: row.id, options, ...(dshSource ? { dshSource } : {}) }
 }
 
-export function ComposerModelPicker({ client, agent, permissions, catalog, theme = 'day', onSaved, onRetry, onUnconfirmed, surface = 'composer' }: {
+type PickerProps = {
   client: ThreadClient; agent: AgentProfile; permissions?: ComputerAgentPort | null; catalog: ComposerModelCatalog
   theme?: 'day' | 'night'; onSaved: RuntimeSaved; onRetry(): void; onUnconfirmed?(): void; surface?: 'composer' | 'settings'
-}) {
+}
+
+export function ComposerModelPicker(props: PickerProps) {
+  // A → B → A on the same client must not revive the first A's menu or pending callbacks.
+  const key = JSON.stringify([settingsPortKey(props.client), props.agent.agentId, props.agent.runtimeConfiguration?.adapterKind, props.surface])
+  return <ModelPicker key={key} {...props}/>
+}
+
+type Review = {
+  reason: AssistantRuntimeReviewRequired['reason'] | 'refresh'
+  version: number; intent: string; read?: 'ready' | 'failed'
+}
+type Operation = { version: number; intent?: string }
+
+function ModelPicker({ client, agent: profile, permissions, catalog, theme = 'day', onSaved, onRetry, onUnconfirmed, surface = 'composer' }: PickerProps) {
   const t = useUiText()
-  const [busy, setBusy] = useState(false)
-  const [notice, setNotice] = useState<{ error?: boolean; text: string } | null>(null)
-  const pending = useRef(false)
+  const [busy, setBusy] = useState<'save' | 'read' | null>(null)
+  const [notice, setNotice] = useState<{ version: number; error?: boolean; text: string } | null>(null)
+  const [review, setReview] = useState<Review | null>(null)
+  // A roster at the receipt version outranks our local projection. A direct read can also
+  // confirm an unchanged version after a lost receipt.
+  const [snapshot, setSnapshot] = useState<{ agent: AgentProfile; source: 'receipt' | 'read' } | null>(null)
+  const agent = snapshot && (snapshot.agent.version > profile.version || (snapshot.source === 'read' && snapshot.agent.version === profile.version))
+    ? snapshot.agent : profile
+  const pending = useRef<Operation | null>(null)
+  useLayoutEffect(() => () => { pending.current = null }, [])
+  useLayoutEffect(() => {
+    const operation = pending.current
+    if (!operation || operation.version === agent.version) return
+    pending.current = null; setBusy(null)
+    if (operation.intent) setReview({ reason: 'unconfirmed', intent: operation.intent, version: operation.version })
+  }, [agent.version])
+
   const runtime = agent.runtimeConfiguration
   const selection = runtime?.model
-  const explicit = isExplicitModel(selection, runtime?.adapterKind) ? selection : null
   const models = modelChoices(catalog.models, runtime?.adapterKind)
-  const selected = explicit && models.find(row => row.id === explicit.modelId && (runtime?.adapterKind === 'deepseek-harness'
-    ? (sourceOf(row) ?? 'native') === (explicit.dshSource ?? 'native') : !explicit.dshSource || sourceOf(row) === explicit.dshSource))
-  const effectiveModel = explicit ? selected : defaultModel(catalog.models, models)
-  const label = effectiveModel ? [modelDisplayName(effectiveModel, runtime?.adapterKind), modelSourceLabel(effectiveModel, models, runtime?.adapterKind)].filter(Boolean).join(' · ') : modelShortName(explicit ?? undefined, runtime?.adapterKind) ?? t('引擎默认')
+  function modelInfo(value?: ModelSelection) {
+    const explicit = isExplicitModel(value, runtime?.adapterKind) ? value : null
+    const selected = explicit && models.find(row => row.id === explicit.modelId && (runtime?.adapterKind === 'deepseek-harness'
+      ? (sourceOf(row) ?? 'native') === (explicit.dshSource ?? 'native') : !explicit.dshSource || sourceOf(row) === explicit.dshSource))
+    const effectiveModel = explicit ? selected : defaultModel(catalog.models, models)
+    const label = effectiveModel
+      ? [modelDisplayName(effectiveModel, runtime?.adapterKind), modelSourceLabel(effectiveModel, models, runtime?.adapterKind)].filter(Boolean).join(' · ')
+      : explicit ? [modelShortName(explicit, runtime?.adapterKind) ?? t('当前不可用'), explicit.dshSource].filter(Boolean).join(' · ') : t('引擎默认')
+    return { explicit, selected, effectiveModel, label }
+  }
+  const { explicit, selected, effectiveModel, label } = modelInfo(selection)
   const target = t('模型') + ' · ' + label + (!explicit && effectiveModel ? ' · ' + t('跟随引擎默认') : '')
-  const [menu, setMenu] = useState<'model' | 'access' | null>(null)
+  const [menu, setMenu] = useState<'model' | 'access' | 'thinking' | null>(null)
   const access = permissions?.modeStatus && permissions.setMode ? permissions : null
   const { bindItem } = useSortableList({
     ids: [], disabled: !access, onReorder: () => {}, longPressMs: 450,
@@ -83,7 +118,9 @@ export function ComposerModelPicker({ client, agent, permissions, catalog, theme
   const thinkingOptions = (row?: ModelDescriptor | null) =>
     row?.options.filter(option => option.values.length && /think|reason|effort|思考|推理/i.test(option.key + ' ' + option.label)) ?? []
   const thinking = thinkingOptions(effectiveModel)
-  const disabled = busy || !runtime || catalog.status !== 'ready'
+  // The normal roster refresh can supply the newer full profile before a manual read is needed.
+  const reviewed = review && (review.read === 'ready' || agent.version > review.version)
+  const disabled = !!busy || !runtime || catalog.status !== 'ready' || (!!review && !reviewed)
 
   const optionValue = (opt: ModelDescriptor['options'][number]) => explicit?.options[opt.key] ?? opt.defaultValue
   const displayLevel = (level: { value: string; label: string }) => t(thinkingLevelName(level))
@@ -106,28 +143,96 @@ export function ComposerModelPicker({ client, agent, permissions, catalog, theme
     : !runtime ? t('请先为助手设置引擎') : catalog.status === 'loading' ? t('正在读取模型目录…')
     : catalog.status === 'error' ? t('模型目录暂不可用') : !thinking.length ? t('当前模型不支持调节思考等级') : retained ? retainedHint : t('思考档位')
 
+  // Retain a display-only intent, never a command that could replay an old persona or permission set.
+  function describe(value: ModelSelection) {
+    const info = modelInfo(value)
+    const options = thinkingOptions(info.effectiveModel)
+    const levels = options.map(option => {
+      const saved = info.explicit?.options[option.key]
+      const level = thinkingLevelValues(info.effectiveModel, runtime?.adapterKind, option).find(row => row.value === (saved ?? option.defaultValue))
+      const text = level ? displayLevel(level) : typeof saved === 'string' ? displayLevel({ value: saved, label: saved }) : null
+      return text && (options.length === 1 ? t('思考：{0}', text) : `${option.label}：${text}`)
+    })
+    return [!info.explicit && t('跟随引擎默认'), (info.explicit || info.effectiveModel) && info.label, ...levels].filter(Boolean).join(' · ')
+  }
+
+  function finish(operation: Operation) {
+    if (pending.current !== operation) return
+    pending.current = null; setBusy(null)
+  }
+
   async function save(model: ModelSelection) {
     if (!runtime || disabled || pending.current) return
-    pending.current = true; setBusy(true); setNotice(null)
+    const intent = surface === 'settings' ? describe(model) : ''
+    const operation: Operation = { version: agent.version, intent }
+    pending.current = operation; setBusy('save'); setNotice(null); setReview(null)
     try {
       const choice = { ...runtime, model }
       const { version } = await saveAssistantRuntime({ client, agent, choice })
-      // Keep the previous selection until Core confirms; rejection never paints the draft as saved.
+      if (pending.current !== operation) return
+      operation.version = version; delete operation.intent
+      if (surface === 'settings') setSnapshot({ source: 'receipt', agent: { ...agent, version, runtimeConfiguration: choice } })
       try {
         await onSaved(agent.agentId, choice, version)
-        setNotice({ text: t('已保存，下次运行生效') })
+        if (pending.current === operation) setNotice({ version, text: t('已保存，下次运行生效') })
       } catch (cause) {
-        setNotice({ error: true, text: [t('模型已保存，刷新助手资料失败'), cause instanceof Error ? cause.message : ''].filter(Boolean).join('：') })
+        if (pending.current !== operation) return
+        if (surface === 'settings') setReview({ reason: 'refresh', version, intent })
+        else setNotice({ version, error: true, text: [t('模型已保存，刷新助手资料失败'), cause instanceof Error ? cause.message : ''].filter(Boolean).join('：') })
       }
     } catch (cause) {
+      if (pending.current !== operation) return
+      if (surface === 'settings' && cause instanceof AssistantRuntimeReviewRequired) {
+        setReview({ reason: cause.reason, version: agent.version, intent })
+      } else setNotice({ version: agent.version, error: true, text: cause instanceof Error ? cause.message : t('模型保存失败，请重试') })
       onUnconfirmed?.()
-      setNotice({ error: true, text: cause instanceof Error ? cause.message : t('模型保存失败，请重试') })
-    } finally { pending.current = false; setBusy(false) }
+    } finally { finish(operation) }
   }
 
-  const feedback = busy ? <small role="status">{t('正在保存模型…')}</small> : notice && <small role={notice.error ? 'alert' : 'status'}>{notice.text}</small>
+  async function reread() {
+    if (!review || pending.current) return
+    const operation = { version: agent.version }
+    pending.current = operation; setBusy('read')
+    try {
+      const next = await readAssistant(client, agent.agentId)
+      if (pending.current !== operation) return
+      const config = next.runtimeConfiguration
+      const model = config?.model
+      if (!Number.isSafeInteger(next.version) || next.version < agent.version || (review.reason === 'conflict' && next.version <= review.version)
+        || next.presence === 'removed' || next.removedAt !== null || next.executionAvailability?.location === 'remote'
+        || !config || config.adapterKind !== runtime?.adapterKind || config.permissions?.adapterKind !== config.adapterKind
+        || !config.permissions.values || !Number.isSafeInteger(config.permissions.schemaVersion)
+        || !(model?.mode === 'runtime_default' || (model?.mode === 'explicit' && typeof model.modelId === 'string' && model.options))) {
+        setReview({ ...review, read: 'failed' }); return
+      }
+      setSnapshot({ source: 'read', agent: next })
+      if (review.reason === 'refresh') {
+        setReview(null); setNotice({ version: next.version, text: t('已重新读取助手资料') })
+      } else setReview({ ...review, read: 'ready' })
+      if (next.version > profile.version && review.reason !== 'refresh') onUnconfirmed?.()
+    } catch {
+      if (pending.current === operation) setReview({ ...review, read: 'failed' })
+    } finally { finish(operation) }
+  }
 
-  return <><Menu.Root open={menu !== null} onOpenChange={open => setMenu(current => open ? current ?? 'model' : null)}>
+  // Adapted from rokbot packages/web-ui/src/components/common/HostModelPicker.tsx: keep the
+  // confirmed row selected and place pending feedback/actions outside the option list.
+  // Copyright (c) 2026 rokbot contributors (MIT).
+  const reviewAction = reviewed ? t('保留当前值') : t('重新读取助手')
+  const resolveReview = () => { if (reviewed) setReview(null); else void reread() }
+  const reviewPanel = review && selection && <div className="ln-form-message is-error" style={{ maxWidth: '24rem', flexBasis: '100%' }}>
+    <div role="alert">
+      <strong>{review.reason === 'refresh' ? t('模型已保存，刷新助手资料失败') : review.reason === 'conflict' ? t('助手配置已变更，本次未保存') : t('模型保存结果未确认')}</strong>
+      {review.reason !== 'refresh' && <div>{t('你的选择：{0}', review.intent)}</div>}
+      <div>{t('已知当前值：{0}', describe(selection))}</div>
+      {busy === 'read' ? t('正在读取助手资料…') : reviewed ? t('如需更改，请重新选择。') : review.read === 'failed' ? t('未能读回最新配置，请重试。') : review.reason !== 'refresh' && t('请先重新读取助手，再手动重选。')}
+    </div>
+    {menu ? <Menu.Item className="ln-choice-item" disabled={!!busy} onSelect={event => { event.preventDefault(); resolveReview() }}>{reviewAction}</Menu.Item>
+      : <button type="button" className="ln-action" disabled={!!busy} onClick={resolveReview}>{reviewAction}</button>}
+  </div>
+  const feedback = busy === 'save' ? <small role="status">{t('正在保存模型…')}</small> : notice && notice.version >= agent.version && <small role={notice.error ? 'alert' : 'status'}>{notice.text}</small>
+
+  return <><Menu.Root open={menu === 'model' || menu === 'access'} onOpenChange={open => setMenu(current => open ? current ?? 'model' : null)}>
     <Menu.Trigger asChild><button type="button" className="ln-action ln-composer-picker is-model" data-testid={surface === 'settings' ? 'settings-model' : 'composer-model'}
       aria-label={target} title={access ? target + ' · ' + t('右键或长按设置助手权限') : target}
       aria-keyshortcuts={access ? 'Shift+F10' : undefined} {...press}
@@ -152,6 +257,7 @@ export function ComposerModelPicker({ client, agent, permissions, catalog, theme
         <FullPermissionToggle key={agent.agentId} port={access} agentId={agent.agentId}/>
       </> : <>
       <Menu.Label>{t('模型')}</Menu.Label>
+      {reviewPanel}
       {!runtime ? <small>{t('请先为助手设置引擎')}</small> : catalog.status === 'loading' ? <small>{t('正在读取模型目录…')}</small>
         : catalog.status === 'error' ? <><small>{catalog.error || t('模型目录暂不可用')}</small><Menu.Item className="ln-choice-item" onSelect={event => { event.preventDefault(); onRetry() }}>{t('重新读取')}</Menu.Item></>
         : <><Menu.RadioGroup value={explicit ? (selected ? modelMenuValue(selected) : '__missing') : '__default'}>
@@ -172,12 +278,13 @@ export function ComposerModelPicker({ client, agent, permissions, catalog, theme
       {feedback}
       </>}
     </Menu.Content></div></Menu.Portal></Menu.Root>
-    <Menu.Root><Menu.Trigger asChild><button type="button" className="ln-action ln-composer-picker" data-testid={surface === 'settings' ? 'settings-thinking' : 'composer-thinking'}
+    <Menu.Root open={menu === 'thinking'} onOpenChange={open => setMenu(open ? 'thinking' : null)}><Menu.Trigger asChild><button type="button" className="ln-action ln-composer-picker" data-testid={surface === 'settings' ? 'settings-thinking' : 'composer-thinking'}
       disabled={unavailable} title={hint}>
       <span className="ln-composer-picker-label">{shownLevel && !(explicit && !selected) ? t('思考：{0}', displayLevel(shownLevel)) : t('思考')}</span><Icon name="bulb" size={16}/>
     </button></Menu.Trigger><Menu.Portal><div className="ln-portal" data-theme={theme}>
       <Menu.Content className="ln-choice-menu" side="top" align="end" sideOffset={6} collisionPadding={8}
         aria-label={t('思考档位')} style={{ maxWidth: 'calc(100vw - 16px)', maxHeight: 'var(--radix-dropdown-menu-content-available-height)', overflowY: 'auto' }}>
+        {reviewPanel}
         {thinking.map(option => <div key={option.key}><Menu.Label>{thinking.length === 1 ? t('思考档位') : option.label}</Menu.Label>
           <Menu.RadioGroup aria-label={option.label} value={String(optionValue(option) ?? '')}>
             {menuValues(option).map(level => <Menu.RadioItem key={level.value} value={level.value} disabled={unavailable} className="ln-choice-item" onSelect={event => {
@@ -187,7 +294,8 @@ export function ComposerModelPicker({ client, agent, permissions, catalog, theme
               void save({ ...base, options: { ...base.options, [option.key]: level.value } })
             }}>{displayLevel(level)}<Menu.ItemIndicator><Icon name="check" size={12}/></Menu.ItemIndicator></Menu.RadioItem>)}
           </Menu.RadioGroup></div>)}
-        {retained && <small role="status">{retainedHint}</small>}
+        {retained && !review && <small role="status">{retainedHint}</small>}
         {feedback}
-      </Menu.Content></div></Menu.Portal></Menu.Root></>
+      </Menu.Content></div></Menu.Portal></Menu.Root>
+    {!menu && reviewPanel}</>
 }

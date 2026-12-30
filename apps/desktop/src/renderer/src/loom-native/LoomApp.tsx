@@ -32,7 +32,7 @@ import { clearQuickAskDraft, createQuickAskHandoff, emptyQuickAskDrafts, quickAs
 import type { WorkspaceDestination } from './workspace-destinations'
 import { PanelResizeHandle } from './PanelResizeHandle'
 import type { SettingsLeaveGuard } from './settings-navigation'
-import { guardedSettingsTask, settingsPortKey } from './settings-navigation'
+import { guardedSettingsTask, ownerAdminPort, settingsPortKey } from './settings-navigation'
 import { ProfileMenu } from './ProfileMenu'
 import { readStoredSettingsSection, settingsStorage, type SettingsSectionId } from './settings-sections'
 import { RunStatusDialog } from './RunStatusDialog'
@@ -1416,7 +1416,7 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
                 <RailBottom>
                   {pendingCount > 0 && menuItem('inbox', t('待发送'), () => setPendingOpen(true), { badge: pendingCount })}
                   {menuItem('files', railLabel('工作目录','Workspace folders'), () => leaveSettings(() => openSettings('workspace')), { active: settingsSection === 'workspace' })}
-                  {environment.admin && menuItem('lock', t('用户与权限'), () => leaveSettings(() => openSettings('users')), { active: settingsSection === 'users' })}
+                  {ownerAdminPort(environment.admin) && menuItem('lock', t('用户与权限'), () => leaveSettings(() => openSettings('users')), { active: settingsSection === 'users' })}
                   {compact && menuItem('left', t('后退'), () => navigate(-1), { disabled: !canBack })}
                   {compact && menuItem('right', t('前进'), () => navigate(1), { disabled: !canForward })}
                 </RailBottom>
@@ -1432,7 +1432,7 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
       <button type="button" className={`ln-icon-button ${quickAskOpen ? 'is-active' : ''}`} data-icon="sparkle" data-testid="quick-ask-trigger" aria-label={t('快问')} title={`${t('快问')} (${shortcutKey} Shift+K)`} aria-haspopup="dialog" aria-expanded={quickAskOpen} aria-keyshortcuts="Control+Shift+K Meta+Shift+K" disabled={quickAskUnavailable} onClick={event => { if (quickAskOpen) closeQuickAsk(); else openQuickAsk(event.currentTarget) }}><Icon name="sparkle"/></button>
       <button className="ln-top-work" type="button" title={t('等待你处理的工作')} aria-label={t('等待你处理的工作')} onClick={() => openWork()}><Icon name="bell" size={16}/>{attentionCount > 0 && <span>{attentionCount}</span>}</button>
       <ProfileMenu theme={theme} shortcutKey={shortcutKey} cloudUser={environment.cloudPeople?.current ?? null} onSettings={() => openSettings()} onHistory={() => setModal('history')}
-        onLogout={onLogout && (() => leaveAutomations(() => safeInspectorAction(onLogout)))}/>
+        onLogout={onLogout && (() => leaveSettings(() => leaveAutomations(() => safeInspectorAction(onLogout))))}/>
       </div>
     </header>
     <div className="ln-window-body">
