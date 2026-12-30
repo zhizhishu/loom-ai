@@ -2,7 +2,7 @@
 
 > **⚠️ 2026-12-05 收官声明（已退役旧禁令与并行施工计划书）**：历史临时施工计划书已归档并清除，现行架构统一收口至 [LOOM-ARCHITECTURE.md](LOOM-ARCHITECTURE.md)，实测进度与交付数据统一收口至根目录 [LOOM-IMPLEMENTATION.md](../../LOOM-IMPLEMENTATION.md)，本地项目记忆见根目录 `PROJECT_CONTEXT.md` / `TASK.md` / `LOG.md`：
 > - **四端测试放开**：Pi / Codex / DSH / **Claude Code** 四端在 **Colab 隔离机** 上全部放开测试（Claude Code 产品默认启用，不再需要 `LOOM_CLAUDE_RUNTIME_ENABLED=1` 才开；验收 Runner 只在要关掉时用 `r.claudeRuntimeEnabled: false`）；**唯一禁区是用户本地 Win11**（本机不编译、不起服务、不装依赖、不调本机 Claude CLI）。
-> - **测试与开发机**：重编译与 Linux 验收在 **Colab 隔离机** 执行，终验打包走 GitHub Actions；DE-BERO 仅保留正式服务，不再作为日常开发容器。
+> - **测试与开发机**：按 [D5](../decisions/CURRENT.md#decided-products) 执行，正式编测、打包与镜像优先走 GitHub Actions；Colab 是每次另行确认的备选。DE-BERO 仅保留正式服务，不再作为日常开发容器。
 > - **依赖与参考**：npm/Python/Rust/LibreOffice/poppler/中文字体按需直装；本地开源参考仓全部为 MIT（含 Mikka、PiBot、DSH、RokBot、MOVO、cospan 等），**一律以本地磁盘当前 HEAD 为准**，严禁联网拉取参考仓。
 > - **唯一标准单仓**：本仓（Git 仓库根）即唯一项目根与活动 Git 仓，不再使用 `_worktrees/relay` 双仓套娃。
 
