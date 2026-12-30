@@ -221,7 +221,7 @@ async function run() {
     if (args.includes('--gallery') || args.includes('--capture')) {
       try { report.gallery = await captureGallery(browser, origin, out) }
       catch (err) {
-        const error = String(err?.stack ?? err)
+        const error = (err?.nextShot ? 'Before ' + err.nextShot + ': ' : '') + String(err?.stack ?? err?.message ?? err)
         if (Array.isArray(err?.gallery)) report.gallery = err.gallery
         report.errors.push({ scene:'gallery', stage:'gallery', error }); console.error('gallery: '+error.slice(0,350))
       }

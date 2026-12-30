@@ -3,6 +3,8 @@ import assert from 'node:assert/strict'
 import { access, readFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { runInNewContext } from 'node:vm'
+import { rememberGalleryEditor } from './workbench-gallery.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const read = name => readFile(resolve(here, name), 'utf8')
@@ -21,6 +23,22 @@ test('gallery browser entry names the .tsx fixture, not the Node driver', async 
   const driver = await read('run.mjs')
   assert.match(driver, /import\s*\{\s*captureGallery\s*\}\s*from\s*['"]\.\/workbench-gallery\.mjs['"]/,
     'the Node driver keeps its explicit .mjs import')
+})
+
+test('gallery keeps the actual composer in the page, never in the CDP reply', async () => {
+  const window = {}
+  const textarea = { value: 'unsent' }
+  textarea.owner = textarea // A React-owned DOM node is not JSON data.
+  let current = textarea
+  const document = { querySelector(selector) { assert.equal(selector, '.ln-composer textarea'); return current } }
+  const browser = { evaluate(expression) {
+    const value = runInNewContext(expression, { window, document })
+    return JSON.parse(JSON.stringify(value))
+  } }
+  await rememberGalleryEditor(browser)
+  assert.equal(window.galleryEditor, textarea)
+  current = null
+  await assert.rejects(rememberGalleryEditor(browser), /composer missing/)
 })
 
 test('gallery engine fixtures cannot start a real check or grant a device', async () => {

@@ -315,6 +315,8 @@ describe('the trusted reader owns presentation, not the guest frame', () => {
     Object.defineProperty(document, 'exitFullscreen', { configurable: true, value: exit })
     await act(async () => { button('展开面板').click() })
     const trigger = button('全屏查看')
+    expect(host.querySelectorAll('button[aria-label="全屏查看"]')).toHaveLength(1)
+    expect(host.querySelector('.ln-artifact-media button')).toBeNull()
     await act(async () => { trigger.click() })
     expect(request).toHaveBeenCalledTimes(1)
     expect(host.dataset.full).toBe('true')

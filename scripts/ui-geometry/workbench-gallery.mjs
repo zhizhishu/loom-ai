@@ -9,6 +9,12 @@ const views = [
 ]
 const stages = ['single-collapsed', 'single-expanded', 'foreground-ask', 'multi-collapsed', 'multi-expanded', 'quick-assistant', 'settings', 'engines', 'mcp', 'computers', 'reader', 'focus']
 
+// Runtime.evaluate uses returnByValue. Keep the live React node in the page and send only a boolean.
+export async function rememberGalleryEditor(browser) {
+  const found = await browser.evaluate('!!(window.galleryEditor = document.querySelector(".ln-composer textarea"))')
+  if (!found) throw Error('Gallery composer missing before navigation')
+}
+
 /** Opt-in photo evidence from the already-launched acceptance browser and local fixture. */
 export async function captureGallery(browser, origin, out) {
   const q = s => 'document.querySelector(' + JSON.stringify(s) + ')'
@@ -162,7 +168,8 @@ export async function captureGallery(browser, origin, out) {
       await browser.wait('!' + q('[data-testid="quick-ask-dialog"]') + ' && document.activeElement === ' + q('[data-testid="quick-ask-trigger"]'))
       const draft = '保留这份尚未发送的草稿'
       await insert('.ln-composer textarea', draft)
-      await browser.evaluate('window.galleryEditor = ' + q('.ln-composer textarea') + '; localStorage.removeItem("loom.settings.section")')
+      await rememberGalleryEditor(browser)
+      await browser.evaluate('localStorage.removeItem("loom.settings.section")')
       await ctrlShortcut(',', 'Comma', 188)
       await waitPresent('.ln-settings')
       await waitPresent('h1.ln-settings-title')
@@ -209,7 +216,7 @@ export async function captureGallery(browser, origin, out) {
       const reader = '.ln-artifact-reader'
       await waitPresent(card)
       await insert('.ln-composer textarea', draft)
-      await browser.evaluate('window.galleryEditor = ' + q('.ln-composer textarea'))
+      await rememberGalleryEditor(browser)
       if (await browser.evaluate('!!' + q(reader))) throw Error('An artifact auto-opened before selection')
       await click(card)
       const where = view.key === 'desktop' ? '.ln-inspector > [data-docked="true"]' : '.ln-artifact-dialog'
@@ -219,9 +226,10 @@ export async function captureGallery(browser, origin, out) {
         await settle()
         const result = await browser.evaluate(`(() => {
           const readers = document.querySelectorAll('.ln-artifact-reader')
+          if (readers.length !== 1 || !window.galleryEditor?.isConnected) return false
           const panel = readers[0]
           const r = panel.getBoundingClientRect(), chat = document.querySelector('.ln-conversation').getBoundingClientRect()
-          if (readers.length !== 1 || !window.galleryEditor.isConnected || panel.scrollWidth > panel.clientWidth + 1) return false
+          if (panel.scrollWidth > panel.clientWidth + 1) return false
           if (r.left < -1 || r.right > innerWidth + 1 || r.top < -1 || r.bottom > innerHeight + 1) return false
           if (${JSON.stringify(stage)} === 'reader' && innerWidth > 800 && (chat.width < 480 || chat.right > r.left + 1)) return false
           window.galleryReader ??= panel
@@ -246,7 +254,11 @@ export async function captureGallery(browser, origin, out) {
     if (missing.length) throw Error('Gallery screenshots not generated: ' + missing.join(', '))
     return shots
   } catch (err) {
-    if (err && typeof err === 'object') err.gallery = shots
-    throw err
+    // Protocol failures may be plain { code, message } objects, not Error instances.
+    const next = views.flatMap(view => stages.map(stage => view.key + '-' + stage))[shots.length] ?? 'cleanup'
+    const reason = err instanceof Error ? err : Error(String(err?.message ?? err))
+    reason.gallery = shots
+    reason.nextShot = next
+    throw reason
   }
 }

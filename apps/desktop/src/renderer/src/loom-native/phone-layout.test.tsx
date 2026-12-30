@@ -257,7 +257,9 @@ describe('phone CSS keeps the five flows usable at 390x844', () => {
     expect(phone).toMatch(/\.ln-send-error\{[^}]*bottom:calc\(100% - 4px\)/)
     const appSource = read('apps/desktop/src/renderer/src/loom-native/LoomApp.tsx')
     expect(appSource).toContain("window.matchMedia('(max-width: 800px)')")
-    expect(appSource).toContain('if (compact && !capabilityDirty) setInspectorOpen(false)')
+    // Close ordinary panels on narrow screens, not a live reader or an unsaved editor.
+    expect(appSource).toContain('const readerDocked = artifactRoute?.docked === true')
+    expect(appSource).toContain('if (compact && !capabilityDirty && !readerDocked) setInspectorOpen(false)')
     expect(appSource).toContain('const sidebarOpen = compact ? mobileList : desktopSidebar')
     expect(appSource).toContain('data-testid="workspace-menu-toggle"')
     expect(mediaAppliesAt390('(max-width:520px)')).toBe(true)
