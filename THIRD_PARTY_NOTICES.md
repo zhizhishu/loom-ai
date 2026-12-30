@@ -928,6 +928,7 @@ human-confirmed capability proposal flow from two local MIT reference snapshots:
   adapted in `apps/desktop/src/renderer/src/loom-native/progress-question.ts` and
   `RunningActivity.tsx`. The same snapshot informed these further adaptations:
   `packages/web-ui/src/components/common/HostModelPicker.tsx` (model conflict feedback and confirmed selection),
+  `packages/web-ui/src/components/plugins/PluginMarketplacePanel.tsx` (responsive card grid, icon sizing and pill actions in `plugin-marketplace.css`),
   `packages/web-ui/src/components/settings/SettingsModal.tsx` and
   `packages/web-ui/src/styles/app.css` (settings overlay, pane motion and phone
   navigation in LoomApp, SettingsPage, SettingsSidebar and settings-page.css),
