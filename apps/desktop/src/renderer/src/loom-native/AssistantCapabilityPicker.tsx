@@ -49,6 +49,7 @@ export function AssistantCapabilityPicker({ environment, catalogAgentId, runtime
   const [notice,setNotice] = useState('')
   const [review,setReview] = useState<NativeImportReview | null>(null)
   const [connections,setConnections] = useState(false)
+  const canManageMcp = Boolean(environment.desktop) || environment.admin?.viewer?.role === 'owner'
   const [importOpen,setImportOpen] = useState(false)
   const [importView,setImportView] = useState<'menu' | 'native'>('menu')
   const [skillVersions,setSkillVersions] = useState<Record<string,number>>({})
@@ -199,7 +200,7 @@ export function AssistantCapabilityPicker({ environment, catalogAgentId, runtime
             </>}
             <div className="ln-picker-actions">{kind==='mcp'&&<button type="button" className="ln-action" aria-expanded={connections} onClick={()=>setConnections(value=>!value)}><Icon name="globe" size={15}/>{connections?uiAttribute('收起连接设置'):uiAttribute('添加或管理 MCP 连接')}</button>}<small>{selectedKeys.length} {<UiText zh={"项已选 · 保存后分配"} />}</small></div>
           </>}
-          {connections&&<div className="ln-picker-connection"><McpConnections client={environment.client} canProbe={Boolean(environment.desktop) || environment.admin?.viewer?.role === 'owner'} theme={theme} onChanged={()=>{void load()}}/></div>}
+          {connections&&<div className="ln-picker-connection"><McpConnections client={environment.client} canManage={canManageMcp} canProbe={canManageMcp} theme={theme} onChanged={()=>{void load()}}/></div>}
         </>}
     <SurfaceDialog open={!!ruleDraft} title={uiAttribute('新建规则')} theme={theme} onClose={()=>{if(!busy)setRuleDraft(null)}} className="ln-room-dialog">
       {ruleDraft && <form className="ln-room-content" onSubmit={async event=>{

@@ -1,6 +1,7 @@
 import './artifact-view.css'
 import { HtmlSandboxViewer } from './HtmlSandboxViewer'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useViewerFullscreen } from './viewer-fullscreen'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import ReactMarkdown, { defaultUrlTransform } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
@@ -161,7 +162,7 @@ export function ArtifactHtmlViewSwitch({ mode, onChange }: {
  */
 export function ArtifactHtmlFrame({ text, fileName }: { text: string; fileName: string }): React.JSX.Element {
   return <div className="ln-artifact-media" data-html-view="visual">
-    <HtmlSandboxViewer text={text} fileName={fileName} hideModeSwitch frameTestId="artifact-html-frame"/>
+    <HtmlSandboxViewer text={text} fileName={fileName} hideModeSwitch allowFullscreen={false} frameTestId="artifact-html-frame"/>
     <p className="ln-artifact-image-hint">隔离预览：脚本在沙箱内运行、读不到应用数据；CDN、远程图片与接口请求被策略挡住。多文件网页请用「当前工作区网页预览」。</p>
   </div>
 }
@@ -186,6 +187,8 @@ export function ArtifactWorkspacePreviewEntry({ threadId, reference, onOpened = 
   onOpened?: (() => void) | null
 }): React.JSX.Element | null {
   const preview = useOptionalFilePreview()
+  const mounted = useRef(false)
+  useLayoutEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
   const [opening, setOpening] = useState(false)
   const [failure, setFailure] = useState<string | null>(null)
   // 端口/工作区不成立就不画按钮：绝不交一个不存在的入口给用户点。
@@ -206,7 +209,7 @@ export function ArtifactWorkspacePreviewEntry({ threadId, reference, onOpened = 
     }
     // 先收掉这次点击的 pending，再交还浮层：不让回调触发卸载后还在自己身上 setState。
     setOpening(false)
-    if (opened) onOpened?.()
+    if (opened && mounted.current) onOpened?.()
   }
   return <div className="ln-artifact-workspace-preview" data-workspace-preview="true">
     <button
@@ -219,7 +222,7 @@ export function ArtifactWorkspacePreviewEntry({ threadId, reference, onOpened = 
 }
 
 /**
- * 成果浮层（原生界面）。焦点陷阱、Escape 关闭、滚动锁由 Radix Dialog 提供；
+ * 并排与覆盖共用一个阅读器；仅覆盖路径由 Radix Dialog 提供焦点陷阱与滚动锁。
  * 正文只显示 loom.artifact.preview 真实返回的文本，上下文只显示真实的候选/评审/核验投影。
  * 这里不缓存第二份正文，也不在挂载或刷新时自动写任何验收结论。
  */
@@ -234,8 +237,9 @@ function savedDrafts(client: object): Map<string, ReviewDraftMemory> {
   return drafts
 }
 
-export function ArtifactView({ selection, onClose, onRefresh, fallbackFocus = null, contextAvailable = true, theme: suppliedTheme, onQuote }: {
+export function ArtifactView({ selection, dock, onClose, onRefresh, fallbackFocus = null, contextAvailable = true, theme: suppliedTheme, onQuote }: {
   selection: ArtifactSelection
+  dock?: { expanded: boolean; onExpand(): void; onBack(): void; returnOnEscape: boolean }
   onQuote?(quote: ArtifactQuote): void
   fallbackFocus?: HTMLElement | null
   contextAvailable?: boolean
@@ -268,8 +272,16 @@ export function ArtifactView({ selection, onClose, onRefresh, fallbackFocus = nu
     [bundle, artifact, selection.candidate])
   const documentText = useRef<HTMLDivElement>(null)
   const [textSelection, setTextSelection] = useState<string | null>(null)
-  const [expanded, setExpanded] = useState(false)
+  const [dialogExpanded, setDialogExpanded] = useState(false)
+  const expanded = dock?.expanded ?? dialogExpanded
+  const expandButton = useRef<HTMLButtonElement>(null)
+  const annotateButton = useRef<HTMLButtonElement>(null)
   const [actionNotice, setActionNotice] = useState<{ message: string; error?: boolean } | null>(null)
+  const toggleExpanded = () => {
+    setActionNotice(null)
+    if (dock) dock.onExpand()
+    else setDialogExpanded(value => !value)
+  }
   // selectionchange 监听只订阅一次；源码态与当前预览文本经 ref 读取，始终以最新原文校验真实 Range。
   const sourceView = useRef<{ html: boolean; mode: ArtifactHtmlView; text: string | null }>({ html, mode: htmlView, text: null })
   useEffect(() => {
@@ -316,7 +328,7 @@ export function ArtifactView({ selection, onClose, onRefresh, fallbackFocus = nu
     setTextSelection(null)
     // 换一份成果就回到默认的视觉入口，不让上一份的源码态留到下一份网页上。
     setHtmlView('visual')
-    setExpanded(false)
+    setDialogExpanded(false)
     setActionNotice(null)
     setAnnotating(false)
   }, [artifact.artifactId])
@@ -358,7 +370,7 @@ export function ArtifactView({ selection, onClose, onRefresh, fallbackFocus = nu
   // Keep unknown writes under their original immutable intent. Reopening the same
   // artifact restores that intent instead of creating another acceptance command.
   const candidateId = facts.candidate?.candidateId ?? null
-  const draftKey = `${missionId}\0${artifact.artifactId}\0${candidateId ?? 'none'}`
+  const draftKey = JSON.stringify([bundle.mission.threadId, missionId, artifact.artifactId, candidateId])
   const draftIdentity = `${artifact.sha256}\0${facts.candidate?.contentHash ?? 'none'}\0${facts.candidate?.acceptanceCriteria.version ?? 'none'}`
   const [draft, setDraft] = useState<ArtifactReviewDraft | null>(null)
   const [reviewNote, setReviewNote] = useState('')
@@ -442,6 +454,51 @@ export function ArtifactView({ selection, onClose, onRefresh, fallbackFocus = nu
   const [lightboxOpen, setLightboxOpen] = useState(false)
   const imageButton = useRef<HTMLButtonElement>(null)
   useEffect(() => { if (imageUrl === null) setLightboxOpen(false) }, [imageUrl])
+
+  const cancelAnnotation = () => {
+    setAnnotating(false)
+    annotateButton.current?.focus({ preventScroll: true })
+  }
+  const screen = useViewerFullscreen(() => {
+    if (lightboxOpen) { setLightboxOpen(false); return true }
+    if (annotating) { cancelAnnotation(); return true }
+    return false
+  })
+  const docked = !!dock
+  useLayoutEffect(() => {
+    if (!docked || !screen.full) return
+    const app = screen.host.current?.closest('.ln-app')
+    const siblings = app?.querySelectorAll<HTMLElement>('.ln-topbar, .ln-frame > :not(.ln-inspector)')
+    const locked = Array.from(siblings ?? []).filter(node => !node.hasAttribute('inert'))
+    for (const node of locked) node.setAttribute('inert', '')
+    return () => { for (const node of locked) node.removeAttribute('inert') }
+  }, [docked, screen.full, screen.host])
+  useEffect(() => {
+    if (!docked) return
+    const node = screen.host.current
+    node?.focus({ preventScroll: true })
+    // A closing search/run dialog may still restore its trigger after this commit.
+    const frame = requestAnimationFrame(() => {
+      if (document.activeElement === fallbackFocus || document.activeElement === document.body) node?.focus({ preventScroll: true })
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [docked, screen.host, fallbackFocus])
+  const closeReader = () => {
+    if (screen.full) screen.close()
+    onClose()
+  }
+  const fallbackToPanel = () => {
+    if (!expanded) toggleExpanded()
+    setActionNotice({ message: uiAttribute('无法进入全屏，已展开面板。') })
+  }
+  const escapeInside = (event: KeyboardEvent) => {
+    // Fullscreen and nested viewers own their Escape listeners in the capture phase.
+    if (event.isComposing || event.keyCode === 229 || event.repeat || lightboxOpen || screen.full || document.fullscreenElement
+        || screen.host.current?.querySelector('.ln-reader[data-full=true]')) return true
+    if (annotating) { cancelAnnotation(); return true }
+    if (expanded) { toggleExpanded(); expandButton.current?.focus({ preventScroll: true }); return true }
+    return false
+  }
   // 只有真实静态图片进入首批精确区域批注；HTML 不把外框当元素坐标，保持原预览与选文引用。
   const imageReady = preview.status === 'media' && preview.media.kind === 'image' && imageUrl !== null
   const quoteVersion = typeof facts.version === 'number' && Number.isSafeInteger(facts.version) && facts.version >= 1 ? facts.version : null
@@ -449,9 +506,11 @@ export function ArtifactView({ selection, onClose, onRefresh, fallbackFocus = nu
   useEffect(() => {
     if (!canAnnotate) setAnnotating(false)
   }, [canAnnotate])
-  const emitAnnotationQuote = (quote: ArtifactQuote): void => {
-    if (typeof onQuote !== 'function') return
+  const quoteToThread = (quote: ArtifactQuote): void => {
+    if (!contextAvailable || !onQuote) return
+    if (screen.full) screen.close()
     onQuote(quote)
+    setTextSelection(null)
     setAnnotating(false)
   }
 
@@ -511,7 +570,7 @@ export function ArtifactView({ selection, onClose, onRefresh, fallbackFocus = nu
   // 失败沿用现有错误位（setFailure + readErrorMessage），不新增第二套状态机。
   const releaseRework = async (): Promise<void> => {
     const task = facts.task
-    if (task === null) return
+    if (!contextAvailable || task === null) return
     setFailure(null)
     try {
       await releaseStageReviewRework({ rpc: client, missionId, taskId: task.taskId, refresh: onRefresh })
@@ -534,7 +593,7 @@ export function ArtifactView({ selection, onClose, onRefresh, fallbackFocus = nu
               这里不造假预览；「当前工作区里的同名文件」是唯一真实的回退，是否有端口由入口自己判断。 */}
           {html && preview.reason === 'too_large' && workspaceReference !== null && <>
             <p className="ln-artifact-fact-note">超上限的是归档副本：Core 不会把更大的归档正文交给界面，这里不显示归档预览。</p>
-            <ArtifactWorkspacePreviewEntry threadId={bundle.mission.threadId} reference={workspaceReference} onOpened={onClose}/>
+            <ArtifactWorkspacePreviewEntry threadId={bundle.mission.threadId} reference={workspaceReference} onOpened={closeReader}/>
           </>}
         </div>
       : preview.status === 'error'
@@ -572,7 +631,7 @@ export function ArtifactView({ selection, onClose, onRefresh, fallbackFocus = nu
                       {canAnnotate && annotating && quoteVersion !== null && <ArtifactAnnotation
                         key={JSON.stringify([missionId, artifact.artifactId, artifact.sha256, quoteVersion, 'img'])}
                         artifactId={artifact.artifactId} version={quoteVersion} sha256={artifact.sha256} file={artifact.relativePath}
-                        onCancel={() => setAnnotating(false)} onQuote={emitAnnotationQuote}
+                        onCancel={cancelAnnotation} onQuote={quoteToThread}
                       />}
                     </div>
                     <p className="ln-artifact-image-hint">{preview.media.mediaType} {uiAttribute("· 点击图片放大")}</p>
@@ -599,7 +658,7 @@ export function ArtifactView({ selection, onClose, onRefresh, fallbackFocus = nu
                 ? <div className="ln-artifact-state" data-state="unavailable" data-reason="empty">这份网页没有内容。</div>
                 : <>
                     <ArtifactHtmlFrame text={preview.text} fileName={fileName}/>
-                    {workspaceReference !== null && <ArtifactWorkspacePreviewEntry threadId={bundle.mission.threadId} reference={workspaceReference} onOpened={onClose}/>}
+                    {workspaceReference !== null && <ArtifactWorkspacePreviewEntry threadId={bundle.mission.threadId} reference={workspaceReference} onOpened={closeReader}/>}
                   </>
               : <pre className="ln-artifact-text" data-html-view={html ? 'source' : undefined}>{preview.text}</pre>
 
@@ -609,25 +668,14 @@ export function ArtifactView({ selection, onClose, onRefresh, fallbackFocus = nu
   const canSubmit = contextAvailable && !pending && receipt === null && (attempt !== null || (draft !== null && facts.reviewable && facts.latest && reviewDraftComplete(draft, facts)))
   const documentTitle = preview.status === 'ready' && markdown ? /^\s*#\s+(.+)$/mu.exec(preview.text)?.[1] ?? fileName : fileName
 
-  return <>
-  <Dialog.Root open onOpenChange={next => { if (!next) onClose() }}>
-    <Dialog.Portal>
-      <div className="ln-portal" data-theme={theme}>
-        <Dialog.Overlay className="ln-artifact-overlay"/>
-        <Dialog.Content
-          className="ln-artifact-dialog" data-expanded={expanded || undefined}
-          aria-busy={pending}
-          aria-describedby={undefined}
-          onEscapeKeyDown={event => { if (annotating) { event.preventDefault(); setAnnotating(false) } }}
-          onCloseAutoFocus={event => {
-            event.preventDefault()
-            const target = opener.current?.isConnected ? opener.current : fallbackFocus
-            if (target !== null && target.isConnected) target.focus({ preventScroll: true })
-          }}
-        >
+  const Title = dock ? 'h2' : Dialog.Title
+  const expandLabel = expanded ? uiAttribute('还原面板') : uiAttribute('展开面板')
+  const fullLabel = screen.full ? uiAttribute('退出全屏') : uiAttribute('全屏查看')
+  const content = <>
           <header className="ln-artifact-head">
-            <Icon name="file" size={16}/>
-            <Dialog.Title className="ln-artifact-title" title={artifact.relativePath}>{fileName}</Dialog.Title>
+            {dock ? <button type="button" title={uiAttribute('返回工作空间')} aria-label={uiAttribute('返回工作空间')}
+              onClick={() => { if (screen.full) screen.close(); dock.onBack() }}><Icon name="left" size={16}/></button> : <Icon name="file" size={16}/>}
+            <Title className="ln-artifact-title" title={artifact.relativePath}>{fileName}</Title>
             {versionLabel !== null
               && <span className="ln-artifact-version" data-latest={facts.latest ? 'true' : 'false'}>
                 {versionLabel}
@@ -637,17 +685,30 @@ export function ArtifactView({ selection, onClose, onRefresh, fallbackFocus = nu
                 setHtmlView(next); setTextSelection(null); setActionNotice(null)
               }}/>}
               {canAnnotate && <button
-                type="button" className="ln-artifact-download" data-testid="artifact-annotate"
+                ref={annotateButton} type="button" className="ln-artifact-download" data-testid="artifact-annotate"
                 data-active={annotating ? 'true' : 'false'} aria-pressed={annotating}
                 title={annotating ? uiAttribute("退出批注") : uiAttribute("批注")}
                 aria-label={annotating ? uiAttribute("退出批注") : uiAttribute("批注")}
                 onClick={() => setAnnotating(value => !value)}
               ><Icon name="pin" size={16}/><span>{annotating ? uiAttribute("退出批注") : uiAttribute("批注")}</span></button>}
-              {preview.status === 'ready' &&
-                <button type="button" className="ln-artifact-download" aria-pressed={expanded}
-                  title={expanded ? uiAttribute("还原面板") : uiAttribute("全屏查看")}
-                  aria-label={expanded ? uiAttribute("还原面板") : uiAttribute("全屏查看")}
-                  onClick={() => setExpanded(value => !value)}><Icon name="expand" size={16}/></button>}
+              {!screen.full && <button type="button" ref={expandButton} className="ln-artifact-download" aria-pressed={expanded}
+                title={expandLabel} aria-label={expandLabel} onClick={toggleExpanded}><Icon name={expanded ? 'panel' : 'expand'} size={16}/></button>}
+              <button type="button" className="ln-artifact-download" aria-pressed={screen.full} title={fullLabel} aria-label={fullLabel}
+                onClick={event => {
+                  if (screen.full) { screen.close(); return }
+                  const node = screen.host.current
+                  if (document.fullscreenElement || (typeof node?.requestFullscreen !== 'function' && typeof node?.showPopover !== 'function')) {
+                    fallbackToPanel()
+                    return
+                  }
+                  setActionNotice(null)
+                  event.currentTarget.focus({ preventScroll: true })
+                  screen.open(fallbackToPanel)
+                }}>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
+                  <path d={screen.full ? 'M9 3v6H3m12-6v6h6M9 21v-6H3m12 6v-6h6' : 'M9 3H3v6m12-6h6v6M9 21H3v-6m12 6h6v-6'}/>
+                </svg>
+              </button>
               {(preview.status === 'ready' || textSelection) && <>
                 <button type="button" className="ln-artifact-download"
                   aria-label={textSelection ? uiAttribute("复制所选文字") : uiAttribute("复制全文")}
@@ -674,20 +735,22 @@ export function ArtifactView({ selection, onClose, onRefresh, fallbackFocus = nu
                         sourceText: preview.text, start: located.range.start, end: located.range.end, text: located.text
                       })
                       if (quote === null) return
-                      onQuote(quote)
-                      setTextSelection(null)
+                      quoteToThread(quote)
                       return
                     }
                     const text = range.toString()
                     if (!text.trim()) return
-                    onQuote({ artifactId: artifact.artifactId, version, kind: 'text', text })
-                    setTextSelection(null)
+                    quoteToThread({ artifactId: artifact.artifactId, version, kind: 'text', text })
                   }}><Icon name="quote" size={16}/><span>{uiAttribute("引用")}</span></button>}
               </>}
-              {openShare !== null && <button
+              {openShare !== null && contextAvailable && <button
                 type="button" className="ln-artifact-download" data-testid="artifact-share"
                 title={uiAttribute("分享")} aria-label={uiAttribute("分享成果")}
-                onClick={() => openShare({ mode: 'artifact', source: { kind: 'artifact', missionId, artifactId: artifact.artifactId }, title: fileName, threadId: bundle.mission.threadId })}
+                onClick={event => {
+                  // The shared dialog lives outside the fullscreen subtree.
+                  if (screen.full) { screen.close(); event.currentTarget.focus({ preventScroll: true }) }
+                  openShare({ mode: 'artifact', source: { kind: 'artifact', missionId, artifactId: artifact.artifactId }, title: fileName, threadId: bundle.mission.threadId })
+                }}
               ><Icon name="globe" size={16}/><span>{uiAttribute("分享")}</span></button>}
               {markdown && previousArtifact !== null && <button
                 type="button" className="ln-artifact-download" title={uiAttribute("对比上一版")} aria-label={uiAttribute("对比上一版")}
@@ -700,11 +763,10 @@ export function ArtifactView({ selection, onClose, onRefresh, fallbackFocus = nu
                 aria-label={download.source === 'original' ? uiAttribute("下载原件") : uiAttribute("下载文件")}
                 onClick={startDownload}
               ><Icon name="download" size={16}/><span>{download.source === 'original' ? uiAttribute("下载原件") : uiAttribute("下载")}</span></button>}
-              <Dialog.Close asChild>
-                <button type="button" className="ln-artifact-close" data-testid="artifact-close" title={uiAttribute("关闭")} aria-label={uiAttribute("关闭成果正文")}>
-                  <Icon name="close" size={16}/>
-                </button>
-              </Dialog.Close>
+              <button type="button" className="ln-artifact-close" data-testid="artifact-close" title={uiAttribute("关闭")}
+                aria-label={dock ? uiAttribute('关闭右侧面板') : uiAttribute('关闭成果正文')} onClick={closeReader}>
+                <Icon name="close" size={16}/>
+              </button>
             </span>
           </header>
 
@@ -713,7 +775,7 @@ export function ArtifactView({ selection, onClose, onRefresh, fallbackFocus = nu
           <div className="ln-artifact-body">
             <div className="ln-artifact-document">
               <header className="ln-artifact-doc-heading">
-                <h2 className="ln-artifact-doc-title">{documentTitle}</h2>
+                {documentTitle !== fileName && <h2 className="ln-artifact-doc-title">{documentTitle}</h2>}
                 <small className="ln-artifact-doc-meta">{bundle.mission.title} · {new Date(artifact.createdAt).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })} {uiAttribute("更新")}</small>
               </header>
               <div ref={documentText} className="ln-artifact-selectable">{documentBody}</div>
@@ -737,7 +799,7 @@ export function ArtifactView({ selection, onClose, onRefresh, fallbackFocus = nu
               {facts.reviewKind === 'blocked' && <ArtifactReviewBlockedNotice
                 reason={facts.task?.blockedReason ?? null}
                 onRefresh={() => { void onRefresh().catch(error => setFailure(readErrorMessage(error, uiAttribute("刷新失败")))) }}
-                onReleaseRework={facts.task === null ? null : releaseRework}
+                onReleaseRework={!contextAvailable || facts.task === null ? null : releaseRework}
               />}
 
               <details className="ln-artifact-metadata"><summary>{uiAttribute("文件信息")}</summary>              <div className="ln-artifact-fact" data-fact="artifact">
@@ -863,13 +925,39 @@ export function ArtifactView({ selection, onClose, onRefresh, fallbackFocus = nu
               {failure !== null && <div className="ln-artifact-error" role="alert">{failure}</div>}
             </aside>
           </div>
-        </Dialog.Content>
-      </div>
-    </Dialog.Portal>
-  </Dialog.Root>
-    {/* 图片灯箱：和附件卡同一套 Radix Dialog 手法，但用 ln- 前缀的新样式，不复用旧表面类。 */}
-    {imageMedia !== null && imageUrl !== null && <Dialog.Root open={lightboxOpen} onOpenChange={setLightboxOpen}>
+  </>
+  const host = {
+    ref: screen.host, tabIndex: -1, 'aria-busy': pending,
+    'data-expanded': expanded || screen.full || undefined, 'data-full': screen.full || undefined
+  }
+  return <>
+    {dock ? <div {...host} className="ln-artifact-reader" data-docked="true" role={screen.full ? 'dialog' : 'region'}
+      aria-modal={screen.full || undefined}
+      aria-label={fileName} onKeyDown={event => {
+        if (event.key !== 'Escape' || event.defaultPrevented || !event.currentTarget.contains(event.target as Node)) return
+        event.stopPropagation()
+        event.preventDefault()
+        if (!escapeInside(event.nativeEvent)) {
+          if (dock.returnOnEscape) dock.onBack()
+          else onClose()
+        }
+      }}>{content}</div> : <Dialog.Root open onOpenChange={next => { if (!next) closeReader() }}>
       <Dialog.Portal>
+        <div className="ln-portal" data-theme={theme}>
+          <Dialog.Overlay className="ln-artifact-overlay"/>
+          <Dialog.Content {...host} className="ln-artifact-dialog ln-artifact-reader" aria-describedby={undefined}
+            onEscapeKeyDown={event => { if (escapeInside(event)) event.preventDefault() }}
+            onCloseAutoFocus={event => {
+              event.preventDefault()
+              const target = fallbackFocus?.isConnected ? fallbackFocus : opener.current
+              if (target?.isConnected && target !== document.body) target.focus({ preventScroll: true })
+            }}>{content}</Dialog.Content>
+        </div>
+      </Dialog.Portal>
+    </Dialog.Root>}
+    {/* Fullscreen hides document-level portals. Keep the lightbox above the same trusted host. */}
+    {imageMedia !== null && imageUrl !== null && <Dialog.Root open={lightboxOpen} onOpenChange={setLightboxOpen}>
+      <Dialog.Portal container={screen.full ? screen.host.current : undefined}>
         <div className="ln-portal" data-theme={theme}>
           <Dialog.Overlay className="ln-artifact-lightbox-overlay"/>
           <Dialog.Content className="ln-artifact-lightbox" aria-describedby={undefined}

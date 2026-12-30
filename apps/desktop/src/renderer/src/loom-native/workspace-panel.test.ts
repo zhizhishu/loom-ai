@@ -1,7 +1,7 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
-import { moveConversation, movePanel, panelFor, modeFor, readPanelPreference, scopedBundles, type PanelRoute } from './workspace-panel'
+import { canDockArtifact, moveConversation, movePanel, panelFor, modeFor, readerSelection, readPanelPreference, scopedBundles, type PanelRoute } from './workspace-panel'
 import { ASSISTANT_ROLE_STARTERS } from './assistant-starters'
 import { QuickNewBotForm } from './QuickNewBotForm'
 import type { BusinessEnvironment } from '../business-environment'
@@ -29,6 +29,28 @@ describe('one contextual workspace dock',()=>{
     expect(scopedBundles(bundles,'missing','conversation')).toEqual([])
     expect(scopedBundles(bundles,'a','all')).toEqual(bundles)
     expect(scopedBundles(bundles,null,'conversation')).toEqual(bundles)
+  })
+  it('docks only a verified selection from the visible thread, not a replacement owner of the same evidence', () => {
+    const artifact = { artifactId: 'file', relativePath: 'out.txt', taskId: 'task', agentRunId: 'run', sha256: 'sha' }
+    const owner = { taskId: 'task', candidateId: 'v1', contentHash: 'first', evidenceIds: ['file'], acceptanceCriteria: { version: '1', criteria: [] } }
+    const original = { mission: { missionId: 'mission', threadId: 'a' }, artifacts: [artifact], candidates: [owner] } as unknown as WorkBundle
+    const clicked = { bundle: original, artifact: original.artifacts[0], candidate: original.candidates[0] }
+    const latest = { ...clicked.candidate, candidateId: 'v2', contentHash: 'second', previousCandidateId: 'v1' }
+    const fresh = { ...original, candidates: [latest, { ...clicked.candidate }] }
+    const historical = readerSelection(clicked, [fresh])
+    expect(historical.selection.candidate).toBe(fresh.candidates[1])
+    expect(canDockArtifact(historical, 'a', true)).toBe(true)
+    expect(canDockArtifact(historical, 'a', false)).toBe(false)
+    expect(canDockArtifact(historical, 'b', true)).toBe(false)
+    expect(canDockArtifact(historical, null, true)).toBe(false)
+    for (const bundles of [[], [{ ...fresh, candidates: [latest] }], [{ ...fresh, mission: { ...fresh.mission, threadId: 'b' } }]]) {
+      const missing = readerSelection(clicked, bundles)
+      expect(missing).toEqual({ selection: clicked, contextAvailable: false })
+      expect(canDockArtifact(missing, 'a', true)).toBe(false)
+    }
+    const unowned = { ...clicked, candidate: null, bundle: { ...original, candidates: [] } }
+    expect(readerSelection(unowned, [unowned.bundle]).contextAvailable).toBe(true)
+    expect(readerSelection(unowned, [fresh])).toEqual({ selection: unowned, contextAvailable: false })
   })
   it('only restores known view preferences, never a serialized permission',()=>{
     expect(readPanelPreference('computer')).toBe('computer')

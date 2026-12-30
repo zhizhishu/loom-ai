@@ -102,7 +102,7 @@ test('runtime cards hide unselected deployments and state missing installs', { t
   }
 })
 
-test('390x844 runtime cards cover none, missing, installed and disabled deployment states', { timeout: 120_000 }, async t => {
+test('390x844 runtime cards cover none, missing, installed, disabled and mixed deployment states', { timeout: 120_000 }, async t => {
   const chrome = await findChrome()
   if (!chrome) {
     t.skip('Chrome is not installed; 390x844 runtime card acceptance did not run')
@@ -190,65 +190,53 @@ test('390x844 runtime cards cover none, missing, installed and disabled deployme
       }
     })()`
 
-    await open('none')
-    await browser.wait(`window.runtimeHintFixture.reads >= 2 && document.querySelectorAll('.ln-external-row').length === 4 && [...document.querySelectorAll('.ln-external-row .ln-external-state')].every(e => e.textContent?.trim() === '未连接')`)
+    // The deployment table controls which rows exist; discovery alone must never look verified.
+    const runtime = async (scenario, expected) => {
+      await open(scenario)
+      const names = Object.keys(expected)
+      await browser.wait(`window.runtimeHintFixture.methods.length >= 2
+        && !!document.querySelector('[data-testid="runtime-external"]')
+        && document.querySelectorAll('.ln-external-row').length === ${names.length}
+        && ![...document.querySelectorAll('.ln-external-state')].some(e => e.textContent.includes('正在读取'))`)
+      assert.deepEqual(await browser.evaluate('window.runtimeHintFixture.methods'),
+        ['runtime.status.get', 'runtime.installations.list'], scenario + ': no implicit checks or model reads')
+      assert.deepEqual(await browser.evaluate(externalStates), expected, scenario + ': deployment and verification facts')
+      assert.equal(await browser.evaluate(`document.querySelectorAll('[data-runtime-install-hint]').length`), 0,
+        scenario + ': external engine rows must not render installation guides')
+      const externalText = await browser.evaluate(text('[data-testid="runtime-external"]'))
+      for (const forbidden of ['按官方指南安装', '打开官方安装指南', 'npm install', 'curl ']) {
+        assert.ok(!externalText.includes(forbidden), `${scenario}: unexpected install instructions: ${forbidden}`)
+      }
+      const geometry = await browser.evaluate(measurePhone)
+      assert.equal(geometry.innerWidth, 390)
+      assert.ok(geometry.scrollWidth <= 390, `document overflowed at 390px: ${geometry.scrollWidth}`)
+      assert.ok(geometry.section && geometry.section.left >= 0 && geometry.section.right <= 390,
+        `external engines section left the phone viewport: ${JSON.stringify(geometry.section)}`)
+      assert.ok(geometry.section.scrollWidth <= geometry.section.clientWidth + 1,
+        `external engines section overflowed: ${JSON.stringify(geometry.section)}`)
+      assert.deepEqual(geometry.rows.map(row => row.runtime), names, scenario + ': duplicate or unselected deployment')
+      for (const row of geometry.rows) {
+        assert.ok(row.width > 0 && row.left >= 0 && row.right <= 390, `external row left phone viewport: ${JSON.stringify(row)}`)
+        assert.ok(row.scrollWidth <= row.clientWidth + 1, `external row overflowed: ${JSON.stringify(row)}`)
+      }
+      if (!names.includes('pi')) assert.equal(await browser.evaluate(`document.querySelector('[data-testid="runtime-builtin"]') === null`), true)
+    }
+    await runtime('none', {})
     assert.equal(await browser.evaluate(`document.querySelectorAll('.ln-runtime-card').length`), 0)
-    assert.equal(await browser.evaluate(`document.querySelectorAll('[data-runtime-install-hint]').length`), 0)
-    const noneStates = await browser.evaluate(externalStates)
-    for (const kind of ['claude-code-cli', 'codex-cli', 'deepseek-harness', 'pi']) {
-      assert.deepEqual(noneStates[kind], { text: '未连接', connected: false },
-        `unselected deployment must stay 未连接: ${kind}`)
-    }
-
-    await open('missing')
-    await browser.wait(`window.runtimeHintFixture.reads >= 2 && document.querySelectorAll('.ln-external-row').length === 4 && [...document.querySelectorAll('.ln-external-row .ln-external-state')].every(e => e.textContent?.trim() === '未连接')`)
-    assert.equal(await browser.evaluate(`document.querySelectorAll('[data-runtime-install-hint]').length`), 0,
-      'minimalist external engine rows must not render install guide bloat')
-    const missingStates = await browser.evaluate(externalStates)
-    assert.deepEqual(missingStates['codex-cli'], { text: '未连接', connected: false })
-    const externalText = await browser.evaluate(text('[data-testid="runtime-external"]'))
-    for (const forbidden of ['按官方指南安装', '打开官方安装指南', 'npm install', 'curl ']) {
-      assert.ok(!externalText.includes(forbidden), `minimalist AI engines section must not show: ${forbidden}`)
-    }
-    const geometry = await browser.evaluate(measurePhone)
-    assert.equal(geometry.innerWidth, 390)
-    assert.ok(geometry.scrollWidth <= 390, `document overflowed at 390px: ${geometry.scrollWidth}`)
-    assert.ok(geometry.section && geometry.section.left >= 0 && geometry.section.right <= 390,
-      `external engines section left the phone viewport: ${JSON.stringify(geometry.section)}`)
-    assert.ok(geometry.section.scrollWidth <= geometry.section.clientWidth + 1,
-      `external engines section overflowed: ${JSON.stringify(geometry.section)}`)
-    assert.equal(geometry.rows.length, 4)
-    for (const row of geometry.rows) {
-      assert.ok(row.left >= 0 && row.right <= 390, `external row left phone viewport: ${JSON.stringify(row)}`)
-      assert.ok(row.scrollWidth <= row.clientWidth + 1, `external row overflowed: ${JSON.stringify(row)}`)
-    }
-
-    await open('installed')
-    await browser.wait(`window.runtimeHintFixture.reads >= 2 && document.querySelector('[data-runtime="codex-cli"] .ln-external-state.is-connected')?.textContent?.trim() === '已连接'`)
-    const installedStates = await browser.evaluate(externalStates)
-    assert.deepEqual(installedStates['codex-cli'], { text: '已连接', connected: true })
+    await runtime('missing', { 'codex-cli': { text: '已启用·未安装', connected: false } })
+    await runtime('installed', { 'codex-cli': { text: '检查通过', connected: true } })
     assert.ok((await browser.evaluate(text('[data-runtime="codex-cli"]'))).includes('0.101.0'),
-      'connected external engine row should show reported version')
-    for (const kind of ['claude-code-cli', 'deepseek-harness', 'pi']) {
-      assert.deepEqual(installedStates[kind], { text: '未连接', connected: false })
-    }
-    assert.equal(await browser.evaluate(`document.querySelectorAll('[data-runtime-install-hint]').length`), 0,
-      'an installed deployment must not show the install hint')
-
-    await open('disabled')
-    await browser.wait(`window.runtimeHintFixture.reads >= 2 && document.querySelectorAll('.ln-external-row').length === 4 && [...document.querySelectorAll('.ln-external-row .ln-external-state')].every(e => e.textContent?.trim() === '未连接')`)
-    const disabledStates = await browser.evaluate(externalStates)
-    assert.deepEqual(disabledStates['claude-code-cli'], { text: '未连接', connected: false },
-      'a selected but admission-disabled deployment must not report connected')
-    assert.equal(await browser.evaluate(`document.querySelectorAll('[data-runtime-install-hint]').length`), 0,
-      'a selected but admission-disabled deployment must not show any install hint')
-    const disabledGeometry = await browser.evaluate(measurePhone)
-    assert.equal(disabledGeometry.innerWidth, 390)
-    assert.ok(disabledGeometry.scrollWidth <= 390, `document overflowed at 390px: ${disabledGeometry.scrollWidth}`)
-    for (const row of disabledGeometry.rows) {
-      assert.ok(row.left >= 0 && row.right <= 390, `disabled row left phone viewport: ${JSON.stringify(row)}`)
-      assert.ok(row.scrollWidth <= row.clientWidth + 1, `disabled row overflowed: ${JSON.stringify(row)}`)
-    }
+      'verified external engine row should show reported version')
+    await runtime('disabled', { 'claude-code-cli': { text: '已禁用', connected: false } })
+    // Exercise all four rows together even though a single selection now hides the other three.
+    await runtime('all', {
+      'claude-code-cli': { text: '已禁用', connected: false },
+      'codex-cli': { text: '已启用·未安装', connected: false },
+      'deepseek-harness': { text: '已发现 · 待检查', connected: false },
+      pi: { text: '尚未确认', connected: false }
+    })
+    assert.equal(await browser.evaluate(text('[data-testid="runtime-builtin"] .ln-external-state')), '检查通过',
+      'the built-in Pi result must not be reused for external Pi')
   } finally {
     if (browser) await browser.close()
     if (server) await new Promise(resolve => server.close(resolve))

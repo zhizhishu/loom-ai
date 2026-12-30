@@ -65,11 +65,99 @@ afterEach(async () => {
 
 async function mount(request: ReturnType<typeof vi.fn>, canProbe?: boolean) {
   const client = { request } as unknown as ThreadClient
-  await act(async () => { root.render(createElement(McpConnections, { client, theme: 'day', onChanged() {}, canProbe })) })
+  await act(async () => { root.render(createElement(McpConnections, { client, theme: 'day', canManage: true, onChanged() {}, canProbe })) })
 }
 
 const button = (scope: ParentNode, text: string) =>
   Array.from(scope.querySelectorAll('button')).find(item => item.textContent === text)
+
+async function openRow(index: number) {
+  const row = host.querySelectorAll('article')[index]
+  const detail = row.querySelector('details')!
+  expect(detail.open).toBe(false)
+  await act(async () => { detail.querySelector('summary')!.click() })
+  expect(detail.open).toBe(true)
+  return row
+}
+
+const one = { agentId: 'one', displayName: 'Nova', removedAt: null }
+const two = { agentId: 'two', displayName: 'Iris', removedAt: null }
+const members = () => document.querySelector<HTMLElement>('[data-testid="mcp-members"]')!
+const choose = async (label: string) => act(async () => { button(members(), label)!.click() })
+const assign = async (request: ReturnType<typeof vi.fn>, onChanged = vi.fn()) => {
+  const client = { request } as unknown as ThreadClient
+  const render = (canAssign: boolean) => act(async () => {
+    root.render(createElement(McpConnections, { client, theme: 'day', canManage: canAssign, canAssign, onChanged }))
+  })
+  await render(true)
+  const row = await openRow(0)
+  expect(request.mock.calls).toEqual([['mcp.config.get']])
+  await act(async () => { button(row, '分配助手')!.click() })
+  expect(request.mock.calls).toEqual([['mcp.config.get'], ['members.list']])
+  return render
+}
+
+describe('MCP assistant assignment', () => {
+  it('keeps existing assignments, requires explicit risk review, and submits the full set just once', async () => {
+    const before = server({ riskLevel: 'high', enabled: true, assignedAgentIds: ['other', 'one'] })
+    const after = config({ configDigest: 'v2', servers: [{ ...before, riskAcknowledged: true, assignedAgentIds: ['one', 'other', 'two'] }] })
+    const request = vi.fn().mockResolvedValueOnce(config({ servers: [before] })).mockResolvedValueOnce([one, two])
+      .mockResolvedValueOnce({ status: 'ok', configDigest: 'v2', config: after }).mockResolvedValueOnce(after)
+    const change = vi.fn()
+    await assign(request, change)
+    const checks = members().querySelectorAll('input')
+    expect(Array.from(checks, el => el.checked)).toEqual([true, false, true])
+    await act(async () => { checks[1].click() })
+    await choose('核对分配')
+    expect(request).toHaveBeenCalledTimes(2)
+    expect(members().textContent).not.toContain('synthetic-arg-secret')
+    const send = button(members(), '确认风险并分配')!
+    await act(async () => { send.click(); send.click() })
+    expect(request.mock.calls.slice(2)).toEqual([['mcp.servers.setMembers', {
+      serverId: 'server-node', expectedConfigDigest: DIGEST, agentIds: ['other', 'one', 'two'], acknowledgeHighRisk: true
+    }], ['mcp.config.get']])
+    expect(change).toHaveBeenCalledTimes(1)
+    expect(members()).toBeNull()
+    expect(host.textContent).toContain('3 位助手')
+  })
+
+  it('makes an empty selection an explicit disable and reloads without replaying a conflict', async () => {
+    const initial = config({ servers: [server({ enabled: true, assignedAgentIds: ['one'] })] })
+    const request = vi.fn().mockResolvedValueOnce(initial).mockResolvedValueOnce([one])
+      .mockResolvedValueOnce({ status: 'conflict', actualConfigDigest: 'v3' }).mockResolvedValueOnce(initial)
+    const change = vi.fn()
+    await assign(request, change)
+    await act(async () => { members().querySelector('input')!.click() })
+    await choose('核对分配')
+    expect(members().textContent).toContain('同时停用')
+    await choose('确认并停用')
+    expect(request.mock.calls.slice(2)).toEqual([['mcp.servers.setMembers', {
+      serverId: 'server-node', expectedConfigDigest: DIGEST, agentIds: [], acknowledgeHighRisk: false
+    }], ['mcp.config.get']])
+    expect(change).not.toHaveBeenCalled()
+    expect(members()).toBeNull()
+    expect(host.textContent).toContain('未覆盖其他修改')
+  })
+
+  it('removes the editor when permission is withdrawn, even for a late reply', async () => {
+    let settle!: (value: unknown) => void
+    const result = new Promise(resolve => { settle = resolve })
+    const request = vi.fn().mockResolvedValueOnce(config()).mockResolvedValueOnce([one]).mockReturnValueOnce(result)
+    const change = vi.fn()
+    const render = await assign(request, change)
+    await act(async () => { members().querySelector('input')!.click() })
+    await choose('核对分配'); await choose('确认分配')
+    await render(false)
+    expect(members()).toBeNull()
+    expect(button(host, '分配助手')).toBeUndefined()
+    await act(async () => { settle({ status: 'conflict', actualConfigDigest: 'v2' }); await result })
+    await render(true)
+    expect(members()).toBeNull()
+    expect(change).not.toHaveBeenCalled()
+    expect(request).toHaveBeenCalledTimes(3)
+    expect(host.textContent).not.toContain('已更新助手分配')
+  })
+})
 
 describe('unified MCP management', () => {
   it('separates external tools from tools provided outward with real host and enabled facts', async () => {
@@ -92,6 +180,11 @@ describe('unified MCP management', () => {
     expect(summary?.getAttribute('data-host-count')).toBe('1')
     expect(summary?.getAttribute('data-node-count')).toBe('1')
     expect(summary?.getAttribute('data-issue-count')).toBe('0')
+    const access = host.querySelector<HTMLDetailsElement>('[data-mcp-inbound]')!
+    expect(access.open).toBe(false)
+    await act(async () => { access.querySelector('summary')!.click() })
+    expect(access.open).toBe(true)
+    expect(request.mock.calls).toEqual([['mcp.config.get']])
     const outward = host.querySelector('[data-testid="mcp-outward-summary"]')
     expect(outward?.textContent).toContain('当前主机')
     expect(outward?.textContent).toContain('所有者')
@@ -134,6 +227,7 @@ describe('unified MCP management', () => {
     expect(button(host, '修复权限')).toBeUndefined()
     expect(host.querySelector('a[href]')).toBeNull()
     expect(host.querySelector('[data-testid="mcp-connection-summary"]')?.getAttribute('data-issue-count')).toBe('1')
+    await openRow(0)
     expect((button(host, '添加 MCP') as HTMLButtonElement).disabled).toBe(true)
     expect((button(host, '启用') as HTMLButtonElement).disabled).toBe(true)
     expect((button(host, '编辑') as HTMLButtonElement).disabled).toBe(true)
@@ -161,7 +255,7 @@ describe('unified MCP management', () => {
   it('sends only one enable request for two events before React commits the busy state', async () => {
     const request = vi.fn().mockResolvedValueOnce(config()).mockResolvedValueOnce({ status: 'invalid', issues: [] })
     await mount(request, true)
-    const enable = button(host, '启用') as HTMLButtonElement
+    const enable = button(await openRow(0), '启用') as HTMLButtonElement
     await act(async () => { enable.click(); enable.click() })
     expect(request.mock.calls).toEqual([['mcp.config.get'], ['mcp.servers.setEnabled', {
       expectedConfigDigest: DIGEST, serverId: 'server-node', enabled: true, acknowledgeHighRisk: false
@@ -190,7 +284,8 @@ describe('unified MCP management', () => {
       .mockResolvedValueOnce({ status: 'reachable', classification: 'sse', httpStatus: 200, strategy: 'discover', latencyMs: 12 })
     await mount(request, true)
     expect(request.mock.calls).toEqual([['mcp.config.get']])
-    const [stdio, http] = host.querySelectorAll('article')
+    const stdio = await openRow(0)
+    const http = await openRow(1)
     expect(button(stdio, '检测地址')).toBeUndefined()
     expect(stdio.querySelector('.ln-mcp-probe')).toBeNull()
     const probe = button(http, '检测地址') as HTMLButtonElement
@@ -209,7 +304,7 @@ describe('unified MCP management', () => {
       root.render(createElement(McpConnections, { client, theme: 'day', onChanged() {}, canProbe }))
     })
     await render(true)
-    const http = host.querySelectorAll('article')[1]
+    const http = await openRow(1)
     await act(async () => { (button(http, '检测地址') as HTMLButtonElement).click() })
     await render(false)
     expect(host.querySelector('.ln-mcp-probe')).toBeNull()
@@ -238,7 +333,7 @@ describe('unified MCP management', () => {
       .mockReturnValueOnce(reload)
       .mockResolvedValueOnce({ status: 'reachable', classification: 'mcp_discover', httpStatus: 200, strategy: 'discover', latencyMs: 6 })
     await mount(request, true)
-    const http = host.querySelectorAll('article')[1]
+    const http = await openRow(1)
     await act(async () => { (button(http, '检测地址') as HTMLButtonElement).click() })
     const reloadButton = button(host, '重新读取') as HTMLButtonElement
     expect(reloadButton).toBeDefined()
@@ -272,7 +367,8 @@ describe('unified MCP management', () => {
       root.render(createElement(McpConnections, { client, theme: 'day', onChanged() {}, canProbe: true }))
     })
     await render(clientA)
-    await act(async () => { (button(host.querySelectorAll('article')[1], '检测地址') as HTMLButtonElement).click() })
+    const first = await openRow(1)
+    await act(async () => { button(first, '检测地址')!.click() })
     await render(clientB)
     await act(async () => {
       settle({ status: 'reachable', classification: 'sse', httpStatus: 200, strategy: 'discover', latencyMs: 4 })
@@ -291,7 +387,7 @@ describe('unified MCP management', () => {
     const clientA = { request: requestA } as unknown as ThreadClient
     const clientB = { request: requestB } as unknown as ThreadClient
     const render = (client: ThreadClient, canProbe: boolean) => act(async () => {
-      root.render(createElement(McpConnections, { client, theme: 'day', onChanged() {}, canProbe }))
+      root.render(createElement(McpConnections, { client, theme: 'day', canManage: canProbe, onChanged() {}, canProbe }))
     })
     await render(clientA, true)
     await act(async () => { (button(host, '添加 MCP') as HTMLButtonElement).click() })
@@ -308,6 +404,9 @@ describe('unified MCP management', () => {
     expect((host.querySelector('form input[aria-label="MCP 连接名称"]') as HTMLInputElement).value).toBe('old-draft-name')
     await render(clientA, false)
     expect((host.querySelector('form input[aria-label="MCP 连接名称"]') as HTMLInputElement).value).toBe('old-draft-name')
+    expect(host.querySelector<HTMLButtonElement>('form button[type="submit"]')?.disabled).toBe(true)
+    expect(button(host, '删除')).toBeUndefined()
+    expect(host.querySelector('[data-mcp-inbound]')).toBeNull()
     await render(clientB, true)
     expect(requestB.mock.calls).toEqual([['mcp.config.get']])
     expect(host.querySelector('form')).toBeNull()

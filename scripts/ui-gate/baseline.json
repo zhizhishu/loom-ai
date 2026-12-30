@@ -86,7 +86,7 @@
     ["apps/desktop/src/renderer/src/loom-native/bot-board.css","!important",1],
     ["apps/desktop/src/renderer/src/loom-native/infinite-canvas.css","!important",2],
     ["apps/desktop/src/renderer/src/loom-native/memory-native.css","!important",12],
-    ["apps/desktop/src/renderer/src/loom-native/motion.css","!important",4],
+    ["apps/desktop/src/renderer/src/loom-native/motion.css","!important",3],
     ["apps/desktop/src/renderer/src/loom-native/native.css","!important",58],
     ["apps/desktop/src/renderer/src/loom-native/plan-a-devices.css","!important",1],
     ["apps/desktop/src/renderer/src/loom-native/product.css","!important",14],

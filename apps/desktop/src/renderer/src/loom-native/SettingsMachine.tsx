@@ -12,7 +12,7 @@
 // 纯函数经 `uiAttribute`，英文值在 `locales/en.json`，所以中文界面与英文界面走同一份目录。
 // Host 上报的动态值（状态码、RPC id、程序路径、节点与 CLI 事实）保持原样，不当文案改写。
 import './settings-machine.css'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { ExecutionNodePairing, ExecutionNodeRecord, HostPlatformKey, SkillImportCandidate, SkillImportInspection, WorkspaceSelection } from '@contracts'
 import type { BusinessEnvironment } from '../business-environment'
 import { uiAttribute, useUiText } from '../interface-language'
@@ -68,11 +68,12 @@ import './settings-workspace.css'
 
 /** 四个 CLI 对应四种 Core 引擎；内置和外部 Pi 共用一个连接。
  * installable 只表示提供接入指引，是否可用仍以部署选择和平台策略为准。 */
+const PI_RUNTIME = { value: 'pi', label: 'Pi', mark: 'π', installable: true } as const
 export const RUNTIMES = [
-  { value: 'claude-code-cli', label: 'Claude Code', mark: 'C', installable: true },
-  { value: 'codex-cli', label: 'Codex', mark: '▧', installable: true },
-  { value: 'deepseek-harness', label: 'DSH', mark: 'D', installable: true },
-  { value: 'pi', label: 'Pi', mark: 'π', installable: true }
+  { value: 'claude-code-cli', label: 'Claude Code', mark: 'm14 2-11 12h7l-1 8 12-13h-8z', installable: true },
+  { value: 'codex-cli', label: 'Codex', mark: 'M5 5h14v14H5zM9 9h6v6H9zM9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3', installable: true },
+  { value: 'deepseek-harness', label: 'DSH', mark: 'M2 12h5l3-9 4 18 3-9h5', installable: true },
+  PI_RUNTIME
 ] as const
 
 const KIND_LABEL: Record<NativeKind, string> = { skill: 'Skills', mcp: 'MCP', rule: '规则', hook: 'Hooks' }
@@ -201,6 +202,27 @@ function DiscoveryHomeControl({ workbench, currentRoot, theme, onApplied, label,
   </>
 }
 
+/** 展开只改变这一行的可见性；焦点留在原按钮，Tab 直接进入详情中的操作。 */
+function MachineDisclosure({ mark, name, status, connected, online, subtitle, children }: {
+  mark: ReactNode; name: string; status: string; connected?: boolean; online?: boolean
+  subtitle?: ReactNode; children: ReactNode
+}) {
+  const [open, setOpen] = useState(false)
+  const id = useId()
+  return <>
+    <button type="button" className="ln-machine-summary" aria-expanded={open} aria-controls={id} onClick={() => setOpen(value => !value)}>
+      {mark}
+      <span className="ln-machine-name">
+        <strong>{name}</strong>
+        <span className={`ln-external-state${connected || online ? ' is-connected' : ''}`} data-online={online}>{status}</span>
+        {subtitle && <small>{subtitle}</small>}
+      </span>
+      <Icon name="down" size={16} className="ln-machine-chevron"/>
+    </button>
+    <div id={id} className="ln-machine-detail" hidden={!open}>{children}</div>
+  </>
+}
+
 function runtimeLocked(card: RuntimeProgramCard | undefined) {
   return !card?.deploymentSelected || card.setupState === 'policy_disabled'
     || card.setupState === 'platform_unsupported' || card.setupState === 'disabled'
@@ -214,19 +236,20 @@ function checkLabel(card: RuntimeProgramCard | undefined, detected: boolean, loa
   return runtimeStateLabel(card, detected, loading)
 }
 
-/** 切换主机后，旧的检查结果、确认框和模型菜单不能落到新连接上。 */
+/** 换主机或失去主机管理权限时，旧的检查结果、确认框和模型菜单不能沿用。 */
 export function RuntimeSection(props: SettingsMachineProps & {
   onConnections(runtime?: ProductRuntimeKind): void; onManageAssistants(): void
 }) {
-  return <RuntimeSettings key={settingsPortKey(props.environment.client)} {...props}/>
+  const { environment } = props
+  const canManage = Boolean(environment.desktop) || environment.admin?.viewer?.role === 'owner'
+  return <RuntimeSettings key={`${settingsPortKey(environment.client)}:${canManage}`} {...props} canManage={canManage}/>
 }
 
-function RuntimeSettings({ environment, theme, threadId, onChanged, onManageAssistants, modelAgent, onRuntimeSaved }:
-  SettingsMachineProps & { onManageAssistants(): void }) {
+function RuntimeSettings({ environment, theme, threadId, onChanged, onManageAssistants, modelAgent, onRuntimeSaved, canManage }:
+  SettingsMachineProps & { onManageAssistants(): void; canManage: boolean }) {
   const t = useUiText()
   const runtimePort = useMemo(() => createRuntimeSetupPort(environment.client), [environment.client])
-  // 只读一次可选 Host 端口，避免在闭包里反复走可选链而被当成可空。
-  const workbench = environment.workbench
+  const workbench = canManage ? environment.workbench : undefined
   const [runtime, setRuntime] = useState<RuntimeSetupRead | null>(null)
   const [catalog, setCatalog] = useState<NativeCatalog | null>(null)
   const [catalogError, setCatalogError] = useState('')
@@ -282,9 +305,10 @@ function RuntimeSettings({ environment, theme, threadId, onChanged, onManageAssi
     return () => { ended = true; clearInterval(timer) }
   }, [pending, busy, loading, runtimePort])
 
+  const checkName = RUNTIMES.find(row => row.value === pendingCheck)?.label
   const runCheck = async () => {
     const current = pendingCheck
-    if (!current || acting.current || loading || (current !== 'rescan' && !canCheck(current))) return
+    if (!canManage || !current || acting.current || loading || (current !== 'rescan' && !canCheck(current))) return
     acting.current = true
     const ticket = ++generation.current
     setBusy(true); setError(''); setNotice('')
@@ -293,14 +317,14 @@ function RuntimeSettings({ environment, theme, threadId, onChanged, onManageAssi
       if (generation.current !== ticket) return
       if (result.status === 'rejected') throw new Error(result.message)
       setPendingCheck(null)
-      const label = RUNTIMES.find(row => row.value === current)?.label ?? ''
+      const label = checkName ?? ''
       setNotice('requested' in result.value ? t('已让这台电脑重新查找引擎')
         : result.value.ready ? t('{0} 本次检查通过', label)
           : result.value.outcome === 'deferred' ? t('{0} 检查已过期，请重新检查', label) : t('{0} 本次检查未通过', label))
       await load()
     } catch (cause) {
       // 失败留在对话框里，用户可以直接重试或取消，不丢这次动作的身份。
-      setError(hostFeatureError(cause))
+      if (generation.current === ticket) setError(hostFeatureError(cause))
     } finally {
       acting.current = false
       setBusy(false)
@@ -312,13 +336,60 @@ function RuntimeSettings({ environment, theme, threadId, onChanged, onManageAssi
   const installations = runtime?.status === 'ready' ? runtime.installations : []
   const installationFor = (card: RuntimeProgramCard | undefined) => installations.find(row =>
     row.id === card?.installation.installationId && row.adapterKind === card.runtimeKind)
-  const piModel = installationFor(pi)?.memberRuntimeDefaults?.model
   const externalPi = installations.find(row => row.adapterKind === 'pi' && row.installationClass === 'custom' && row.enabled && row.pathState === 'valid')
-  const piDetail = pi?.setupState === 'check_pending' ? null : pi?.check.failure?.summary || pi?.discovery.diagnosticCode
   const canCheck = (kind: ProductRuntimeKind) => {
     const card = cards.find(row => row.runtimeKind === kind)
-    return !runtimeLocked(card) && card?.discovery.status === 'found' && card.setupState !== 'check_pending' && card.setupState !== 'missing'
+    return canManage && !runtimeLocked(card) && card?.discovery.status === 'found'
+      && (card.platformAdmission?.status === 'qualified' || card.platformAdmission?.status === 'preview')
+      && card.setupState !== 'check_pending' && card.setupState !== 'missing'
   }
+
+  const engineRow = (entry: RuntimeEntry, builtin = false) => {
+    const kind = entry.value
+    const card = cards.find(row => row.runtimeKind === kind)
+    const external = kind === 'pi' && !builtin
+    // 外部 Pi 只展示独立的路径证据或自定义安装。产品级检查始终属于当前 Pi，不能复制到外部行。
+    const current = external ? undefined : card
+    const installation = external ? externalPi : installationFor(current)
+    const program = !current && !builtin && !catalogError ? catalog?.programs.find(row => row.kind === kind) : undefined
+    const detected = program?.detected && program.enabled !== false && program.pathState !== 'path_missing'
+      && (!external || program.evidence === 'path-metadata')
+    const locked = runtimeLocked(card)
+    const status = external && (!card || !locked)
+      ? runtimeStateLabel(undefined, Boolean(externalPi || detected), loading)
+      : checkLabel(card, Boolean(detected), loading)
+    const custom = builtin && installation?.installationClass === 'custom'
+    const label = builtin ? (custom ? t('当前 Pi') : t('内置引擎 · Pi')) : external ? t('外部 Pi') : entry.label
+    const version = current?.reportedVersion
+    const subtitle = builtin && (runtime === null || current?.setupState === 'verified')
+      ? t('LOOM 自带 Pi · 开箱即用') : version
+    const model = installation?.memberRuntimeDefaults?.model
+    const path = current?.discovery.executablePath || installation?.executablePath || (detected && program?.executablePath)
+    const attempted = current?.check.lastAttemptedAt
+    const result = current?.setupState === 'check_pending' ? undefined : current
+    const diagnostic = result?.check.failure?.code || result?.discovery.diagnosticCode
+    const detail = result?.check.failure?.summary || result?.presentation.detail
+    return <MachineDisclosure name={label} status={status} connected={current?.setupState === 'verified'}
+      subtitle={custom ? t('外部 Pi') : subtitle}
+      mark={<span aria-hidden="true" className={`ln-runtime-mark is-${kind}`}>
+        {kind === 'pi' ? entry.mark : <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d={entry.mark}/></svg>}
+      </span>}>
+      {detail && <p>{detail}</p>}
+      {diagnostic && diagnostic !== detail && <p>{diagnostic}</p>}
+      {builtin && <p>{t('版本')} · {version ?? t('尚未核验')} · {t('模型')} · {installation?.snapshot?.models?.length ?? '—'}</p>}
+      {model?.mode === 'explicit' && <p>{t('引擎默认')} · {model.modelId}</p>}
+      <p>{path ? <>{t('程序路径')} · {path}</> : t('暂无可确认的程序路径')}</p>
+      {attempted && <p>{t('最近检查')} · <time dateTime={attempted}>{attempted}</time></p>}
+      {external && !locked && canManage && <p>{t('已有自己的 Pi？在「连接设置 › 高级选项」里选择程序路径。内置和外部 Pi 共用一套设置。')}</p>}
+      {canManage && (!locked || (builtin && runtime?.status !== 'ready')) && <div className="ln-runtime-actions">
+        <button type="button" className="ln-action" disabled={busy || loading || locked} aria-label={t('{0} 连接设置', external ? label : entry.label)} onClick={() => setConnectionRuntime(kind)}>{t('连接设置')}</button>
+        {!external && <button type="button" className="ln-action" disabled={busy || loading || !canCheck(kind)}
+          data-testid={builtin ? 'runtime-check-pi' : undefined} aria-label={builtin ? t('检查当前 Pi') : t('检查 {0}', entry.label)}
+          onClick={() => { setError(''); setPendingCheck(kind) }}>{builtin ? t('检查当前 Pi') : t('检查')}</button>}
+      </div>}
+    </MachineDisclosure>
+  }
+
   const modelCard = cards.find(row => row.runtimeKind === modelAgent?.runtimeConfiguration?.adapterKind)
   const selected = installationFor(modelCard)
   const selectable = !runtimeLocked(modelCard) && selected?.enabled && selected.pathState === 'valid'
@@ -335,62 +406,23 @@ function RuntimeSettings({ environment, theme, threadId, onChanged, onManageAssi
       </div>
     </section>}
     {(runtime?.status !== 'ready' || pi?.deploymentSelected) && <section className="ln-settings-rows ln-settings-inset" data-testid="runtime-builtin" aria-label={t('内置引擎')}>
-      <div className="ln-runtime-card-top">
-        <span className="ln-runtime-mark is-pi">π</span>
-        <div><h3>{t('内置引擎 · Pi')}</h3><small>{t('LOOM 自带 Pi · 开箱即用')}</small></div>
-        <span className={`ln-external-state${pi?.setupState === 'verified' ? ' is-connected' : ''}`}>{checkLabel(pi, false, loading)}</span>
-      </div>
-      {piModel?.mode === 'explicit' && <p className="ln-native-help">{t('引擎默认')} · {piModel.modelId}</p>}
-      <details className="ln-native-source">
-        <summary>{t('版本、模型与程序路径')}</summary>
-        <p>{t('版本')} · {pi?.reportedVersion ?? t('尚未核验')} · {t('模型')} · {pi?.modelCatalog.modelCount ?? '—'}</p>
-        <p>{pi?.discovery.executablePath || (runtimeNeedsInstall(pi) ? t('暂时找不到程序路径') : t('尚未确认'))}</p>
-        {pi?.check.lastAttemptedAt && <p>{t('最近检查')} · <time dateTime={pi.check.lastAttemptedAt}>{pi.check.lastAttemptedAt}</time></p>}
-        {piDetail && <p>{piDetail}</p>}
-      </details>
-      {(runtime?.status !== 'ready' || !runtimeLocked(pi)) && <div className="ln-runtime-actions">
-        <button type="button" className="ln-action" disabled={busy || loading || runtimeLocked(pi)} aria-label={t('{0} 连接设置', 'Pi')} onClick={() => setConnectionRuntime('pi')}>{t('连接设置')}</button>
-        <button type="button" className="ln-action" data-testid="runtime-check-pi" disabled={busy || loading || !canCheck('pi')} onClick={() => { setError(''); setPendingCheck('pi') }}>{t('检查当前 Pi')}</button>
-      </div>}
+      {engineRow(PI_RUNTIME, true)}
     </section>}
     <section className="ln-settings-rows ln-settings-inset" data-testid="runtime-external" aria-label={t('外部引擎')}>
       <div className="ln-external-heading">
         <h3>{t('外接引擎')}</h3>
-        <div className="ln-discovery-actions">
+        {canManage && <div className="ln-discovery-actions">
           <button type="button" className="ln-action" disabled={busy || loading} onClick={() => { setError(''); setPendingCheck('rescan') }}><Icon name="refresh" size={14}/>{t('刷新')}</button>
           <DiscoveryHomeControl workbench={workbench} currentRoot={catalog?.home?.root} theme={theme} label={t('扫描目录')} disabled={busy || loading}
             onApplied={async () => { setCatalog(null); await load() }}/>
-        </div>
+        </div>}
       </div>
       {runtime?.status === 'error' && <FormMessage>{runtime.message} <button type="button" className="ln-action" disabled={busy || loading} onClick={() => { void load() }}>{t('重新读取')}</button></FormMessage>}
       {catalogError && <FormMessage>{catalogError}</FormMessage>}
       {notice && <FormMessage>{notice}</FormMessage>}
-      <div>{visibleRuntimeEntries(runtime).map(entry => {
-        const card = cards.find(row => row.runtimeKind === entry.value)
-        const program = !catalogError && catalog?.programs.find(row => row.kind === entry.value)
-        const isPi = entry.value === 'pi'
-        const detected = Boolean(program && program.detected && program.enabled !== false && program.pathState !== 'path_missing')
-        // 内置 Pi 的验证回执不属于外接 Pi，更不能由发现的路径推断已连接。
-        const external = isPi && (!card || !runtimeLocked(card))
-        const label = external ? runtimeStateLabel(undefined, !!externalPi || !!(detected && program && program.evidence === 'path-metadata'), loading)
-          : checkLabel(card, !isPi && detected, loading)
-        const verified = !isPi && card?.setupState === 'verified'
-        const model = (isPi ? externalPi : installationFor(card))?.memberRuntimeDefaults?.model
-        const facts = [!isPi && card?.reportedVersion, model?.mode === 'explicit' && model.modelId].filter(Boolean)
-        return <div className="ln-external-row" key={entry.value} data-runtime={entry.value}>
-          <span aria-hidden="true" className={`ln-runtime-mark is-${entry.value}`}>{entry.mark}</span>
-          <div><strong>{isPi ? t('外部 Pi') : entry.label}</strong>
-            <span className={`ln-external-state${verified ? ' is-connected' : ''}`}>{label}</span>
-            {!!facts.length && <small>{facts.join(' · ')}</small>}
-            {!isPi && card?.setupState !== 'check_pending' && card?.check.failure && <small>{card.check.failure.summary}</small>}
-            {!isPi && card?.check.lastAttemptedAt && <small>{t('最近检查')} · <time dateTime={card.check.lastAttemptedAt}>{card.check.lastAttemptedAt}</time></small>}
-          </div>
-          {!isPi && !runtimeLocked(card) && <div className="ln-discovery-actions">
-            <button type="button" className="ln-action" disabled={busy || loading} aria-label={t('{0} 连接设置', entry.label)} onClick={() => setConnectionRuntime(entry.value)}>{t('连接设置')}</button>
-            <button type="button" className="ln-action" disabled={busy || loading || !canCheck(entry.value)} aria-label={t('检查 {0}', entry.label)} onClick={() => { setError(''); setPendingCheck(entry.value) }}>{t('检查')}</button>
-          </div>}
-        </div>
-      })}</div>
+      <div>{visibleRuntimeEntries(runtime).map(entry =>
+        <div className="ln-external-row" key={entry.value} data-runtime={entry.value}>{engineRow(entry)}</div>
+      )}</div>
       <div className="ln-native-next">
         <strong>{t('每位助手都能单独选择引擎和模型')}</strong>
         <button type="button" className="ln-action" onClick={onManageAssistants}>{t('管理助手')}</button>
@@ -398,7 +430,7 @@ function RuntimeSettings({ environment, theme, threadId, onChanged, onManageAssi
     </section>
     <SurfaceDialog
       open={pendingCheck !== null}
-      title={pendingCheck === 'rescan' ? t('重新发现 AI 引擎？') : t('检查这个引擎？')}
+      title={pendingCheck === 'rescan' ? t('重新发现 AI 引擎？') : checkName ? t('检查 {0}', checkName) : t('检查这个引擎？')}
       description={t('只在已连接的电脑上检查，不会发送任务或更换模型')}
       theme={theme}
       onClose={() => { if (!busy) setPendingCheck(null) }}
@@ -511,6 +543,7 @@ export function ConnectionsSection({ environment, theme, threadId, onChanged, on
   const t = useUiText()
   const client = environment.client
   const workbench = environment.workbench
+  const canManageConnections = Boolean(environment.desktop) || environment.admin?.viewer?.role === 'owner'
   const capabilityPort = useMemo(() => createCapabilityPort(client), [client])
   const [catalog, setCatalog] = useState<NativeCatalog | null>(null)
   const [discoveryError, setDiscoveryError] = useState('')
@@ -705,7 +738,7 @@ export function ConnectionsSection({ environment, theme, threadId, onChanged, on
     {tab === 'market' && <PluginMarketplace client={client} theme={theme} onChanged={onChanged} onOpenMcpTab={() => openTab('mcp')}/>}
     {tab === 'mcp' && <section aria-label={t('已连接 MCP')}>
       <McpConnections client={client} theme={theme} onChanged={onChanged} onDirty={setMcpDirty}
-        canProbe={Boolean(environment.desktop) || environment.admin?.viewer?.role === 'owner'}/>
+        canManage={canManageConnections} canProbe={canManageConnections} canAssign={canManageConnections}/>
     </section>}
     {tab === 'import' && <section className="ln-settings-rows ln-settings-inset" aria-label={t('从本机导入')}>
       <div className="ln-panel-title">
@@ -871,39 +904,39 @@ function DeviceCard({ node, busy, stale, onRevoke }: {
   const state = statusLabel(node)
   const online = !stale && state.kind === 'ok'
   const screen = deviceScreenCapability(node)
+  const name = revokeConfirmTarget(node).expected
+  const revokeLabel = node.revokedAt ? t('已撤销') : t('撤销配对')
+  const lastKnown = stale ? { ...node, status: 'offline' } : node
   const now = Date.now()
   const engines = new Set(node.clis.filter(cli =>
     cli.pathPresent && cli.availability !== 'path_missing' && !(online && cli.availability === 'last_seen')
   ).map(cli => cli.adapterKind))
   const engineCount = online ? t('已装 {0} 个 AI 引擎', engines.size) : t('上次检测到 {0} 个 AI 引擎', engines.size)
-  return <article className="ln-settings-rows ln-settings-inset ln-device-card" data-node-id={node.nodeId} data-node-status={node.status} data-node-role={node.role}>
-    <header>
-      <span className="ln-device-platform" title={node.os ?? undefined}>
-        <DevicePlatformIcon os={node.os}/>
-        <span className="ln-device-dot" data-online={online}/>
-      </span>
-      <div className="ln-device-name">
-        <strong>{node.displayName || node.nodeId}</strong>
-        <small><span>{roleLabel(node)}</span>{node.os && ' · ' + node.os}</small>
-      </div>
-      <button type="button" className="ln-action"
-        disabled={busy || node.role === 'local' || !node.revocable || !!node.revokedAt}
-        onClick={onRevoke}>{node.revokedAt ? t('已撤销') : t('撤销配对')}</button>
-    </header>
-    <div className="ln-device-caps">
-      <span data-online={online}>{stale && !node.revokedAt ? t('尚未确认') : state.text}</span>
-      <span>{runSummary(node)}</span>
-      {node.clis.length ? <details className="ln-device-cap-detail">
-        <summary>{engineCount}</summary>
-        {node.clis.map(cli => <p key={cli.adapterKind + ':' + cli.path}>
-          {cli.adapterKind} · {cli.version || t('版本未上报')} · {cliPresentation(node, cli, now).status}
+  return <article className="ln-device-card" data-node-id={node.nodeId} data-node-status={node.status} data-node-role={node.role}>
+    <MachineDisclosure name={name} status={stale && !node.revokedAt ? t('尚未确认') : state.text} online={online}
+      mark={<span className="ln-device-platform" aria-hidden="true"><DevicePlatformIcon os={node.os}/></span>}
+      subtitle={<>{roleLabel(node)}{node.os && ' · ' + node.os}
+        {online && <> · <span data-screen-capability={screen}>{screen === 'available' ? t('支持远程屏幕')
+          : screen === 'unsupported' ? t('不支持远程屏幕') : t('屏幕能力未上报')}</span></>}
+      </>}>
+      <div className="ln-device-caps">
+        <span>{runSummary(lastKnown)}</span>
+        <span>{node.clis.length ? engineCount : t('未检测到 AI 引擎')}</span>
+        {node.clis.map(cli => <p className="ln-device-cap-detail" key={cli.adapterKind + ':' + cli.path}>
+          {cli.adapterKind} · {cli.version || t('版本未上报')} · {cliPresentation(lastKnown,
+            !online && cli.availability !== 'path_missing' ? { ...cli, availability: 'last_seen' } : cli, now).status}
           <small>{cli.path}</small>
         </p>)}
-      </details> : <span>{t('未检测到 AI 引擎')}</span>}
-      {online && <span data-screen-capability={screen}>{screen === 'available' ? t('支持远程屏幕')
-        : screen === 'unsupported' ? t('不支持远程屏幕') : t('屏幕能力未上报')}</span>}
-    </div>
-    <details className="ln-device-meta"><summary>{t('连接详情')}</summary><small>{nodeMeta(node, now)}</small></details>
+      </div>
+      <small className="ln-device-meta">{nodeMeta(lastKnown, now)}
+        {node.role !== 'local' && node.pairedAt && <> · {t('配对于')} <time dateTime={node.pairedAt}>{node.pairedAt}</time></>}
+        {node.revokedAt && <> · {t('已撤销')} <time dateTime={node.revokedAt}>{node.revokedAt}</time></>}
+      </small>
+      <div className="ln-runtime-actions">
+        <button type="button" className="ln-action is-danger" disabled={busy || node.role === 'local' || !node.revocable || !!node.revokedAt}
+          aria-label={`${revokeLabel} · ${name}`} onClick={onRevoke}>{revokeLabel}</button>
+      </div>
+    </MachineDisclosure>
   </article>
 }
 
@@ -1201,8 +1234,10 @@ function RemoteComputers({ environment, theme }: Pick<SettingsMachineProps, 'env
           <button type="button" className="ln-action" onClick={() => { void read() }}>{t('重新读取')}</button>
         </div>
         : list.nodes === null && <p role="status">{t('正在读取电脑列表…')}</p>}
-      {shown?.map(node => <DeviceCard key={node.nodeId} node={node} stale={Boolean(list.refreshError)} busy={busy || Boolean(list.refreshError)}
-        onRevoke={() => { setReconciled(false); setError(''); setTyped(''); setRevoking(node) }}/>)}
+      {!!shown?.length && <div className="ln-settings-rows ln-settings-inset ln-device-rows">
+        {shown.map(node => <DeviceCard key={JSON.stringify([node.nodeId, node.pairedAt])} node={node} stale={Boolean(list.refreshError)} busy={busy || Boolean(list.refreshError)}
+          onRevoke={() => { setReconciled(false); setError(''); setTyped(''); setRevoking(node) }}/>)}
+      </div>}
       {filter !== 'all' && shown?.length === 0 && <p role="status">{t('没有符合条件的电脑')}</p>}
       {empty && <div className="ln-settings-rows ln-settings-inset ln-device-card ln-device-empty">
         <Icon name="computer" size={26}/>

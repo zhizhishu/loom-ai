@@ -50,8 +50,8 @@
 
 /* 面板切换：对话原位淡化，设置上移 5px，成果和定时任务上移 6px。 */
 .ln-app .ln-transcript{animation:ln-fade var(--dur-base) var(--ease-out)}
-.ln-app .ln-results,.ln-app .ln-automation-detail,.ln-portal .ln-automation-detail{animation:ln-rise var(--dur-base) var(--ease-out)}
-.ln-app .ln-settings-body{animation:ln-pane-in 180ms var(--ease-out)}
+.ln-app .ln-results,:is(.ln-app,.ln-portal) .ln-automation-detail{animation:var(--ln-entry,ln-rise var(--dur-base) var(--ease-out))}
+.ln-app .ln-settings-body{animation:var(--ln-entry,ln-pane-in 180ms var(--ease-out))}
 @keyframes ln-pane-in{from{opacity:0;transform:translateY(5px)}}
 /* 消息气泡随行出现；已在列表里的行不重播。 */
 .ln-app .ln-transcript>.ln-message{animation:ln-rise var(--dur-base) var(--ease-out)}
@@ -67,23 +67,24 @@
    animation 跑完才卸载，所以退场可以交给 CSS；其余弹窗仍由卸载直接结束。
    进场选择器限定 [data-state=open]（或无限定），退场换一个 animation-name，
    否则 Presence 不会重新播放。 */
-.ln-app .ln-modal-backdrop,.ln-portal .ln-modal-backdrop,.ln-app .ln-artifact-overlay,.ln-portal .ln-artifact-overlay{animation:ln-fade var(--dur-fast) var(--ease-out)}
-.ln-app .ln-modal-backdrop[data-state=closed],.ln-portal .ln-modal-backdrop[data-state=closed]{animation:ln-fade-out var(--dur-fast) var(--ease-exit) forwards}
-.ln-portal .ln-dialog,.ln-app .ln-dialog{animation:ln-dialog-top var(--dur-base) var(--ease-enter)}
-.ln-portal .ln-surface-dialog:where(:not(.ln-page-dialog))[data-state=open],.ln-app .ln-surface-dialog:where(:not(.ln-page-dialog))[data-state=open]{animation:ln-pop-center var(--dur-base) var(--ease-enter)}
-.ln-portal .ln-surface-dialog:where(:not(.ln-page-dialog))[data-state=closed],.ln-app .ln-surface-dialog:where(:not(.ln-page-dialog))[data-state=closed]{animation:ln-pop-center-out var(--dur-fast) var(--ease-exit) forwards}
-.ln-portal .ln-artifact-dialog,.ln-app .ln-artifact-dialog{animation:ln-pop-center var(--dur-base) var(--ease-enter)}
-.ln-portal .ln-choice-menu[data-state=open],.ln-app .ln-choice-menu[data-state=open]{animation:ln-menu-in 200ms var(--ease-enter)}
-.ln-portal .ln-choice-menu[data-state=closed],.ln-app .ln-choice-menu[data-state=closed]{animation:ln-menu-out 140ms var(--ease-exit) forwards}
-.ln-app .ln-thread-find-panel{animation:ln-rise var(--dur-fast) var(--ease-out)}
-.ln-app .ln-setup-checklist{animation:ln-fade var(--dur-base) var(--ease-enter)}
-.ln-app .ln-notice{animation:ln-toast-in var(--dur-base) var(--ease-enter)}
-.ln-app .ln-approval-request{animation:ln-sheet-up var(--dur-base) var(--ease-enter)}
-.ln-app .ln-unread-pill{animation:ln-rise var(--dur-fast) var(--ease-out)}
+:is(.ln-app,.ln-portal) :is(.ln-modal-backdrop,.ln-artifact-overlay){animation:var(--ln-entry,ln-fade var(--dur-fast) var(--ease-out))}
+:is(.ln-app,.ln-portal) .ln-modal-backdrop[data-state=closed]{animation:var(--ln-exit,ln-fade-out var(--dur-fast) var(--ease-exit) forwards)}
+:is(.ln-app,.ln-portal) .ln-dialog{animation:var(--ln-entry,ln-dialog-top var(--dur-base) var(--ease-enter))}
+:is(.ln-app,.ln-portal) .ln-surface-dialog:where(:not(.ln-page-dialog))[data-state=open],
+:is(.ln-app,.ln-portal) .ln-artifact-dialog:where(:not([data-full])){animation:var(--ln-entry,ln-pop-center var(--dur-base) var(--ease-enter))}
+:is(.ln-app,.ln-portal) .ln-surface-dialog:where(:not(.ln-page-dialog))[data-state=closed]{animation:var(--ln-exit,ln-pop-center-out var(--dur-fast) var(--ease-exit) forwards)}
+:is(.ln-app,.ln-portal) .ln-choice-menu[data-state=open]{animation:var(--ln-entry,ln-menu-in 200ms var(--ease-enter))}
+:is(.ln-app,.ln-portal) .ln-choice-menu[data-state=closed]{animation:var(--ln-exit,ln-menu-out 140ms var(--ease-exit) forwards)}
+.ln-app :is(.ln-thread-find-panel,.ln-unread-pill){animation:ln-rise var(--dur-fast) var(--ease-out)}
+.ln-app .ln-setup-checklist{animation:var(--ln-entry,ln-fade var(--dur-base) var(--ease-enter))}
+.ln-app .ln-notice{animation:var(--ln-entry,ln-toast-in var(--dur-base) var(--ease-enter))}
+.ln-app .ln-approval-request{animation:var(--ln-entry,ln-sheet-up var(--dur-base) var(--ease-enter))}
+/* The settings shell is inset with auto margins, not a transformed centered dialog. */
+@keyframes ln-pref-open{from{opacity:0;scale:.985}}
 /* 两个覆盖式侧栏在 800px 以下才是抽屉。 */
 @media(max-width:800px){
-  .ln-app .ln-sidebar{animation:ln-fade var(--dur-fast) var(--ease-out)}
-  .ln-app .ln-inspector{animation:ln-drawer-right var(--dur-slow) var(--ease-enter)}
+  .ln-app .ln-sidebar{animation:var(--ln-entry,ln-fade var(--dur-fast) var(--ease-out))}
+  .ln-app .ln-inspector{animation:var(--ln-entry,ln-drawer-right var(--dur-slow) var(--ease-enter))}
 }
 
 /* 通用折叠：外层必须是 grid 且只有一个直接子元素。现有 <details> 面板要先在
@@ -99,7 +100,7 @@
    transform 不再参与动画。系统偏好与设置里的 data-motion-preference 都要遵守。 */
 @media (prefers-reduced-motion: reduce){
 @layer tokens {
-:root{--dur-press:1ms;--press-scale:1;--ln-control-motion:0ms}
+:root{--dur-press:1ms;--press-scale:1;--ln-control-motion:0ms;--ln-entry:ln-fade 140ms var(--ease-out);--ln-exit:ln-fade-out 140ms var(--ease-out) forwards}
 }
 @layer components {
 :where(.ln-app,.ln-portal) button:where(:active:not(:disabled)){transform:none}
@@ -107,26 +108,19 @@
   :where(.ln-app,.ln-portal) :where(button,a,.ln-message-content,.ln-toggle>i){transition-property:background-color,color,border-color}
   .ln-app .ln-transcript{animation:none}
   .ln-app .ln-transcript>.ln-message,.ln-app .ln-conversations>.ln-conversation-row,.ln-app .ln-unread-pill,.ln-app .ln-thread-find-panel{animation:none}
-  .ln-app .ln-results,.ln-app .ln-settings-body,.ln-app .ln-automation-detail,.ln-portal .ln-automation-detail{animation:ln-fade 140ms var(--ease-out)}
-  .ln-portal .ln-dialog,.ln-app .ln-dialog,.ln-portal .ln-surface-dialog:where(:not(.ln-page-dialog))[data-state=open],.ln-app .ln-surface-dialog:where(:not(.ln-page-dialog))[data-state=open],.ln-portal .ln-artifact-dialog,.ln-app .ln-artifact-dialog,.ln-portal .ln-choice-menu[data-state=open],.ln-app .ln-choice-menu[data-state=open],.ln-app .ln-setup-checklist,.ln-app .ln-notice,.ln-app .ln-approval-request,.ln-app .ln-sidebar,.ln-app .ln-inspector,.ln-app .ln-modal-backdrop,.ln-portal .ln-modal-backdrop,.ln-app .ln-artifact-overlay,.ln-portal .ln-artifact-overlay{animation:ln-fade 140ms var(--ease-out)}
-  .ln-app .ln-modal-backdrop[data-state=closed],.ln-portal .ln-modal-backdrop[data-state=closed],.ln-portal .ln-surface-dialog:where(:not(.ln-page-dialog))[data-state=closed],.ln-app .ln-surface-dialog:where(:not(.ln-page-dialog))[data-state=closed],.ln-portal .ln-choice-menu[data-state=closed],.ln-app .ln-choice-menu[data-state=closed]{animation:ln-fade-out 140ms var(--ease-out) forwards}
-  .ln-app .ln-transcript,.ln-app .ln-results,.ln-app .ln-settings-body{scroll-behavior:auto!important}
-  .ln-app *,.ln-portal *{scroll-behavior:auto!important}
-  .ln-app .ln-collapse,.ln-app .ln-collapse[hidden],.ln-portal .ln-collapse,.ln-portal .ln-collapse[hidden]{transition:opacity 140ms var(--ease-out),visibility 0s linear 140ms}
-  .ln-app .ln-collapse[data-open="true"],.ln-portal .ln-collapse[data-open="true"]{transition:opacity 140ms var(--ease-out),visibility 0s linear 0s}
+  :is(.ln-app,.ln-portal) *{scroll-behavior:auto!important}
+  :is(.ln-app,.ln-portal) .ln-collapse:is([hidden],:not([data-open=true])){transition:opacity 140ms var(--ease-out),visibility 0s linear 140ms}
+  :is(.ln-app,.ln-portal) .ln-collapse[data-open=true]{transition:opacity 140ms var(--ease-out),visibility 0s linear 0s}
 }
 }
 @layer tokens {
-:root[data-motion-preference="reduce"]{--ln-control-motion:0ms}
+:root[data-motion-preference="reduce"]{--dur-press:1ms;--press-scale:1;--ln-control-motion:0ms;--ln-entry:ln-fade 140ms var(--ease-out);--ln-exit:ln-fade-out 140ms var(--ease-out) forwards}
 }
 @layer components {
 :root[data-motion-preference="reduce"] :where(.ln-app,.ln-portal) button:where(:active:not(:disabled)){transform:none}
 :root[data-motion-preference="reduce"] .ln-app .ln-message.is-user:active .ln-message-content{transform:none}
 :root[data-motion-preference="reduce"] :is(.ln-app .ln-transcript,.ln-app .ln-transcript>.ln-message,.ln-app .ln-conversations>.ln-conversation-row,.ln-app .ln-unread-pill,.ln-app .ln-thread-find-panel){animation:none}
-:root[data-motion-preference="reduce"] :is(.ln-app .ln-results,.ln-app .ln-settings-body,.ln-app .ln-automation-detail,.ln-portal .ln-automation-detail){animation:ln-fade 140ms var(--ease-out)}
-:root[data-motion-preference="reduce"] :is(.ln-portal .ln-dialog,.ln-app .ln-dialog,.ln-portal .ln-surface-dialog:where(:not(.ln-page-dialog))[data-state=open],.ln-app .ln-surface-dialog:where(:not(.ln-page-dialog))[data-state=open],.ln-portal .ln-artifact-dialog,.ln-app .ln-artifact-dialog,.ln-portal .ln-choice-menu[data-state=open],.ln-app .ln-choice-menu[data-state=open],.ln-app .ln-setup-checklist,.ln-app .ln-notice,.ln-app .ln-approval-request,.ln-app .ln-sidebar,.ln-app .ln-inspector,.ln-app .ln-modal-backdrop,.ln-portal .ln-modal-backdrop,.ln-app .ln-artifact-overlay,.ln-portal .ln-artifact-overlay){animation:ln-fade 140ms var(--ease-out)}
-:root[data-motion-preference="reduce"] :is(.ln-app .ln-modal-backdrop[data-state=closed],.ln-portal .ln-modal-backdrop[data-state=closed],.ln-portal .ln-surface-dialog:where(:not(.ln-page-dialog))[data-state=closed],.ln-app .ln-surface-dialog:where(:not(.ln-page-dialog))[data-state=closed],.ln-portal .ln-choice-menu[data-state=closed],.ln-app .ln-choice-menu[data-state=closed]){animation:ln-fade-out 140ms var(--ease-out) forwards}
-:root[data-motion-preference="reduce"] .ln-app *,:root[data-motion-preference="reduce"] .ln-portal *{scroll-behavior:auto!important}
-:root[data-motion-preference="reduce"] .ln-app .ln-collapse,:root[data-motion-preference="reduce"] .ln-app .ln-collapse[hidden],:root[data-motion-preference="reduce"] .ln-portal .ln-collapse,:root[data-motion-preference="reduce"] .ln-portal .ln-collapse[hidden]{transition:opacity 140ms var(--ease-out),visibility 0s linear 140ms}
-:root[data-motion-preference="reduce"] .ln-app .ln-collapse[data-open="true"],:root[data-motion-preference="reduce"] .ln-portal .ln-collapse[data-open="true"]{transition:opacity 140ms var(--ease-out),visibility 0s linear 0s}
+:root[data-motion-preference="reduce"] :is(.ln-app,.ln-portal) *{scroll-behavior:auto!important}
+:root[data-motion-preference="reduce"] :is(.ln-app,.ln-portal) .ln-collapse:is([hidden],:not([data-open=true])){transition:opacity 140ms var(--ease-out),visibility 0s linear 140ms}
+:root[data-motion-preference="reduce"] :is(.ln-app,.ln-portal) .ln-collapse[data-open=true]{transition:opacity 140ms var(--ease-out),visibility 0s linear 0s}
 }

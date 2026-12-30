@@ -135,8 +135,6 @@
 :root[data-motion-preference=reduce] .ln-runtime-settings .runtime-startup-advanced>summary::before{transition:none}
 
 /* Settings cards and the embedded assistant picker share the same connection rows. */
-.ln-settings .ln-runtime-actions{flex-wrap:wrap}
-.ln-settings .ln-runtime-card-top>div{min-width:0}
 .ln-settings .ln-native-source,.ln-assistant-cap-picker .ln-cap-detail{overflow-wrap:anywhere}
 .ln-assistant-cap-picker .ln-cap-detail{margin-left:0}
 .ln-assistant-cap-picker .ln-picker-row.is-selected{background:color-mix(in srgb,var(--ln-blue) 7%,var(--ln-bg))}

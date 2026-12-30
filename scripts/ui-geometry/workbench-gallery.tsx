@@ -2,9 +2,10 @@ import { ThreadClientProvider } from '@/camp-client'
 import { LoomApp } from '@/loom-native/LoomApp'
 import { client, environment, setGalleryMode } from './fixture'
 
-const scenario = new URLSearchParams(location.search).get('scenario') === 'single-running' ? 'single' : 'multi'
+const route = new URLSearchParams(location.search).get('scenario')
+const scenario = route === 'single-running' || route === 'report' ? 'single' : 'multi'
 // Set before LoomApp's first read so every /gallery load uses one coherent thread identity.
-setGalleryMode(scenario)
+setGalleryMode(scenario, route === 'report')
 Object.assign(window, { galleryProbe: scenario })
 // The opt-in gallery is strictly local evidence: never let a component fall back to a remote request.
 const nativeFetch = window.fetch.bind(window)

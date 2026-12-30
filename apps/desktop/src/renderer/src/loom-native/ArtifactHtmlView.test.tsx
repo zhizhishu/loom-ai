@@ -287,6 +287,131 @@ describe('a web page opens on the isolated preview and switches to its source', 
   })
 })
 
+describe('the trusted reader owns presentation, not the guest frame', () => {
+  const button = (name: string) => query<HTMLButtonElement>(`.ln-artifact-head [aria-label="${name}"]`)!
+  const escape = async () => {
+    await act(async () => {
+      document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    })
+  }
+  const originalOwner = Object.getOwnPropertyDescriptor(document, 'fullscreenElement')
+  const originalExit = Object.getOwnPropertyDescriptor(document, 'exitFullscreen')
+  afterEach(() => {
+    if (originalOwner) Object.defineProperty(document, 'fullscreenElement', originalOwner)
+    else Reflect.deleteProperty(document, 'fullscreenElement')
+    if (originalExit) Object.defineProperty(document, 'exitFullscreen', originalExit)
+    else Reflect.deleteProperty(document, 'exitFullscreen')
+  })
+
+  it('restores focus level by level without re-reading or reloading the guest, and never exits another owner', async () => {
+    const { onClose } = await mount('out/report.html', { status: 'ready', text: PAGE })
+    const host = query<HTMLDivElement>('.ln-artifact-reader')!
+    const guest = frame()!
+    let owner: Element | null = null
+    const request = vi.fn(async () => { owner = host })
+    const exit = vi.fn(async () => { owner = null })
+    Object.defineProperty(host, 'requestFullscreen', { value: request })
+    Object.defineProperty(document, 'fullscreenElement', { configurable: true, get: () => owner })
+    Object.defineProperty(document, 'exitFullscreen', { configurable: true, value: exit })
+    await act(async () => { button('展开面板').click() })
+    const trigger = button('全屏查看')
+    await act(async () => { trigger.click() })
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(host.dataset.full).toBe('true')
+    expect(document.fullscreenElement).toBe(host)
+    expect(frame()).toBe(guest)
+    expect(guest.getAttribute('sandbox')).toBe('allow-scripts')
+    expect(guest.hasAttribute('allowfullscreen')).toBe(false)
+    expect(guest.hasAttribute('allow')).toBe(false)
+    await escape()
+    expect(exit).toHaveBeenCalledTimes(1)
+    expect(host.dataset.full).toBeUndefined()
+    expect(host.dataset.expanded).toBe('true')
+    expect(document.activeElement).toBe(trigger)
+    await escape()
+    expect(host.dataset.expanded).toBeUndefined()
+    expect(document.activeElement).toBe(button('展开面板'))
+    expect(onClose).not.toHaveBeenCalled()
+    await act(async () => { trigger.click() })
+    owner = document.createElement('video')
+    await act(async () => { document.dispatchEvent(new Event('fullscreenchange')) })
+    expect(host.dataset.full).toBeUndefined()
+    expect(exit).toHaveBeenCalledTimes(1)
+    expect(frame()).toBe(guest)
+    expect(hoisted.readArtifactPreview).toHaveBeenCalledTimes(1)
+  })
+
+  it('uses the same host as a removable fallback after a denied native request', async () => {
+    const { onClose } = await mount('out/report.html', { status: 'ready', text: PAGE })
+    const host = query<HTMLDivElement>('.ln-artifact-reader')!
+    const guest = frame()
+    const show = vi.fn(), hide = vi.fn()
+    Object.defineProperties(host, {
+      requestFullscreen: { value: vi.fn().mockRejectedValue(new Error('denied')) },
+      showPopover: { value: show }, hidePopover: { value: hide }
+    })
+    await act(async () => { button('全屏查看').click() })
+    expect(show).toHaveBeenCalledTimes(1)
+    expect(host.getAttribute('popover')).toBe('manual')
+    await act(async () => { button('退出全屏').click() })
+    expect(hide).toHaveBeenCalledTimes(1)
+    expect(host.hasAttribute('popover')).toBe(false)
+    expect(frame()).toBe(guest)
+    expect(onClose).not.toHaveBeenCalled()
+  })
+
+  it('falls back without waiting for a fullscreenerror if both presentation requests fail', async () => {
+    const { onClose } = await mount('out/report.html', { status: 'ready', text: PAGE })
+    const host = query<HTMLDivElement>('.ln-artifact-reader')!
+    const guest = frame()
+    Object.defineProperties(host, {
+      requestFullscreen: { value: vi.fn().mockRejectedValue(new Error('denied')) },
+      showPopover: { value: () => { throw new Error('unavailable') } }
+    })
+    await act(async () => { button('全屏查看').click() })
+    expect(host.dataset.full).toBeUndefined()
+    expect(host.dataset.expanded).toBe('true')
+    expect(host.hasAttribute('popover')).toBe(false)
+    expect(host.querySelector('[role="status"]')?.textContent).toContain('无法进入全屏')
+    expect(frame()).toBe(guest)
+    expect(onClose).not.toHaveBeenCalled()
+  })
+
+  it('falls back to the focus layout when the browser cannot lift the reader at all', async () => {
+    const { onClose } = await mount('out/report.html', { status: 'ready', text: PAGE })
+    const host = query<HTMLDivElement>('.ln-artifact-reader')!
+    const guest = frame()
+    Object.defineProperties(host, { requestFullscreen: { value: undefined }, showPopover: { value: undefined } })
+    await act(async () => { button('全屏查看').click() })
+    expect(host.dataset.full).toBeUndefined()
+    expect(host.dataset.expanded).toBe('true')
+    expect(host.querySelector('[role="status"]')?.textContent).toContain('无法进入全屏')
+    await escape()
+    expect(host.dataset.expanded).toBeUndefined()
+    expect(frame()).toBe(guest)
+    expect(onClose).not.toHaveBeenCalled()
+  })
+
+  it('cancels an annotation before collapsing focus or closing the dialog', async () => {
+    const { onClose } = await mount('chart.png', {
+      status: 'media', media: { mediaType: 'image/png', kind: 'image', bytes: new Uint8Array([1]) }
+    }, 'file1', { onQuote: vi.fn(), candidate: candidateOf('c1', ['file1']) })
+    await act(async () => { button('展开面板').click() })
+    await act(async () => { annotateButton()!.click() })
+    await placePin(annotationOverlay()!)
+    expect(annotationEditor()).not.toBeNull()
+    await escape()
+    expect(annotationOverlay()).toBeNull()
+    expect(document.activeElement).toBe(annotateButton())
+    expect(button('还原面板')).not.toBeNull()
+    await escape()
+    expect(button('展开面板')).not.toBeNull()
+    expect(onClose).not.toHaveBeenCalled()
+    await escape()
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+})
+
 describe('the current-workspace entry is the only route to a live or multi-file page', () => {
   it('hands the artifact modal back only after a real open, with the authorized reference', async () => {
     const open = vi.fn(async () => ({ kind: 'preview', tabId: 'file-preview-1' }))

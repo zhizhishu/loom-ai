@@ -97,7 +97,10 @@ describe('sidebar row hierarchy', () => {
 
 describe('settings alignment', () => {
   it('matches the external engine rows to the built-in runtime mark column', () => {
-    expect(workspace).toMatch(/\.ln-external-row\{[^}]*padding:9px 0/)
+    // The row now shares its vertical inset with the full-width disclosure button.
+    expect(workspace).toMatch(/\.ln-external-row\{[^}]*padding:4px 0/)
+    expect(workspace).toMatch(/\.ln-machine-summary\{[^}]*grid-template-columns:auto minmax\(0,1fr\) auto[^}]*width:100%[^}]*padding:6px 0/)
+    expect(workspace).toContain('.ln-machine-summary{padding:8px 0}')
     expect(workspace).toMatch(/\.ln-external-row \.ln-runtime-mark\{width:36px;height:36px;font-size:18px\}/)
   })
 

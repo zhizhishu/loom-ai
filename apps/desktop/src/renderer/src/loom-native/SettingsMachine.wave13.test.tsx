@@ -25,11 +25,32 @@ let host: HTMLElement
 let root: Root
 
 function button(label: string): HTMLButtonElement {
-  const found = Array.from(host.querySelectorAll('button')).find(item => item.textContent === label)
+  const found = Array.from(host.querySelectorAll('button')).find(item => !item.closest('[hidden]') && item.textContent === label)
   if (!found) throw Error('missing button: ' + label)
   return found
 }
 const click = async (element: HTMLElement) => act(async () => { element.click() })
+
+async function toggleDetails(row: Element, open: boolean) {
+  const toggle = row.querySelector<HTMLButtonElement>('button[aria-controls][aria-expanded]')!
+  const detail = row.querySelector<HTMLElement>('.ln-machine-detail')!
+  expect(toggle.type).toBe('button')
+  expect(toggle.getAttribute('aria-controls')).toBe(detail.id)
+  expect(document.getElementById(detail.id)).toBe(detail)
+  expect(toggle.getAttribute('aria-expanded')).toBe(String(!open))
+  expect(detail.hidden).toBe(open)
+  toggle.focus()
+  await click(toggle)
+  expect(document.activeElement).toBe(toggle)
+  expect(toggle.getAttribute('aria-expanded')).toBe(String(open))
+  expect(detail.hidden).toBe(!open)
+  return detail
+}
+
+const owner = { ...environment, admin: { viewer: { userId: 'owner', role: 'owner' } } } as BusinessEnvironment
+const mountRuntime = (target = owner, threadId?: string) => act(async () => root.render(
+  <RuntimeSection {...props} environment={target} threadId={threadId} onManageAssistants={() => {}} onConnections={() => {}}/>
+))
 
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
@@ -88,13 +109,88 @@ it('shows quiet recovery controls on a catalog failure and does not call it an e
 })
 
 it('shows no tutorials, shell commands or install links in the settings runtime page', async () => {
-  await act(async () => root.render(<RuntimeSection {...props} onManageAssistants={() => {}} onConnections={() => {}}/>))
+  await mountRuntime()
   const rows = host.querySelector('[data-testid="runtime-external"]')!
   expect(rows.querySelectorAll('[data-runtime]')).toHaveLength(4)
   expect(rows.querySelector('a,code,[data-runtime-install-hint],[role="alert"]')).toBeNull()
+  const builtin = host.querySelector('[data-testid="runtime-builtin"]')!
+  await toggleDetails(builtin, true)
   expect(host.querySelector('[data-testid="runtime-check-pi"]')).not.toBeNull()
+  expect(button('检查当前 Pi').disabled).toBe(true)
+  await toggleDetails(builtin, false)
   expect(button('扫描目录').disabled).toBe(false)
   expect(setHome).not.toHaveBeenCalled()
+})
+
+it('keeps the current Pi receipt separate from the external path and only checks on confirmation', async () => {
+  const runtimeKind = 'pi'
+  const status = {
+    hostPlatform: 'windows-x64', runtimeDeploymentSelection: { pi: true },
+    runtimePlatformAdmission: [{ runtimeKind, platform: 'windows-x64', status: 'qualified' }],
+    runtimeAvailability: [{ runtimeKind, status: 'ready', checking: false, installationId: 'included',
+      reportedVersion: '1.8.0', lastAttemptedAt: '2026-11-03T12:00:00Z',
+      discovery: { discoveryStatus: 'found', executablePath: '/fixture/included/pi' } }]
+  }
+  request.mockImplementation(async (method: string) => {
+    if (method === 'runtime.status.get') return status
+    if (method === 'runtime.installations.list') return [{ id: 'separate', adapterKind: 'pi', installationClass: 'custom',
+      executablePath: '/fixture/custom/pi', enabled: true, pathState: 'valid' }]
+    throw Error('unexpected method: ' + method)
+  })
+  await mountRuntime()
+  const builtin = host.querySelector('[data-testid="runtime-builtin"]')!
+  const external = host.querySelector('[data-runtime="pi"]')!
+  expect(builtin.querySelector('.is-connected')?.textContent).toBe('检查通过')
+  expect(external.querySelector('.ln-external-state')?.textContent).toBe('已发现 · 待检查')
+  expect(external.querySelector('.is-connected')).toBeNull()
+  expect(host.querySelectorAll('[data-testid="runtime-check-pi"]')).toHaveLength(1)
+  const extra = await toggleDetails(external, true)
+  expect(extra.textContent).toContain('/fixture/custom/pi')
+  expect(extra.textContent).not.toContain('/fixture/included/pi')
+  expect(extra.querySelector('time')).toBeNull()
+  expect(extra.querySelectorAll('button')).toHaveLength(1)
+  expect(button('连接设置').disabled).toBe(false)
+  await toggleDetails(external, false)
+  const current = await toggleDetails(builtin, true)
+  expect(current.id).not.toBe(extra.id)
+  expect(current.textContent).toContain('/fixture/included/pi')
+  expect(current.querySelector('time')?.getAttribute('datetime')).toBe('2026-11-03T12:00:00Z')
+  await click(button('检查当前 Pi'))
+  expect(button('开始检查').disabled).toBe(false)
+  await mountRuntime(environment)
+  expect(host.querySelector('[role="dialog"]')).toBeNull()
+  const readOnly = await toggleDetails(host.querySelector('[data-testid="runtime-builtin"]')!, true)
+  expect(readOnly.querySelector('button')).toBeNull()
+  expect(host.querySelector('.ln-external-heading button')).toBeNull()
+  expect(catalog).toHaveBeenCalledTimes(1)
+  expect(request.mock.calls.map(([method]) => method)).toEqual([
+    'runtime.status.get', 'runtime.installations.list', 'runtime.status.get', 'runtime.installations.list'
+  ])
+})
+
+it('does not probe a locked deployment or one without platform admission even with a discovered path', async () => {
+  const selected = ['claude-code-cli', 'codex-cli', 'deepseek-harness']
+  request.mockResolvedValueOnce({
+    hostPlatform: 'windows-x64', runtimeDeploymentSelection: Object.fromEntries(selected.map(kind => [kind, true])),
+    runtimePlatformAdmission: [
+      { runtimeKind: selected[0], platform: 'windows-x64', status: 'disabled' },
+      { runtimeKind: selected[1], platform: 'windows-x64', status: 'unsupported' }
+    ],
+    runtimeAvailability: selected.map(runtimeKind => ({ runtimeKind, status: 'found_uninspected', checking: false,
+      discovery: { discoveryStatus: 'found', executablePath: '/fixture/' + runtimeKind } }))
+  }).mockResolvedValueOnce([])
+  await mountRuntime()
+  expect(host.querySelector('[data-testid="runtime-builtin"]')).toBeNull()
+  expect(host.querySelectorAll('[data-runtime]')).toHaveLength(3)
+  for (const kind of selected) {
+    const row = host.querySelector(`[data-runtime="${kind}"]`)!
+    const detail = await toggleDetails(row, true)
+    expect(detail.textContent).toContain('/fixture/' + kind)
+    if (kind === 'deepseek-harness') expect(button('检查').disabled).toBe(true)
+    else expect(detail.querySelector('button')).toBeNull()
+    await toggleDetails(row, false)
+  }
+  expect(request.mock.calls).toEqual([['runtime.status.get'], ['runtime.installations.list']])
 })
 
 it('never upgrades path discovery to a connection, and confirms a check before starting it', async () => {
@@ -116,11 +212,15 @@ it('never upgrades path discovery to a connection, and confirms a check before s
     }
     throw Error('unexpected method: ' + method)
   })
-  await act(async () => root.render(<RuntimeSection {...props} onManageAssistants={() => {}} onConnections={() => {}}/>))
+  await mountRuntime()
   expect(host.querySelectorAll('[data-runtime]')).toHaveLength(1)
   const row = host.querySelector('[data-runtime="codex-cli"]')!
   expect(row.textContent).toContain('已发现 · 待检查')
   expect(row.querySelector('.is-connected')).toBeNull()
+  expect(row.querySelector('[aria-expanded]')?.textContent).not.toContain('/fixture/codex')
+  const detail = await toggleDetails(row, true)
+  expect(detail.textContent).toContain('/fixture/codex')
+  expect(host.querySelector('[role="dialog"]')).toBeNull()
   await click(button('检查'))
   expect(methods).toEqual(['runtime.status.get', 'runtime.installations.list'])
   await click(button('取消'))
@@ -134,6 +234,40 @@ it('never upgrades path discovery to a connection, and confirms a check before s
   expect(row.textContent).toContain('需要登录')
   expect(host.textContent).toContain('Codex 本次检查未通过')
   expect(row.querySelector('.is-connected')).toBeNull()
+  await toggleDetails(row, false)
+  expect(row.querySelector('[aria-expanded]')?.textContent).toContain('需要登录')
+  expect(methods).toHaveLength(5)
+})
+
+it('keeps a declined check retryable in the original disclosure and ignores an older status read', async () => {
+  const runtimeKind = 'codex-cli'
+  const status = {
+    hostPlatform: 'windows-x64', runtimeDeploymentSelection: { [runtimeKind]: true },
+    runtimePlatformAdmission: [{ runtimeKind, platform: 'windows-x64', status: 'qualified' }],
+    runtimeAvailability: [{ runtimeKind, status: 'found_uninspected', checking: false,
+      discovery: { discoveryStatus: 'found', executablePath: '/fixture/current' } }]
+  }
+  let finish!: (value: unknown) => void
+  const older = new Promise(resolve => { finish = resolve })
+  request.mockImplementationOnce(() => older).mockImplementation(async (method: string) => {
+    if (method === 'runtime.status.get') return status
+    if (method === 'runtime.installations.list') return []
+    throw Error('check rejected')
+  })
+  await mountRuntime(owner, 'earlier')
+  await mountRuntime(owner, 'current')
+  await act(async () => { finish({ ...status, runtimeDeploymentSelection: {} }) })
+  const row = host.querySelector('[data-runtime="codex-cli"]')!
+  const detail = await toggleDetails(row, true)
+  expect(detail.textContent).toContain('/fixture/current')
+  await click(button('检查'))
+  await click(button('开始检查'))
+  expect(host.querySelector('[role="dialog"] [role="alert"]')).not.toBeNull()
+  expect(button('开始检查').disabled).toBe(false)
+  await click(button('取消'))
+  expect(detail.hidden).toBe(false)
+  await toggleDetails(row, false)
+  expect(request.mock.calls.filter(([method]) => method === 'runtime.product.check')).toEqual([['runtime.product.check', { runtimeKind }]])
 })
 
 it('binds HTTP detection to the verified owner and drops it on permission loss', async () => {
@@ -146,8 +280,14 @@ it('binds HTTP detection to the verified owner and drops it on permission loss',
     environment={{ ...environment, admin: owner ? { viewer: { role: 'owner' } } : undefined } as BusinessEnvironment}/>))
   await render(false)
   await click(button('工具 MCP'))
+  await click(host.querySelector<HTMLElement>('[data-mcp-detail] > summary')!)
+  expect(host.querySelector<HTMLDetailsElement>('[data-mcp-detail]')?.open).toBe(true)
+  expect(host.querySelector('[data-mcp-assign]')).toBeNull()
   expect(host.querySelector('.ln-mcp-probe')).toBeNull()
+  expect(host.querySelector('[data-mcp-inbound]')).toBeNull()
+  expect(host.querySelector('.ln-mcp-row-actions button')).toBeNull()
   await render(true)
+  expect(host.querySelector('[data-mcp-assign]')).not.toBeNull()
   expect(host.querySelector('.ln-mcp-probe')).not.toBeNull()
   request.mockResolvedValueOnce({ status: 'reachable', classification: 'mcp_discover', httpStatus: 200, latencyMs: 12 })
   await click(button('检测地址'))
@@ -155,6 +295,7 @@ it('binds HTTP detection to the verified owner and drops it on permission loss',
   expect(host.querySelector('.ln-mcp-probe-result')).not.toBeNull()
   await render(false)
   expect(host.querySelector('.ln-mcp-probe')).toBeNull()
+  expect(host.querySelector('[data-mcp-assign]')).toBeNull()
   expect(host.querySelector('[data-enabled="false"]')?.textContent).toContain('2 位助手')
 })
 
@@ -170,15 +311,26 @@ const confirmRevoke = () => host.querySelector<HTMLButtonElement>('[role="dialog
 it('filters offline and revoked rows without advertising stale screen capabilities', async () => {
   const list = vi.fn().mockResolvedValue({ nodes: [node(), node({ nodeId: 'two', status: 'offline' }),
     node({ nodeId: 'three', revokedAt: '2026-11-01' }), node({ nodeId: 'legacy', computer: undefined })] })
-  await mountNodes(list, vi.fn())
+  const revoke = vi.fn()
+  await mountNodes(list, revoke)
   expect(host.querySelectorAll('[data-screen-capability=available]')).toHaveLength(1)
   expect(host.querySelectorAll('[data-screen-capability=unknown]')).toHaveLength(1)
+  const first = host.querySelector('[data-node-id=one]')!
+  expect(first.querySelector('[data-screen-capability]')?.closest('[hidden]')).toBeNull()
+  expect(first.querySelector('.is-danger')?.closest('[hidden]')).not.toBeNull()
+  const detail = await toggleDetails(first, true)
+  expect(detail.textContent).toContain('2026-10-01')
+  expect(button('撤销配对').disabled).toBe(false)
+  await toggleDetails(first, false)
+  expect(host.querySelector('[role="dialog"]')).toBeNull()
+  expect(revoke).not.toHaveBeenCalled()
   await click(button('离线'))
   expect(host.querySelectorAll('article')).toHaveLength(1)
   expect(host.querySelector('[data-node-id=two]')?.textContent).not.toContain('支持远程屏幕')
   await click(button('已撤销'))
   expect(host.querySelectorAll('article')).toHaveLength(1)
-  expect(host.querySelector<HTMLButtonElement>('[data-node-id=three] button')?.disabled).toBe(true)
+  await toggleDetails(host.querySelector('[data-node-id=three]')!, true)
+  expect(host.querySelector<HTMLButtonElement>('[data-node-id=three] button.is-danger')?.disabled).toBe(true)
   expect(list).toHaveBeenCalledTimes(1)
 })
 
@@ -191,7 +343,31 @@ it('keeps the last list on read failure without claiming a live screen', async (
   expect(host.querySelector('article')?.textContent).toContain('尚未确认')
   expect(host.querySelector('[data-screen-capability=available]')).toBeNull()
   expect(host.querySelector('article [data-online=true]')).toBeNull()
+  await toggleDetails(host.querySelector('article')!, true)
   expect(button('撤销配对').disabled).toBe(true)
+})
+
+it('never exposes a pairing ticket that has already expired in transit', async () => {
+  const list = vi.fn().mockResolvedValue({ nodes: [node()] })
+  vi.useFakeTimers({ toFake: ['Date'] })
+  try {
+    const pair = vi.fn(async () => {
+      vi.setSystemTime(Date.now() + 2000)
+      return { pairingCode: 'expired-example', expiresInSeconds: 1, connectUrl: 'https://fixture.invalid/' }
+    })
+    await act(async () => root.render(<DeviceSection {...props}
+      environment={{ ...environment, nodes: { list, pair } } as unknown as BusinessEnvironment}/>))
+    await click(button('连接新电脑'))
+    expect(pair).not.toHaveBeenCalled()
+    await click(button('下一步：获取配对码'))
+    expect(list).toHaveBeenCalledTimes(2)
+    expect(pair).toHaveBeenCalledTimes(1)
+    expect(host.querySelector('[role="dialog"] [role="alert"]')).not.toBeNull()
+    expect(host.querySelector('[role="dialog"] code')).toBeNull()
+    expect(host.textContent).not.toContain('expired-example')
+  } finally {
+    vi.useRealTimers()
+  }
 })
 
 it('requires fresh confirmation if tasks start, a pairing changes or the list fails', async () => {
@@ -201,6 +377,7 @@ it('requires fresh confirmation if tasks start, a pairing changes or the list fa
     else list.mockRejectedValueOnce(new Error('offline'))
     const revoke = vi.fn()
     await mountNodes(list, revoke)
+    await toggleDetails(host.querySelector('article')!, true)
     await click(button('撤销配对'))
     await click(confirmRevoke())
     expect(list).toHaveBeenCalledTimes(2)
@@ -214,6 +391,7 @@ it('does not revive an acknowledged revoke from the next stale read, but permits
   const list = vi.fn().mockResolvedValue({ nodes: [node()] })
   const revoke = vi.fn().mockResolvedValue({ nodeId: 'one', revokedAt: '2026-12-01', status: 'offline' })
   await mountNodes(list, revoke)
+  await toggleDetails(host.querySelector('article')!, true)
   await click(button('撤销配对'))
   await click(confirmRevoke())
   expect(list).toHaveBeenCalledTimes(3)
@@ -222,6 +400,8 @@ it('does not revive an acknowledged revoke from the next stale read, but permits
   list.mockResolvedValueOnce({ nodes: [node({ pairedAt: '2026-12-02' })] })
   await click(button('刷新'))
   expect(host.querySelector('[data-screen-capability=available]')).not.toBeNull()
+  expect(host.querySelector('article button[aria-expanded]')?.getAttribute('aria-expanded')).toBe('false')
+  expect(host.querySelector('article .is-danger')?.closest('[hidden]')).not.toBeNull()
   expect(revoke.mock.calls).toEqual([['one']])
 })
 
@@ -230,6 +410,7 @@ it('reconciles a lost revoke receipt without resending the mutation or restoring
     .mockResolvedValueOnce({ nodes: [node({ revokedAt: '2026-12-01' })] })
   const revoke = vi.fn().mockRejectedValue(new Error('lost receipt'))
   await mountNodes(list, revoke)
+  await toggleDetails(host.querySelector('article')!, true)
   await click(button('撤销配对'))
   const confirm = confirmRevoke()
   await act(async () => { confirm.click(); confirm.click() })
@@ -237,5 +418,29 @@ it('reconciles a lost revoke receipt without resending the mutation or restoring
   expect(list).toHaveBeenCalledTimes(3)
   expect(host.querySelector('[role="dialog"]')).toBeNull()
   expect(host.textContent).toContain('已确认配对撤销，其他清理结果尚未确认')
-  expect(host.querySelector<HTMLButtonElement>('article button')?.disabled).toBe(true)
+  expect(host.querySelector<HTMLButtonElement>('article button.is-danger')?.disabled).toBe(true)
+})
+
+it('requires the exact pairing target for a running computer with no usable display name', async () => {
+  const list = vi.fn().mockResolvedValue({ nodes: [node({ displayName: '  ', activeRunCount: 1 })] })
+  const revoke = vi.fn().mockResolvedValue({ nodeId: 'one', revokedAt: '2026-12-01', status: 'offline' })
+  await mountNodes(list, revoke)
+  const row = host.querySelector('article')!
+  expect(row.querySelector('strong')?.textContent).toBe('one')
+  await toggleDetails(row, true)
+  await click(button('撤销配对'))
+  const input = host.querySelector<HTMLInputElement>('[role="dialog"] input')!
+  const type = (value: string) => act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  expect(confirmRevoke().disabled).toBe(true)
+  await type(' one')
+  expect(confirmRevoke().disabled).toBe(true)
+  expect(revoke).not.toHaveBeenCalled()
+  await type('one')
+  expect(confirmRevoke().disabled).toBe(false)
+  await click(confirmRevoke())
+  expect(list).toHaveBeenCalledTimes(3)
+  expect(revoke.mock.calls).toEqual([['one']])
 })

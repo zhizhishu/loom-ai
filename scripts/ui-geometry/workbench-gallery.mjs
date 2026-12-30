@@ -7,7 +7,7 @@ const views = [
   { key: 'desktop', width: 1440, height: 900, theme: 'day' },
   { key: 'mobile', width: 390, height: 844, theme: 'night' }
 ]
-const stages = ['single-collapsed', 'single-expanded', 'foreground-ask', 'multi-collapsed', 'multi-expanded', 'quick-assistant', 'settings', 'engines', 'mcp', 'computers']
+const stages = ['single-collapsed', 'single-expanded', 'foreground-ask', 'multi-collapsed', 'multi-expanded', 'quick-assistant', 'settings', 'engines', 'mcp', 'computers', 'reader', 'focus']
 
 /** Opt-in photo evidence from the already-launched acceptance browser and local fixture. */
 export async function captureGallery(browser, origin, out) {
@@ -76,10 +76,10 @@ export async function captureGallery(browser, origin, out) {
       throw Error('Gallery viewport mismatch: ' + actualWidth + 'x' + actualHeight)
     const url = origin + '/gallery?' + new URLSearchParams({ scenario, theme: view.theme, id: view.key + '-' + scenario })
     await browser.send('Page.navigate', { url })
-    await browser.wait('location.href === ' + JSON.stringify(url) + ' && window.galleryProbe === ' + JSON.stringify(scenario === 'single-running' ? 'single' : 'multi'))
+    await browser.wait('location.href === ' + JSON.stringify(url) + ' && window.galleryProbe === ' + JSON.stringify(scenario === 'multi-running' ? 'multi' : 'single'))
     await waitPresent('.ln-app[data-theme="' + view.theme + '"] [data-message-id="answer"]')
     await waitPresent('.ln-identity-pill')
-    const liveText = scenario === 'single-running' ? '正在核对检查记录与表格列宽' : '我与审阅助手分头核对'
+    const liveText = scenario !== 'multi-running' ? '正在核对检查记录与表格列宽' : '我与审阅助手分头核对'
     await browser.wait(q('[data-message-id="answer"]') + '?.textContent.includes(' + JSON.stringify(liveText) + ')')
     if (browser.errors.length) throw Error(browser.errors.join('\n'))
   }
@@ -190,7 +190,9 @@ export async function captureGallery(browser, origin, out) {
       await settle()
       await click('[data-testid="plugins-mcp"]')
       await waitPresent('[data-testid="mcp-connection"]')
-      if (await browser.evaluate('!!' + q('.ln-mcp-probe'))) throw Error('Member offered an owner-only probe')
+      await click('[data-mcp-detail] > summary')
+      await waitPresent('[data-mcp-detail][open] > .ln-native-resource-copy')
+      if (await browser.evaluate('!!' + q('.ln-mcp-probe, [data-mcp-inbound], .ln-mcp-row-actions button'))) throw Error('Member offered owner-only MCP management')
       shots.push(await shot('gallery-' + view.key + '-mcp', view, 'single-running', 'member view of saved connection'))
       await section('devices')
       await waitPresent('[data-node-id="gallery-0"] [data-screen-capability="available"]')
@@ -200,6 +202,43 @@ export async function captureGallery(browser, origin, out) {
       await click('[data-testid="settings-close"]')
       await browser.wait('!' + q('.ln-settings-surface') + ' && window.galleryEditor === ' + q('.ln-frame:not([inert]) .ln-composer textarea')
         + ' && document.activeElement === window.galleryEditor && window.galleryEditor.value.includes(' + JSON.stringify(draft) + ')')
+      if (browser.errors.length) throw Error(browser.errors.join('\n'))
+
+      await open(view, 'report')
+      const card = '.ln-delivered-files .ln-artifact-card'
+      const reader = '.ln-artifact-reader'
+      await waitPresent(card)
+      await insert('.ln-composer textarea', draft)
+      await browser.evaluate('window.galleryEditor = ' + q('.ln-composer textarea'))
+      if (await browser.evaluate('!!' + q(reader))) throw Error('An artifact auto-opened before selection')
+      await click(card)
+      const where = view.key === 'desktop' ? '.ln-inspector > [data-docked="true"]' : '.ln-artifact-dialog'
+      await waitPresent(where + ' .ln-artifact-text')
+      await browser.wait(q(where + ' .ln-artifact-text') + '?.textContent.includes("交付前检查")')
+      const recordReader = async stage => {
+        await settle()
+        const result = await browser.evaluate(`(() => {
+          const readers = document.querySelectorAll('.ln-artifact-reader')
+          const panel = readers[0]
+          const r = panel.getBoundingClientRect(), chat = document.querySelector('.ln-conversation').getBoundingClientRect()
+          if (readers.length !== 1 || !window.galleryEditor.isConnected || panel.scrollWidth > panel.clientWidth + 1) return false
+          if (r.left < -1 || r.right > innerWidth + 1 || r.top < -1 || r.bottom > innerHeight + 1) return false
+          if (${JSON.stringify(stage)} === 'reader' && innerWidth > 800 && (chat.width < 480 || chat.right > r.left + 1)) return false
+          window.galleryReader ??= panel
+          return window.galleryReader === panel && panel.querySelector('.ln-artifact-text')?.textContent.includes('交付前检查')
+        })()`)
+        if (!result) throw Error('Reader lost selection or layout: ' + view.key + '-' + stage)
+        shots.push(await shot('gallery-' + view.key + '-' + stage, view, 'report', stage === 'reader' ? 'selected archive' : 'expanded archive'))
+      }
+      await recordReader('reader')
+      await click(reader + ' [aria-label="展开面板"]')
+      await waitPresent(reader + '[data-expanded=true] [aria-label="还原面板"]')
+      await recordReader('focus')
+      await click(reader + ' [aria-label="还原面板"]')
+      await waitPresent(reader + ':not([data-expanded]) [aria-label="展开面板"]')
+      await click(reader + ' [data-testid="artifact-close"]')
+      await browser.wait('!' + q(reader) + ' && window.galleryEditor === ' + q('.ln-composer textarea')
+        + ' && window.galleryEditor.value.includes(' + JSON.stringify(draft) + ')')
       if (browser.errors.length) throw Error(browser.errors.join('\n'))
     }
     const expected = views.flatMap(({ key }) => stages.map(stage => 'gallery-' + key + '-' + stage))

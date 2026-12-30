@@ -34,6 +34,29 @@ test('gallery engine fixtures cannot start a real check or grant a device', asyn
   await assert.rejects(client.request('computer.agents.grant'), /Not provided/)
 })
 
+test('gallery previews only an explicit single-thread archive without enabling mutations', async () => {
+  const { client, setGalleryMode } = await import('./fixture.ts?gallery-report')
+  const id = { missionId: 'gallery-mission', artifactId: 'gallery-report' }
+  setGalleryMode('single')
+  assert.deepEqual(await client.request('missions.list'), [])
+  await assert.rejects(client.request('loom.artifact.preview', id), /scope mismatch/)
+  setGalleryMode('single', true)
+  const [mission] = await client.request('missions.list')
+  assert.equal(mission.threadId, 'single')
+  const { bundles: [bundle] } = await client.request('loom.bundles.getMany', { missionIds: [mission.missionId] })
+  assert.deepEqual(bundle.candidates[0].evidenceIds, [id.artifactId])
+  const preview = await client.request('loom.artifact.preview', id)
+  assert.match(preview.text, /交付前检查/)
+  assert.equal(bundle.artifacts.artifacts[0].relativePath, preview.relativePath)
+  await assert.rejects(client.request('loom.bundles.getMany', { missionIds: [id.missionId, 'other'] }), /scope mismatch/)
+  await assert.rejects(client.request('loom.artifact.preview', { ...id, artifactId: 'other' }), /scope mismatch/)
+  await assert.rejects(client.request('loom.artifact.preview', { ...id, missionId: 'other' }), /scope mismatch/)
+  await assert.rejects(client.request('mcp.servers.setMembers', {}), /Not provided/)
+  setGalleryMode('multi', true)
+  assert.deepEqual(await client.request('missions.list'), [])
+  await assert.rejects(client.request('loom.artifact.preview', id), /scope mismatch/)
+})
+
 test('gallery sessions have a stable recent clock and scoped, readable tool records', async () => {
   const { client, setGalleryMode } = await import('./fixture.ts')
   const page = 'agentRunExecution.page'

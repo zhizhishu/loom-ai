@@ -1,0 +1,220 @@
+// @vitest-environment happy-dom
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { BusinessEnvironment } from '../business-environment'
+import { ThreadClientProvider } from '../camp-client'
+import { LoomApp } from './LoomApp'
+import type { WorkBundle } from './types'
+
+;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+// Real conversation cards, workspace search, Inspector, lazy ArtifactView and preview RPC adapter.
+vi.mock('./useLoomData', async original => ({
+  ...(await original<typeof import('./useLoomData')>()), useLoomData: () => data
+}))
+vi.mock('./pi-questions', () => ({ usePiQuestions: () => ({ questions: [], error: null }) }))
+vi.mock('./SetupChecklist', () => ({ SetupChecklist: () => null }))
+vi.mock('./Sidebar', () => ({ Sidebar: () => null }))
+vi.mock('./ArtifactPdfPreview', () => ({ ArtifactPdfPreview: () => null }))
+vi.mock('./ArtifactXlsxPreview', () => ({ ArtifactXlsxPreview: () => null }))
+
+function bundle(id: string): WorkBundle {
+  const createdAt = '2026-11-13T00:00:00Z'
+  return {
+    mission: { missionId: `mission-${id}`, threadId: id, title: `Report ${id}`, runningAgentIds: [] },
+    plan: null, tasks: [{ taskId: id, title: 'Report', description: '', status: 'in_review', assigneeAgentId: null }],
+    artifacts: [{ artifactId: `file-${id}`, relativePath: `${id}.txt`, taskId: id, agentRunId: id, sha256: 'a'.repeat(64), sizeBytes: 8, createdAt }],
+    candidates: [{ candidateId: `candidate-${id}`, taskId: id, evidenceIds: [`file-${id}`], previousCandidateId: null,
+      contentHash: 'a'.repeat(64), acceptanceCriteria: { version: 'v1', criteria: [] }, verificationStatus: 'unverified', acceptanceStatus: 'pending', createdAt }],
+    reviews: [], verifications: []
+  } as unknown as WorkBundle
+}
+const data = {
+  agents: [], missions: [], hidden: [], bundles: [bundle('here'), bundle('other')],
+  conversations: ['here', 'other'].map(id => ({ id, threadId: id, title: id, missionId: `mission-${id}`, subtitle: '' })),
+  selectedId: 'here', loading: false, error: null, firstRunThreadId: null,
+  snapshot: {
+    thread: { id: 'here', title: 'here', defaultLeadAgentId: null, projectPath: '/repo', projectBindingKind: 'directory', version: 1 },
+    throughGlobalSequence: 1, members: [], messages: [], messageDeliveries: [], turns: [], agentRuns: [], executionEvidence: [],
+    membershipReconciliations: [], memberCreations: [], tasks: [], tasksEnabled: false, approvals: [], agentRunImages: [],
+    agentRunFileChanges: [], contextManifests: [], actions: [], timeline: []
+  },
+  send: vi.fn(), select: vi.fn(async (_thread: { threadId: string }) => {}), refresh: vi.fn(async () => {}), openConversation: vi.fn(async () => {})
+}
+function connection() {
+  const request = vi.fn(async (method: string, input?: { artifactId: string }) => {
+    if (method === 'loom.artifact.preview') return { relativePath: 'report.txt', text: `archive: ${input?.artifactId}` }
+    if (method === 'action.grants.list') return { grants: [] }
+    if (method === 'preferences.tasks.get') return { enabled: false, headsUpAfterSequence: 0, observedThroughChangeSequence: 0 }
+    return []
+  })
+  return { environment: { client: { request } } as unknown as BusinessEnvironment,
+    reads: () => request.mock.calls.filter(([method]) => method === 'loom.artifact.preview').map(([, input]) => input) }
+}
+let root: Root
+const find = (selector: string) => document.querySelector<HTMLElement>(selector)
+const click = async (selector: string) => {
+  const button = find(selector)!
+  await act(async () => { button.focus(); button.click() })
+  await act(async () => { await vi.dynamicImportSettled() })
+}
+const escape = async () => {
+  await act(async () => {
+    document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+  })
+}
+async function quoteBody() {
+  const selection = window.getSelection()!
+  const range = document.createRange()
+  const text = find('.ln-artifact-text')!.firstChild as Text
+  range.setStart(text, 0)
+  range.setEnd(text, text.length)
+  selection.removeAllRanges()
+  selection.addRange(range)
+  await act(async () => { document.dispatchEvent(new Event('selectionchange')) })
+  await act(async () => { find('[aria-label="引用所选文字"]')!.click() })
+}
+async function mount({ environment }: ReturnType<typeof connection>, width = 1440) {
+  await act(async () => {
+    root.render(<ThreadClientProvider client={environment.client}><LoomApp environment={environment}/></ThreadClientProvider>)
+  })
+  Object.defineProperty(find('.ln-frame')!, 'clientWidth', { value: width, configurable: true })
+}
+beforeEach(() => {
+  sessionStorage.clear(); localStorage.clear(); vi.clearAllMocks()
+  data.selectedId = 'here'; data.snapshot.thread.id = 'here'; data.bundles = [bundle('here'), bundle('other')]
+  root = createRoot(document.body.appendChild(document.createElement('div')))
+})
+afterEach(async () => {
+  await act(async () => { root.unmount() })
+  window.getSelection()?.removeAllRanges()
+  document.body.replaceChildren()
+})
+
+describe('opening a specific archived result in the shell', () => {
+  it('preserves chat, one review draft and one read across focus/restore; Escape returns to the invoking card', async () => {
+    const port = connection()
+    await mount(port)
+    expect(find('.ln-inspector')).toBeNull()
+    const chat = find('.ln-transcript')!
+    const card = find('.ln-artifact-card')!
+    await click('.ln-artifact-card')
+    const reader = find('.ln-inspector > .ln-artifact-reader')!
+    expect(reader.querySelector('.ln-artifact-text')?.textContent).toBe('archive: file-here')
+    expect(find('.ln-artifact-overlay')).toBeNull()
+    expect(find('.ln-transcript')).toBe(chat)
+    const note = reader.querySelector('textarea')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(note, 'keep this note')
+      note.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await click('[aria-label="展开面板"]')
+    expect(find('.ln-app.ln-inspector-expanded')).not.toBeNull()
+    expect(reader.dataset.expanded).toBe('true')
+    const show = vi.fn(), hide = vi.fn()
+    Object.defineProperties(reader, {
+      requestFullscreen: { value: vi.fn().mockRejectedValue(new Error('denied')) },
+      showPopover: { value: show }, hidePopover: { value: hide }
+    })
+    await click('[aria-label="全屏查看"]')
+    expect(show).toHaveBeenCalledTimes(1)
+    expect(reader.dataset.full).toBe('true')
+    expect(find('.ln-conversation')?.hasAttribute('inert')).toBe(true)
+    await escape()
+    expect(find('.ln-conversation')?.hasAttribute('inert')).toBe(false)
+    expect(hide).toHaveBeenCalledTimes(1)
+    expect(reader.dataset.full).toBeUndefined()
+    expect(reader.dataset.expanded).toBe('true')
+    await escape()
+    expect(find('.ln-app.ln-inspector-expanded')).toBeNull()
+    expect(find('.ln-artifact-reader')).toBe(reader)
+    expect(reader.querySelector('textarea')).toBe(note)
+    expect(note.value).toBe('keep this note')
+    expect(port.reads()).toEqual([{ missionId: 'mission-here', artifactId: 'file-here' }])
+    await escape()
+    await act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => resolve())) })
+    expect(find('.ln-inspector')).toBeNull()
+    expect(document.activeElement).toBe(card)
+    expect(data.select).not.toHaveBeenCalled()
+    await click('.ln-artifact-card')
+    expect(document.querySelector<HTMLTextAreaElement>('.ln-artifact-review-composer textarea')?.value).toBe('keep this note')
+  })
+
+  it('quotes the current text into the original composer without re-opening the chat or sending it', async () => {
+    await mount(connection())
+    const composer = find('.ln-composer textarea')!
+    await click('.ln-artifact-card')
+    await quoteBody()
+    await act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => resolve())) })
+    expect(find('.ln-artifact-reader')).toBeNull()
+    expect(find('[data-slot="artifact-quote-chip"]')?.textContent).toContain('archive: file-here')
+    expect(document.activeElement).toBe(composer)
+    expect(data.send).not.toHaveBeenCalled()
+    expect(data.select).not.toHaveBeenCalled()
+    expect(data.openConversation).not.toHaveBeenCalled()
+  })
+
+  it('opens ordinary work separately, returns to assets, and drops the reader before switching hosts', async () => {
+    await mount(connection())
+    await click('.ln-chat-work-toggle')
+    expect(find('.ln-inspector-header-actions')).not.toBeNull()
+    expect(find('.ln-artifact-reader')).toBeNull()
+    await click('#workspace-tab-assets')
+    await click('.ln-asset-row')
+    expect(find('.ln-inspector .ln-artifact-text')?.textContent).toBe('archive: file-here')
+    await escape()
+    expect(find('#workspace-tab-assets')?.getAttribute('aria-selected')).toBe('true')
+    await click('.ln-asset-row')
+    const next = connection()
+    await mount(next)
+    expect(find('.ln-artifact-reader')).toBeNull()
+    expect(find('.ln-inspector')).toBeNull()
+    expect(next.reads()).toEqual([])
+  })
+
+  it('keeps the clicked edition read-only on a replacement and never carries it to the next thread', async () => {
+    const port = connection()
+    await mount(port)
+    await click('.ln-artifact-card')
+    const body = find('.ln-artifact-text')
+    expect(body?.textContent).toBe('archive: file-here')
+    expect(find('.ln-artifact-accept')).not.toBeNull()
+    const changed = bundle('here')
+    changed.artifacts[0] = { ...changed.artifacts[0], sha256: 'b'.repeat(64) }
+    data.bundles = [changed, bundle('other')]
+    await mount(port)
+    expect(find('.ln-artifact-text')).toBe(body)
+    expect(find('.ln-artifact-reader [role="alert"]')).not.toBeNull()
+    expect(find('.ln-artifact-accept')).toBeNull()
+    data.selectedId = 'other'; data.snapshot.thread.id = 'other'
+    await mount(port)
+    expect(find('.ln-artifact-reader')).toBeNull()
+    expect(port.reads()).toHaveLength(1)
+  })
+
+  it('uses a single dialog for cramped frames and cross-thread search without changing the underlying chat', async () => {
+    const port = connection()
+    await mount(port, 650)
+    await click('.ln-artifact-card')
+    expect(find('.ln-artifact-dialog .ln-artifact-text')?.textContent).toBe('archive: file-here')
+    expect(find('.ln-inspector')).toBeNull()
+    await click('[data-testid="artifact-close"]')
+    await mount(port)
+    await click('.ln-search-trigger')
+    await click('[role="option"][id$="artifact%3Afile-other"]')
+    expect(document.querySelectorAll('.ln-artifact-reader')).toHaveLength(1)
+    expect(find('.ln-artifact-dialog .ln-artifact-text')?.textContent).toBe('archive: file-other')
+    expect(find('.ln-inspector')).toBeNull()
+    expect(find('.ln-artifact-card')?.textContent).toContain('here.txt')
+    expect(data.select).not.toHaveBeenCalled()
+    expect(data.openConversation).not.toHaveBeenCalled()
+    await quoteBody()
+    expect(data.select).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ threadId: 'other' }))
+    expect(find('[data-slot="artifact-quote-chip"]')).toBeNull()
+    data.selectedId = 'other'; data.snapshot.thread.id = 'other'
+    await mount(port)
+    expect(find('[data-slot="artifact-quote-chip"]')?.textContent).toContain('archive: file-other')
+    expect(data.send).not.toHaveBeenCalled()
+  })
+})

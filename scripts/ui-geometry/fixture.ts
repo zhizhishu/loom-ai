@@ -36,8 +36,10 @@ export function showPendingApproval(value: boolean) {
 // Opt-in gallery scenarios reuse this local fixture; the default matrix never sets it.
 let galleryMode: 'single' | 'multi' | null = null
 let galleryStart = at
-export function setGalleryMode(mode: 'single' | 'multi') {
+let withReport = false
+export function setGalleryMode(mode: 'single' | 'multi', report = false) {
   galleryMode = mode
+  withReport = mode === 'single' && report
   // A live example starts one minute before opening, not at the fixed archive date.
   galleryStart = new Date(Date.now() - 60_000).toISOString()
 }
@@ -95,6 +97,23 @@ function galleryExecution(method: string, params: unknown) {
   return groupSequence != null ? { ...page, groupSequence, evidence: included ? evidence : [] }
     : { ...page, blocks: included ? [block] : [], activeBlocks: [] }
 }
+// Archive evidence is opt-in and scoped to one synthetic conversation. The ordinary
+// geometry matrix and the pre-existing live-chat examples still return no missions.
+const reportMissionId = 'gallery-mission'
+const reportId = 'gallery-report'
+const reportPath = '跨端发布检查记录.txt'
+const reportBody = '交付前检查\n\n桌面与手机分别核对排版、中文换行和可点击范围。\n\n待复核\n\n切换到专注阅读后，保留原来的正文位置、引用与草稿。'
+function reportBundle() {
+  return { missionId: reportMissionId, plan: null,
+    tasks: [{ taskId: 'check', title: '交付前检查', description: '', status: 'in_review', assigneeAgentId: null }],
+    artifacts: { artifacts: [{ artifactId: reportId, relativePath: reportPath, contentType: 'text/plain', taskId: 'check',
+      agentRunId: 'archived', sha256: 'a'.repeat(64), sizeBytes: new TextEncoder().encode(reportBody).length, createdAt: at }] },
+    candidates: [{ candidateId: 'report-v1', taskId: 'check', agentRunId: 'archived', evidenceIds: [reportId],
+      contentHash: 'a'.repeat(64), previousCandidateId: null, acceptanceCriteria: { version: 'v1', criteria: [] },
+      acceptanceStatus: 'pending', verificationStatus: 'unverified', createdAt: at }],
+    reviews: [], verifications: [],
+    control: { missionId: reportMissionId, policy: null, stageReviews: [], dispatches: [], evaluatedAt: at } }
+}
 const request = async (method: string, params?: unknown) => {
   switch (method) {
     case 'runtime.status.get': {
@@ -127,7 +146,20 @@ const request = async (method: string, params?: unknown) => {
       return { isolated: true, threadId: galleryThread().id, text: '尚未发现阻塞，当前核对正常进行。' }
     }
     case 'camps.memberTimeline': return galleryMode === 'single' ? [] : [{ eventId: 'joined', eventType: 'camp.member_added', payload: { agentId: agents[1].agentId }, createdAt: at, globalSequence: 2 }]
-    case 'threads.hiddenList': case 'thread.workspace.files': case 'missions.list': case 'pi.extensionUi.pending': case 'runtime.installations.list': return []
+    case 'missions.list': return withReport ? [{ missionId: reportMissionId, title: '跨端发布检查', description: '',
+      threadId: galleryThread().id, defaultLeadAgentId: agents[0].agentId, memberAgentIds: [agents[0].agentId],
+      hasUnread: false, runningAgentIds: [], updatedAt: at, createdAt: at, tags: [], attachments: [] }] : []
+    case 'loom.bundles.getMany': {
+      const ids = (params as { missionIds?: unknown })?.missionIds
+      if (!withReport || !Array.isArray(ids) || ids.length !== 1 || ids[0] !== reportMissionId) throw Error('Gallery bundle scope mismatch')
+      return { bundles: [reportBundle()] }
+    }
+    case 'loom.artifact.preview': {
+      const query = params as { missionId?: string; artifactId?: string } | undefined
+      if (!withReport || query?.missionId !== reportMissionId || query?.artifactId !== reportId) throw Error('Gallery preview scope mismatch')
+      return { relativePath: reportPath, text: reportBody }
+    }
+    case 'threads.hiddenList': case 'thread.workspace.files': case 'pi.extensionUi.pending': case 'runtime.installations.list': return []
     case 'action.grants.list': return { grants: [{ id: 'pass', threadId: galleryThread().id, actionKind: 'file_read', target: null, scope: 'session', grantedAt: 1, expiresAt: null }] }
     case 'preferences.tasks.get': return { enabled: false, headsUpAfterSequence: 0, observedThroughChangeSequence: 0 }
     case 'notifications.preference.get': return { headsUpEnabled: true, approvalHeadsUpEnabled: true, userMentionHeadsUpEnabled: true, turnCompletedHeadsUpEnabled: true, turnIncompleteHeadsUpEnabled: true, singleChatHeadsUpEnabled: true, missionNeedsYouHeadsUpEnabled: true, missionStatusHeadsUpEnabled: true, taskStatusHeadsUpEnabled: true, missionStatuses: [], taskStatuses: [], version: 1, updatedAt: at }

@@ -171,6 +171,8 @@ export type McpEnableInput = {
   acknowledgeHighRisk?: boolean
 }
 
+export type McpMembersInput = Omit<McpEnableInput, 'enabled'> & { agentIds: readonly string[] }
+
 /** 一次导入里用户点的候选。candidateId 是身份，名字不是。 */
 export type McpImportPick = {
   candidateId: string
@@ -197,6 +199,10 @@ function authenticationOf(server: McpServerView): McpAuthenticationCapability {
 }
 
 function toConnectionRead(server: McpServerView): McpConnectionRead {
+  if (!Array.isArray(server.assignedAgentIds) || new Set(server.assignedAgentIds).size !== server.assignedAgentIds.length
+    || server.assignedAgentIds.some(id => typeof id !== 'string' || !id || id.trim() !== id)) {
+    throw invalidForm('连接信息不完整，请刷新列表。')
+  }
   return {
     serverId: server.serverId,
     name: server.name,
@@ -219,7 +225,9 @@ export async function readMcpConnections(rpc: McpRpc): Promise<McpConnectionsRea
   try {
     const view = await rpc.request<McpConfigView>('mcp.config.get')
     // 响应不是一份真实配置就报错：空数组会被界面读成「用户没有 MCP」。
-    if (!view || !Array.isArray(view.servers) || typeof view.configDigest !== 'string') {
+    if (!view || !Array.isArray(view.servers) || typeof view.configDigest !== 'string'
+      || view.servers.some(row => !row || typeof row.serverId !== 'string' || !row.serverId.trim())
+      || new Set(view.servers.map(row => row.serverId)).size !== view.servers.length) {
       return { status: 'error', code: 'local.mcp_invalid_form', message: uiAttribute('连接信息不完整，请刷新列表。') }
     }
     return {
@@ -471,6 +479,43 @@ export async function setMcpConnectionEnabled(
   return writeOutcome(result)
 }
 
+/** This is a full replacement. Never silently drop a malformed or unresolved member. */
+export async function setMcpMembers(rpc: McpRpc, input: McpMembersInput): Promise<McpWriteOutcome> {
+  const { serverId, agentIds } = input
+  const digest = checkedDigest(input.expectedConfigDigest)
+  const validId = (id: string) => typeof id === 'string' && Boolean(id) && id === id.trim()
+  if (!validId(serverId) || !Array.isArray(agentIds) || !agentIds.every(validId)
+    || new Set(agentIds).size !== agentIds.length) {
+    throw invalidForm('连接信息不完整，请刷新列表。')
+  }
+  const selected = [...agentIds]
+  const highRisk = selected.length > 0 && input.acknowledgeHighRisk === true
+  let result: McpMutationResult
+  try {
+    result = await rpc.request<McpMutationResult>('mcp.servers.setMembers', {
+      serverId, expectedConfigDigest: digest, agentIds: [...selected], acknowledgeHighRisk: highRisk
+    })
+  } catch {
+    throw new McpRequestError('', uiAttribute('无法确认是否已保存，请刷新连接列表再试。'))
+  }
+  const outcome = writeOutcome(result)
+  if (outcome.status !== 'applied') return outcome
+  const rows = outcome.config?.servers
+  const matches = Array.isArray(rows) ? rows.filter(row => row?.serverId === serverId) : []
+  const saved = matches[0]
+  if (!outcome.configDigest?.trim() || outcome.configDigest !== outcome.config?.configDigest || matches.length !== 1
+    || saved.enabled !== (selected.length > 0) || !sameMcpMembers(saved.assignedAgentIds, selected)) {
+    throw new McpRequestError('', uiAttribute('无法确认是否已保存，请刷新连接列表再试。'))
+  }
+  return outcome
+}
+
+export function sameMcpMembers(ids: readonly string[], selected: readonly string[]): boolean {
+  if (!Array.isArray(ids) || ids.length !== selected.length) return false
+  const set = new Set(ids)
+  return set.size === ids.length && new Set(selected).size === selected.length && selected.every(id => set.has(id))
+}
+
 /** 只读扫描本机已有应用的 MCP 配置。扫描失败不是「没有可导入项」。 */
 export async function scanMcpImports(rpc: McpRpc): Promise<McpScanRead> {
   try {
@@ -552,6 +597,7 @@ export type McpPort = {
   probe(input: McpProbeParams): Promise<McpProbeRead>
   create(fields: McpConnectionFields, expectedConfigDigest: string): Promise<McpWriteOutcome>
   setEnabled(input: McpEnableInput): Promise<McpWriteOutcome>
+  setMembers(input: McpMembersInput): Promise<McpWriteOutcome>
   scan(): Promise<McpScanRead>
   commit(inspection: McpImportInspection, picks: readonly McpImportPick[]): Promise<McpWriteOutcome>
 }
@@ -563,6 +609,7 @@ export function createMcpPort(rpc: McpRpc): McpPort {
     probe: (input) => probeMcpConnection(rpc, input),
     create: (fields, expectedConfigDigest) => createMcpConnection(rpc, fields, expectedConfigDigest),
     setEnabled: (input) => setMcpConnectionEnabled(rpc, input),
+    setMembers: (input) => setMcpMembers(rpc, input),
     scan: () => scanMcpImports(rpc),
     commit: (inspection, picks) => commitMcpImports(rpc, inspection, picks)
   }

@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { McpExecutionLocation, McpMutationResult } from '@contracts'
 import type { ThreadClient } from '../camp-client'
-import { createMcpPort, mcpLocationLabel, type McpConnectionRead, type McpConnectionsRead, type McpFieldEntry, type McpPort, type McpProbeRead, type McpWriteOutcome } from './mcp-service'
+import type { AgentProfile } from './types'
+import { readAgents } from './service'
+import { createMcpPort, sameMcpMembers, mcpLocationLabel, type McpConnectionRead, type McpConnectionsRead, type McpFieldEntry, type McpPort, type McpProbeRead, type McpWriteOutcome } from './mcp-service'
 import { ChoiceMenu, FormMessage, SurfaceDialog, UnsavedNotice } from './Controls'
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from './EmptyState'
 import { Icon, IconButton } from './icons'
@@ -9,6 +11,7 @@ import { uiAttribute, useUiText } from '../interface-language'
 import { ExternalMcpSettingsCard } from './ExternalMcpSettingsCard'
 import './plugin-marketplace.css'
 import { settingsPortKey } from './settings-navigation'
+import './room-dialog.css'
 import './mcp-connections.css'
 
 export function McpLocationField({ value, theme, onChange, disabled, testId }: {
@@ -76,7 +79,8 @@ function ProbeAddress({ port, serverId, configDigest, disabled, onReload }: {
 
 type SavedAction = { mode: 'edit' | 'delete'; row: McpConnectionRead; digest: string; client: ThreadClient }
 
-function SavedConnectionDialog({ action, theme, onClose, onReload, onSaved, onDirty }: {
+function SavedConnectionDialog({ action, theme, onClose, onReload, onSaved, onDirty, canManage }: {
+  canManage: boolean
   action: SavedAction; theme: 'day' | 'night'; onClose(): void; onReload(): Promise<void>
   onSaved(message: string): void; onDirty(value: boolean): void
 }) {
@@ -94,7 +98,7 @@ function SavedConnectionDialog({ action, theme, onClose, onReload, onSaved, onDi
   useEffect(() => { onDirty(dirty); return () => onDirty(false) }, [dirty, onDirty])
   const close = () => { if (!busy) { if (dirty) setDiscard(true); else onClose() } }
   const save = async () => {
-    if (writing.current || busy || stale) return
+    if (!canManage || writing.current || busy || stale) return
     setError('')
     if (edit) {
       try { JSON.parse(definition) } catch { setError(t('连接配置不是有效的 JSON，请检查括号和引号。')); return }
@@ -130,7 +134,7 @@ function SavedConnectionDialog({ action, theme, onClose, onReload, onSaved, onDi
       </> : <p>{t('删除后，已分配的 {0} 位助手将无法再使用这条连接。', row.assignedAgentIds.length)}</p>}
       {error && <FormMessage error>{error}</FormMessage>}
       <footer className="ln-form-actions"><button type="button" className="ln-action" disabled={busy} onClick={close}>{t('取消')}</button>
-        <button type="button" className={edit ? 'ln-action is-primary' : 'ln-action is-danger'} disabled={busy || stale || (edit && !dirty)} onClick={() => { void save() }}>
+        <button type="button" className={edit ? 'ln-action is-primary' : 'ln-action is-danger'} disabled={!canManage || busy || stale || (edit && !dirty)} onClick={() => { void save() }}>
           {busy ? t('处理中…') : edit ? t('保存') : t('确认删除')}
         </button></footer>
     </div>
@@ -138,15 +142,118 @@ function SavedConnectionDialog({ action, theme, onClose, onReload, onSaved, onDi
   </SurfaceDialog>
 }
 
+type MemberTarget = { row: McpConnectionRead; digest: string; opener: HTMLButtonElement }
+
+/** Only an explicit assignment edit reads the roster. A missing profile is not permission to remove it. */
+function McpMemberDialog({ target, client, theme, port, onDirty, onClose, onResult }: {
+  target: MemberTarget; client: ThreadClient; theme: 'day' | 'night'; port: McpPort
+  onDirty(value: boolean): void; onClose(): void; onResult(confirmed: boolean, message: string): void
+}) {
+  const t = useUiText()
+  const { row, digest } = target
+  const [agents, setAgents] = useState<AgentProfile[] | null>(null)
+  const [selected, setSelected] = useState(() => new Set(row.assignedAgentIds))
+  const [reviewing, setReviewing] = useState(false)
+  const [discard, setDiscard] = useState(false)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const writing = useRef(false)
+  const current = useRef(true)
+  const dirty = !sameMcpMembers(row.assignedAgentIds, [...selected])
+  useEffect(() => { onDirty(dirty || busy); return () => onDirty(false) }, [dirty, busy, onDirty])
+  useEffect(() => {
+    let active = true
+    current.current = true
+    void readAgents(client).then(items => {
+      if (!active) return
+      if (items.some(a => !a || typeof a.agentId !== 'string' || !a.agentId || a.agentId !== a.agentId.trim() || typeof a.displayName !== 'string')
+        || new Set(items.map(a => a.agentId)).size !== items.length) throw new Error('invalid_roster')
+      setAgents(items.filter(a => !a.removedAt && a.presence !== 'removed'))
+    }).catch(() => { if (active) setError(t('队员名单读取结果不可用，请重试。')) })
+    return () => { active = false; current.current = false }
+  }, [client])
+  const known = new Set(agents?.map(agent => agent.agentId))
+  const missing = row.assignedAgentIds.filter(id => !known.has(id))
+  const enables = selected.size > 0
+  const highRisk = enables && row.risk.level === 'high'
+  const blocked = busy || !agents || !dirty || (!row.enabled && missing.some(id => selected.has(id)))
+  const revise = useRef<HTMLButtonElement>(null)
+  const review = useRef<HTMLButtonElement>(null)
+  const reviewed = useRef(false)
+  useEffect(() => {
+    if (reviewing) revise.current?.focus()
+    else if (reviewed.current) review.current?.focus()
+    reviewed.current = reviewing
+  }, [reviewing])
+  const close = () => {
+    if (writing.current) return
+    if (reviewing) setReviewing(false)
+    else if (dirty) setDiscard(true)
+    else onClose()
+  }
+  const save = async () => {
+    if (!reviewing || blocked || writing.current || !current.current) return
+    writing.current = true
+    setBusy(true); setError('')
+    try {
+      const result = await port.setMembers({ serverId: row.serverId, expectedConfigDigest: digest,
+        agentIds: [...selected], acknowledgeHighRisk: highRisk })
+      if (!current.current) return
+      if (result.status === 'applied') onResult(true, t('已更新助手分配'))
+      else if (result.status === 'conflict') onResult(false, t('连接已变更，未覆盖其他修改。请重新选择助手。'))
+      else { setReviewing(false); setError(outcomeError(result) ?? '') }
+    } catch {
+      if (current.current) onResult(false, t('无法确认是否已保存，请刷新连接列表再试。'))
+    } finally { writing.current = false; setBusy(false) }
+  }
+  return <SurfaceDialog open theme={theme} className="ln-room-dialog" title={t('分配助手')} description={row.name}
+    onClose={close} onCloseAutoFocus={event => {
+      if (target.opener.isConnected) { event.preventDefault(); target.opener.focus({ preventScroll: true }) }
+    }}>
+    <div className="ln-room-content" data-mcp-members="" data-testid="mcp-members">
+      {error && <FormMessage error>{error}</FormMessage>}
+      {!agents && !error && <p role="status">{t('正在读取…')}</p>}
+      {agents && <>
+        {missing.length > 0 && <p className="ln-native-warning">{t('部分已分配助手不在当前名单中。未取消的分配将保留，重新启用前请先核对。')}</p>}
+        {!agents.length && !missing.length && <p>{t('当前没有可分配的助手')}</p>}
+        <div role="group" aria-label={t('分配助手')}>
+          {[...agents.map(a => ({ id: a.agentId, name: a.displayName })), ...missing.map(id => ({ id, name: t('不在当前名单中') }))]
+            .map(({ id, name }) => <label key={id} className="ln-room-person">
+              <input type="checkbox" checked={selected.has(id)} disabled={busy || reviewing}
+                onChange={event => {
+                  const next = new Set(selected)
+                  if (event.target.checked) next.add(id); else next.delete(id)
+                  setSelected(next); setError('')
+                }}/>
+              <span><strong>{name}</strong><small>{id}</small></span>
+            </label>)}
+        </div>
+        <div className="ln-review-card" role="status">
+          <p>{enables ? t('保存后启用连接，分配给 {0} 位助手。', selected.size) : t('清空分配将同时停用这条连接。')}</p>
+          {highRisk && <p>{row.transport === 'stdio' ? t('程序可能读取或修改所在设备上的文件') : t('使用时可能向外部服务发送数据，或修改其中的内容')}</p>}
+        </div>
+      </>}
+      <footer className="ln-form-actions">
+        <button type="button" ref={revise} className="ln-action" disabled={busy} onClick={close}>{reviewing ? t('返回修改') : t('取消')}</button>
+        {reviewing ? <button key="apply" type="button" className={highRisk || !enables ? 'ln-action is-danger' : 'ln-action is-primary'}
+          disabled={blocked} onClick={() => { void save() }}>{busy ? t('处理中…') : !enables ? t('确认并停用') : highRisk ? t('确认风险并分配') : t('确认分配')}</button>
+          : <button key="review" ref={review} type="button" className="ln-action is-primary" disabled={blocked}
+            onClick={() => setReviewing(true)}>{t('核对分配')}</button>}
+      </footer>
+    </div>
+    {discard && <UnsavedNotice theme={theme} onKeep={() => setDiscard(false)} onDiscard={onClose}/>}
+  </SurfaceDialog>
+}
+
 type McpConnectionsProps = {
-  client: ThreadClient; theme: 'day' | 'night'; onChanged(): void; onDirty?(value: boolean): void; canProbe?: boolean
+  client: ThreadClient; theme: 'day' | 'night'; onChanged(): void; onDirty?(value: boolean): void; canProbe?: boolean; canAssign?: boolean; canManage?: boolean
 }
 
 export function McpConnections(props: McpConnectionsProps) {
   return <McpConnectionsEditor key={settingsPortKey(props.client)} {...props}/>
 }
 
-function McpConnectionsEditor({ client, theme, onChanged, onDirty, canProbe }: McpConnectionsProps) {
+function McpConnectionsEditor({ client, theme, onChanged, onDirty, canProbe, canAssign, canManage = false }: McpConnectionsProps) {
   const t = useUiText()
   const port = useMemo(() => createMcpPort(client), [client])
   const [read, setRead] = useState<McpConnectionsRead | null>(null)
@@ -169,13 +276,18 @@ function McpConnectionsEditor({ client, theme, onChanged, onDirty, canProbe }: M
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [risk, setRisk] = useState<McpConnectionRead | null>(null)
+  const [memberTarget, setMemberTarget] = useState<MemberTarget | null>(null)
+  useEffect(() => {
+    if (!canManage) setRisk(null)
+    if (!canManage || canAssign !== true) setMemberTarget(null)
+  }, [canAssign, canManage])
   const draftDirty = creating && Boolean(name || endpoint || args || location || transport !== 'http' || pairs.some(pair => pair.key || pair.value))
   const dirty = draftDirty || editDirty || busy
   useEffect(() => { onDirty?.(dirty); return () => onDirty?.(false) }, [dirty, onDirty])
   const load = useCallback(async () => {
     const ticket = ++readTicket.current
     setReading(true)
-    setRisk(null)
+    setRisk(null); setMemberTarget(null)
     const value = await port.read()
     if (ticket !== readTicket.current) return false
     setRead(value); setReading(false)
@@ -187,7 +299,7 @@ function McpConnectionsEditor({ client, theme, onChanged, onDirty, canProbe }: M
     setTransport('http'); setLocation(null); setCreating(false)
   }
   const create = async () => {
-    if (writing.current || busy || reading || read?.status !== 'ready' || read.permissionIssue || read.fileIssue) return
+    if (!canManage || writing.current || busy || reading || read?.status !== 'ready' || read.permissionIssue || read.fileIssue) return
     writing.current = true
     const revision = readTicket.current
     setBusy(true); setError(''); setNotice('')
@@ -210,7 +322,7 @@ function McpConnectionsEditor({ client, theme, onChanged, onDirty, canProbe }: M
     finally { writing.current = false; setBusy(false) }
   }
   const enable = async (connection: McpConnectionRead, acknowledgeHighRisk = false) => {
-    if (writing.current || busy || reading || read?.status !== 'ready' || read.permissionIssue || read.fileIssue) return
+    if (!canManage || writing.current || busy || reading || read?.status !== 'ready' || read.permissionIssue || read.fileIssue) return
     writing.current = true
     const revision = readTicket.current
     setBusy(true); setError(''); setNotice('')
@@ -241,7 +353,6 @@ function McpConnectionsEditor({ client, theme, onChanged, onDirty, canProbe }: M
   const probeAllowed = canProbe === true && !!readyRead?.configDigest.trim() && !reading && !busy
     && !readyRead.permissionIssue && !readyRead.fileIssue
   return <section className="ln-mcp-connections" aria-label={t('MCP 连接管理')}>
-    <ExternalMcpSettingsCard client={client}/>
     <div className="ln-panel-title">
       <div>
         <h3>{t('MCP 连接')}</h3>
@@ -261,7 +372,7 @@ function McpConnectionsEditor({ client, theme, onChanged, onDirty, canProbe }: M
         <small>{t('LOOM 保管连接和密钥，保存后浏览器不再显示密钥原文')}</small>
       </div>
       <button type="button" className="ln-action" disabled={reading || busy} onClick={() => { setError(''); setNotice(''); void load() }}>{reading ? t('正在读取连接…') : t('重新读取')}</button>
-      {read?.status === 'ready' && read.connections.length > 0 && !creating &&
+      {canManage && read?.status === 'ready' && read.connections.length > 0 && !creating &&
         <button type="button" className="ln-action" disabled={busy || read.permissionIssue || Boolean(read.fileIssue)}
           onClick={() => { setCreating(true); setError(''); setNotice('') }}><Icon name="plus" size={14}/>{t('添加 MCP')}</button>}
     </div>
@@ -282,7 +393,7 @@ function McpConnectionsEditor({ client, theme, onChanged, onDirty, canProbe }: M
         {pairs.map((pair,index) => <div className="ln-native-key-value" key={index}><input value={pair.key} onChange={event => setPairs(current => current.map((row,i) => i === index ? { ...row,key:event.target.value } : row))} aria-label={t('连接字段 {0} 名称', index + 1)} placeholder={transport === 'http' ? t('例如：Authorization') : t('例如：SERVICE_TOKEN')} disabled={busy} autoComplete="off" spellCheck={false}/><input type="password" value={pair.value} onChange={event => setPairs(current => current.map((row,i) => i === index ? { ...row,value:event.target.value } : row))} aria-label={t('连接字段 {0} 值', index + 1)} disabled={busy} autoComplete="new-password"/><IconButton icon="close" label={t('移除连接字段 {0}', index + 1)} disabled={busy} onClick={() => setPairs(current => current.filter((_,i) => i !== index))}/></div>)}
         <p className="ln-native-help">{t('保存不会启动程序、启用连接或分配给助手。如需 OAuth 登录，请在服务客户端完成。')}</p>
         {(!name.trim() || !endpoint.trim()) && <small className="ln-native-help">{t('先填写连接名称和地址或命令。')}</small>}
-        <footer className="ln-form-actions"><button type="button" className="ln-action" disabled={busy} onClick={() => { if (draftDirty) setDiscardCreate(true); else { clearDraft(); setError('') } }}>{t('取消')}</button><button type="submit" className="ln-action is-primary" disabled={busy || reading || read.permissionIssue || Boolean(read.fileIssue) || !name.trim() || !endpoint.trim()}>{busy ? t('保存中…') : t('保存连接，暂不启用')}</button></footer>
+        <footer className="ln-form-actions"><button type="button" className="ln-action" disabled={busy} onClick={() => { if (draftDirty) setDiscardCreate(true); else { clearDraft(); setError('') } }}>{t('取消')}</button><button type="submit" className="ln-action is-primary" disabled={!canManage || busy || reading || read.permissionIssue || Boolean(read.fileIssue) || !name.trim() || !endpoint.trim()}>{busy ? t('保存中…') : t('保存连接，暂不启用')}</button></footer>
       </form>}
       {!creating && read.connections.length > 0 && <p className="ln-native-help">{t('这里只记录位置偏好，不会自动切换运行设备')}</p>}
       {!!read.connections.length && <label className="ln-cap-search ln-mcp-search">
@@ -291,33 +402,55 @@ function McpConnectionsEditor({ client, theme, onChanged, onDirty, canProbe }: M
         <input type="search" value={query} onChange={event => setQuery(event.target.value)} aria-label={t('搜索 MCP 连接')} placeholder={t('搜索 MCP 连接')}/>
       </label>}
       {!visibleRows.length && !!read.connections.length && <p role="status">{t('没有找到匹配的连接')} <button type="button" className="ln-text-action" onClick={() => setQuery('')}>{t('清除筛选')}</button></p>}
-      {visibleRows.map(connection => <article className="ln-native-resource" key={connection.serverId}
+      {visibleRows.map(connection => <article key={connection.serverId}
         data-testid="mcp-connection" data-location={connection.executionLocation} data-enabled={connection.enabled}
         data-catalog-id={connection.catalogId ?? undefined}>
-        <span className="ln-native-type"><Icon name="globe" size={18}/></span>
-        <div className="ln-native-resource-copy">
-          <strong>{connection.name}</strong>
-          <div className="ln-mcp-badges">
-            <span><Icon name={connection.executionLocation === 'host' ? 'globe' : 'computer'} size={13}/>{mcpLocationLabel(connection.executionLocation)}</span>
-            {connection.source === 'marketplace' && <span>{t('来自市场')}</span>}
+        <details className="ln-cap-detail" data-mcp-detail="">
+          <summary className="ln-native-resource">
+            <span className="ln-native-type"><Icon name={connection.transport === 'http' ? 'globe' : 'computer'} size={18}/></span>
+            <span className="ln-native-resource-copy">
+              <strong>{connection.name}</strong>
+              <small>{connection.transport === 'http' ? t('HTTP 服务') : t('命令行程序')} · {mcpLocationLabel(connection.executionLocation)} · {t('{0} 位助手', connection.assignedAgentIds.length)}</small>
+            </span>
+            <span>{connection.enabled ? t('已启用') : t('已停用')}</span>
+          </summary>
+          <div className="ln-native-resource-copy">
+            {connection.source === 'marketplace' && <small>{t('来自市场')} · </small>}
+            <small>{connection.authentication.credential === 'none' ? t('未设置密钥') : t('密钥由主机保管')}{connection.risk.level === 'high' ? t(' · 高风险') : ''}</small>
+            {connection.transport === 'http' && !!connection.serverId?.trim() && probeAllowed && <ProbeAddress key={read.configDigest} port={port}
+              serverId={connection.serverId} configDigest={read.configDigest} disabled={busy}
+              onReload={() => { void load() }}/>}
           </div>
-          <p>{connection.transport === 'http' ? t('HTTP 服务') : t('命令行程序')} · {connection.enabled ? t('已启用') : t('已停用')} · {t('{0} 位助手', connection.assignedAgentIds.length)}</p>
-          <small>{connection.authentication.credential === 'none' ? t('未设置密钥') : t('密钥由主机保管')}{connection.risk.level === 'high' ? t(' · 高风险') : ''}</small>
-          {connection.configurationIssues.map((issue,index) => <p className="ln-native-warning" key={index}>{issue.message}</p>)}
-          {connection.transport === 'http' && !!connection.serverId?.trim() && probeAllowed && <ProbeAddress key={read.configDigest} port={port}
-            serverId={connection.serverId} configDigest={read.configDigest} disabled={busy}
-            onReload={() => { void load() }}/>}
-        </div>
-        <div className="ln-mcp-row-actions">
-        {(['edit', 'delete'] as const).map(mode => <button key={mode} type="button" className="ln-action" disabled={busy || creating || reading || read.permissionIssue || Boolean(read.fileIssue)}
-          onClick={() => { setError(''); setNotice(''); setSavedAction({ mode, row: connection, client, digest: read.configDigest }) }}>{mode === 'edit' ? t('编辑') : t('删除')}</button>)}
-        <button type="button" className="ln-action" disabled={busy || reading || read.permissionIssue || Boolean(read.fileIssue)} onClick={() => { if (!connection.enabled && connection.risk.level === 'high') setRisk(connection); else void enable(connection) }}>{connection.enabled ? t('停用') : t('启用')}</button></div>
+          <div className="ln-mcp-row-actions">
+            {canManage && canAssign === true && read.permissionIssue === false && !read.fileIssue && !connection.configurationIssues.length &&
+              (connection.risk.level === 'standard' || connection.risk.level === 'high') && typeof connection.enabled === 'boolean' &&
+              !!read.configDigest.trim() && !!connection.serverId?.trim() &&
+              <button type="button" className="ln-action" data-mcp-assign="" disabled={busy || creating || reading}
+                onClick={event => { setError(''); setNotice(''); setMemberTarget({ row: connection, digest: read.configDigest, opener: event.currentTarget }) }}>
+                {t('分配助手')}</button>}
+            {canManage && (['edit', 'delete'] as const).map(mode => <button key={mode} type="button" className="ln-action" disabled={busy || creating || reading || read.permissionIssue || Boolean(read.fileIssue)}
+              onClick={() => { setError(''); setNotice(''); setSavedAction({ mode, row: connection, client, digest: read.configDigest }) }}>{mode === 'edit' ? t('编辑') : t('删除')}</button>)}
+            {canManage && <button type="button" className="ln-action" disabled={busy || reading || read.permissionIssue || Boolean(read.fileIssue)} onClick={() => { if (!connection.enabled && connection.risk.level === 'high') setRisk(connection); else void enable(connection) }}>{connection.enabled ? t('停用') : t('启用')}</button>}
+          </div>
+        </details>
+        {connection.configurationIssues.map((issue,index) => <p className="ln-native-warning" key={index}>{issue.message}</p>)}
       </article>)}
-      {!read.connections.length && !creating && <Empty className="ln-empty--inline"><EmptyHeader><EmptyMedia variant="icon"><Icon name="globe" size={18}/></EmptyMedia><EmptyTitle>{t('还没有 MCP 连接')}</EmptyTitle><EmptyDescription>{t('从市场安装，或填写服务地址或启动命令。新连接默认停用。')}</EmptyDescription></EmptyHeader><EmptyContent><button type="button" className="ln-action is-primary" disabled={busy || read.permissionIssue || Boolean(read.fileIssue)} onClick={() => { setCreating(true); setError(''); setNotice('') }}>{t('添加 MCP')}</button></EmptyContent></Empty>}
+      {!read.connections.length && !creating && <Empty className="ln-empty--inline"><EmptyHeader><EmptyMedia variant="icon"><Icon name="globe" size={18}/></EmptyMedia><EmptyTitle>{t('还没有 MCP 连接')}</EmptyTitle><EmptyDescription>{t('从市场安装，或填写服务地址或启动命令。新连接默认停用。')}</EmptyDescription></EmptyHeader>{canManage && <EmptyContent><button type="button" className="ln-action is-primary" disabled={busy || read.permissionIssue || Boolean(read.fileIssue)} onClick={() => { setCreating(true); setError(''); setNotice('') }}>{t('添加 MCP')}</button></EmptyContent>}</Empty>}
     </>}
     {discardCreate && <UnsavedNotice theme={theme} onKeep={() => setDiscardCreate(false)} onDiscard={() => { setDiscardCreate(false); clearDraft(); setError('') }}/>}
-    {savedAction?.client === client && <SavedConnectionDialog action={savedAction} theme={theme} onDirty={setEditDirty} onReload={async () => { await load() }}
+    {canManage && <details className="ln-cap-detail" data-mcp-detail="" data-mcp-inbound="">
+      <summary>{t('外部终端接入')}</summary>
+      <ExternalMcpSettingsCard client={client}/>
+    </details>}
+    {memberTarget && canManage && canAssign === true && memberTarget.digest === readyRead?.configDigest && <McpMemberDialog
+      target={memberTarget} port={port} client={client} theme={theme} onDirty={setEditDirty} onClose={() => setMemberTarget(null)}
+      onResult={(confirmed, message) => {
+        setMemberTarget(null)
+        if (confirmed) setNotice(message); else setError(message)
+        void load().then(active => { if (active && confirmed) onChanged() })
+      }}/>}
+    {savedAction?.client === client && <SavedConnectionDialog action={savedAction} canManage={canManage} theme={theme} onDirty={setEditDirty} onReload={async () => { await load() }}
       onClose={() => setSavedAction(null)} onSaved={message => { setSavedAction(null); setNotice(message); void load(); onChanged() }}/>}
-    <SurfaceDialog open={risk !== null} title={t('启用高风险连接？')} description={t('启用后仍需单独选择能使用它的助手')} theme={theme} onClose={() => { if (!busy) setRisk(null) }} className="ln-room-dialog"><div className="ln-room-content"><div className="ln-review-card"><h3>{risk?.name}{risk && ' · '}{risk && mcpLocationLabel(risk.executionLocation)}</h3><p>{risk?.transport === 'stdio' ? t('程序可能读取或修改所在设备上的文件') : t('使用时可能向外部服务发送数据，或修改其中的内容')}</p></div>{error && <FormMessage error>{error}</FormMessage>}<div className="ln-form-actions"><button type="button" className="ln-action" disabled={busy} onClick={() => setRisk(null)}>{t('取消')}</button><button type="button" className="ln-action is-primary" disabled={busy || !risk} onClick={() => { if (risk) void enable(risk,true) }}>{t('确认并启用')}</button></div></div></SurfaceDialog>
+    <SurfaceDialog open={canManage && risk !== null} title={t('启用高风险连接？')} description={t('启用后仍需单独选择能使用它的助手')} theme={theme} onClose={() => { if (!busy) setRisk(null) }} className="ln-room-dialog"><div className="ln-room-content"><div className="ln-review-card"><h3>{risk?.name}{risk && ' · '}{risk && mcpLocationLabel(risk.executionLocation)}</h3><p>{risk?.transport === 'stdio' ? t('程序可能读取或修改所在设备上的文件') : t('使用时可能向外部服务发送数据，或修改其中的内容')}</p></div>{error && <FormMessage error>{error}</FormMessage>}<div className="ln-form-actions"><button type="button" className="ln-action" disabled={busy} onClick={() => setRisk(null)}>{t('取消')}</button><button type="button" className="ln-action is-primary" disabled={busy || !risk} onClick={() => { if (risk) void enable(risk,true) }}>{t('确认并启用')}</button></div></div></SurfaceDialog>
   </section>
 }

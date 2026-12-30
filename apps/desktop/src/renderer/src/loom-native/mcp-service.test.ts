@@ -131,6 +131,15 @@ describe('readMcpConnections', () => {
     expect(read).toMatchObject({ connections: [{ executionLocation: 'host', source: 'marketplace', catalogId: 'mcp:demo' }] })
   })
 
+  it('never converts ambiguous server or assignment identities to an editable empty list', async () => {
+    for (const servers of [[server(), server()], [server({ assignedAgentIds: ['one', 'one'] })], [server({ assignedAgentIds: [''] })]]) {
+      const request = vi.fn().mockResolvedValue(config({ servers }))
+      const result = await readMcpConnections(rpc(request))
+      expect(result.status).toBe('error')
+      expect(request.mock.calls).toEqual([['mcp.config.get']])
+    }
+  })
+
   it('never asks Core to reveal plaintext credentials', async () => {
     const request = vi.fn().mockResolvedValue(config())
     await readMcpConnections(rpc(request))
@@ -291,6 +300,36 @@ describe('createMcpConnection', () => {
   it('does not turn an unknown result shape into success', async () => {
     const request = vi.fn().mockResolvedValue({ status: 'something_else' })
     await expect(createMcpConnection(rpc(request), stdioFields, DIGEST)).rejects.toBeInstanceOf(McpRequestError)
+  })
+})
+
+describe('MCP assignment receipts', () => {
+  it('submits the full set, accepts a reordered receipt and never forwards unrelated fields', async () => {
+    const request = vi.fn().mockResolvedValue({ status: 'ok', configDigest: NEXT_DIGEST,
+      config: config({ configDigest: NEXT_DIGEST, servers: [server({ enabled: true, assignedAgentIds: ['first', 'other'] })] }) })
+    const input = { serverId: 'server-synthetic', expectedConfigDigest: DIGEST, agentIds: ['other', 'first'], extra: 'unused' }
+    expect((await createMcpPort(rpc(request)).setMembers(input)).status).toBe('applied')
+    expect(request.mock.calls).toEqual([['mcp.servers.setMembers', {
+      serverId: 'server-synthetic', expectedConfigDigest: DIGEST, agentIds: ['other', 'first'], acknowledgeHighRisk: false
+    }]])
+  })
+
+  it('does not enable on removal, guess identities, or accept a different service or partial set', async () => {
+    const request = vi.fn().mockResolvedValue({ status: 'ok', configDigest: NEXT_DIGEST, config: config({ configDigest: NEXT_DIGEST }) })
+    const port = createMcpPort(rpc(request))
+    const action = (agentIds: string[]) => port.setMembers({ serverId: 'server-synthetic', expectedConfigDigest: DIGEST, agentIds, acknowledgeHighRisk: true })
+    await expect(action(['x', 'x'])).rejects.toThrow()
+    await expect(action(['  '])).rejects.toThrow()
+    expect(request).not.toHaveBeenCalled()
+    expect((await action([])).status).toBe('applied')
+    expect(request.mock.calls[0][1]).toMatchObject({ agentIds: [], acknowledgeHighRisk: false })
+    await expect(action(['x'])).rejects.toThrow()
+    request.mockResolvedValueOnce({ status: 'ok', configDigest: NEXT_DIGEST, config: config({ configDigest: NEXT_DIGEST,
+      servers: [server({ serverId: 'other', enabled: true, assignedAgentIds: ['x'] })] }) })
+    await expect(action(['x'])).rejects.toThrow()
+    request.mockResolvedValueOnce({ status: 'conflict', actualConfigDigest: NEXT_DIGEST })
+    expect((await action(['x'])).status).toBe('conflict')
+    expect(request).toHaveBeenCalledTimes(4)
   })
 })
 
@@ -504,9 +543,11 @@ describe('McpConnections pre-flight control', () => {
       Array.from(scope.querySelectorAll('button')).find(b => b.textContent === text)
     try {
       await act(async () => {
-        root.render(createElement(McpConnections, { client: rpc(request) as ThreadClient, theme: 'day', onChanged, canProbe: true }))
+        root.render(createElement(McpConnections, { client: rpc(request) as ThreadClient, theme: 'day', onChanged, canProbe: true, canManage: true }))
       })
       const [stdio, http] = host.querySelectorAll('article')
+      await act(async () => { http.querySelector('summary')!.click() })
+      expect(http.querySelector('details')?.open).toBe(true)
       expect(stdio.textContent).toContain('本机与设备')
       expect(http.textContent).toContain('云端主机')
       expect(button(stdio, '检测地址')).toBeUndefined()

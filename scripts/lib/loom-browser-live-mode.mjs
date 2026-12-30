@@ -264,7 +264,7 @@ export const UI = Object.freeze({
   relayOpen: '.ln-control .ln-action',
   relayApprove: '.ln-control .ln-form-actions .ln-action.is-primary',
   artifactRow: '.ln-run-panel .ln-run-artifact button.ln-run-file',
-  artifactDialog: '.ln-artifact-dialog'
+  artifactDialog: '.ln-artifact-reader'
 })
 
 export const TEXT = Object.freeze({

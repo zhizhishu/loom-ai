@@ -170,15 +170,19 @@
   .ln-market .ln-action, .ln-market .ln-choice, .ln-market .ln-market-card > .ln-action { min-height: 44px; }
 }
 .ln-mcp-connections > .ln-native-help { margin: 10px 0 8px; color: var(--ln-muted); font-size: 12px; line-height: 1.55; }
-.ln-mcp-connections .ln-mcp-search { min-height: 38px; margin: 0 0 12px; padding: 6px 12px; border-radius: 999px; background: var(--ln-soft-fill); }
+.ln-mcp-connections .ln-mcp-search { margin: 0 0 12px; padding: 0 12px; border-radius: 999px; background: var(--ln-soft-fill); }
 .ln-mcp-connections .ln-mcp-search:focus-within { box-shadow: none; outline: 2px solid var(--ln-focus); outline-offset: 2px; }
 .ln-mcp-probe { display:flex; align-items:center; flex-wrap:wrap; gap:8px; margin-top:8px; font-variant-numeric:tabular-nums }
-.ln-mcp-row-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.ln-mcp-row-actions{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end;margin:10px 0}
+.ln-mcp-connections [data-mcp-detail]{margin:0;font-size:13px}
+.ln-mcp-connections [data-mcp-detail]>summary{display:flex;padding:12px 0;min-height:48px;font-size:13px}
+.ln-mcp-connections [data-mcp-detail]>summary:before{order:1;margin-inline-end:4px}
+.ln-mcp-connections [data-mcp-direction]{padding:4px 0 16px;font-size:13px;line-height:1.65;overflow-wrap:anywhere}
+.ln-mcp-connections [data-mcp-detail] small{color:var(--ln-muted);overflow-wrap:anywhere;line-height:1.6}
+[data-mcp-members] .ln-room-person{margin-bottom:4px;min-height:44px;overflow-wrap:anywhere}
 @media (max-width: 520px) {
   .ln-mcp-connections :is(.ln-panel-title,.ln-form-actions){flex-wrap:wrap}
   .ln-mcp-connections :is(.ln-choice,.ln-action){min-height:44px}
-  .ln-mcp-connections .ln-native-resource { flex-wrap: wrap; }
-  .ln-mcp-row-actions { flex-basis: 100%; justify-content: flex-end; }
   .ln-mcp-connections .ln-native-key-value { flex-wrap: wrap; }
   .ln-mcp-connections .ln-native-key-value input { min-width: 0; max-width: 100%; }
   .ln-mcp-connections .ln-panel-title > div { flex: 1 1 100%; }
@@ -206,4 +210,5 @@
   font-size:12px;
 }
 .ln-mcp-connections .ln-native-resource-copy{overflow-wrap:anywhere}
+.ln-mcp-connections .ln-mcp-search input{font-size:16px;min-height:44px;min-width:0}
 }
