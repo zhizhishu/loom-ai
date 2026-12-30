@@ -47,6 +47,27 @@ const REDACTED_DATA = '[已移除内嵌数据]'
 const OMITTED_IMAGE_URL = '[已省略图片链接]'
 const REMOVED_URL = '[已移除链接]'
 const OMITTED_IMAGE = '[图片已省略]'
+const CREDENTIAL_PATTERNS: readonly RegExp[] = [
+  /\b(?:sk|rk|pk)-[A-Za-z0-9_-]{8,}\b/,
+  /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{10,}\b/,
+  /\bgithub_pat_[A-Za-z0-9_]{10,}\b/,
+  /\bxox[baprs]-[A-Za-z0-9-]{8,}\b/,
+  /\bAKIA[0-9A-Z]{12,}\b/,
+  /\bAIza[0-9A-Za-z_-]{20,}\b/,
+  /\bBearer\s+[A-Za-z0-9._~+/-]+=*/i,
+  /\b(?:api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|token|secret|password|passwd|pwd|authorization|cookie)\b\s*[:=：]\s*(?!\[已移除)\S+/i,
+  /(?:密码|密钥|令牌)\s*[:=：]\s*(?!\[已移除)\S+/u,
+  /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
+  /\bhttps?:\/\/[^\s/@]+:[^\s/@]*@/i,
+  /\bhttps?:\/\/[^\s]*[?&](?:token|access_token|refresh_token|api_key|apikey|key|secret|password|passwd|pwd|auth|authorization|sig|signature)=/i,
+  /[A-Za-z0-9+/]{120,}={0,2}/
+]
+
+/** Conservative detector: uncertain credential material is excluded, never carried or executed. */
+export function hasSuspectedCredential(value: unknown): boolean {
+  if (typeof value !== 'string' || !value) return false
+  return CREDENTIAL_PATTERNS.some(pattern => pattern.test(value))
+}
 
 export type TeachStepKind = 'note' | 'group' | 'arrow' | 'custom'
 
@@ -176,7 +197,7 @@ export function sanitizeTeachText(value: unknown, maxLength = CANVAS_TEACHING_MA
   text = text.replace(/\bBearer\s+[A-Za-z0-9._~+/-]+=*/gi, `Bearer ${REDACTED_SECRET}`)
   text = text.replace(
     /\b(?:api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|token|secret|password|passwd|pwd|authorization|cookie)\b\s*[:=：]\s*[^\s,;，；]+/gi,
-    `$1: ${REDACTED_SECRET}`
+    REDACTED_SECRET
   )
   text = text.replace(/(?:密码|密钥|令牌)\s*[:=：]\s*[^\s,;，；]+/gu, REDACTED_SECRET)
   // Long opaque base64-like runs are never exported as prose.
@@ -517,6 +538,127 @@ export function teachTrialStepViews(draft: TeachDraft, trial: TeachTrial | null 
         : ''
     }
   })
+}
+
+// ─── Feedback-driven revision (explicit preview + adopt, never auto-executed) ───
+
+export type TeachRevisionBlockReason = 'empty' | 'stale' | 'board' | 'credential' | 'unchanged'
+
+export interface TeachRevisionSuggestion {
+  boardId: string
+  draftKey: string
+  stepId: string
+  /** Sanitized feedback that produced this suggestion. */
+  note: string
+  originalTitle: string
+  originalDetail: string
+  /** The only editable/exportable part; always bounded and sanitized. */
+  proposedDetail: string
+}
+
+export interface TeachRevisionAdoption {
+  history: TeachHistory
+  adopted: boolean
+  reason?: TeachRevisionBlockReason
+}
+
+function revisionProposedDetail(originalDetail: string, note: string): string {
+  const addition = note.trim()
+  if (!originalDetail) return truncateText(addition, CANVAS_TEACHING_MAX_STEP_DETAIL)
+  // Never truncate existing instructions to make room for new feedback.
+  const room = CANVAS_TEACHING_MAX_STEP_DETAIL - Array.from(originalDetail).length - 1
+  return room >= Array.from(addition).length ? `${originalDetail}\n${addition}` : originalDetail
+}
+
+/**
+ * Derive bounded suggestions only from user-selected steps that currently failed
+ * with usable feedback on this exact draft and board. Empty, stale, foreign-board
+ * and credential-suspecting feedback is skipped; nothing is changed or executed.
+ */
+export function buildTeachRevisionSuggestions(
+  draft: TeachDraft,
+  trial: TeachTrial | null | undefined,
+  selectedStepIds: readonly string[]
+): TeachRevisionSuggestion[] {
+  if (!isTeachTrialCurrent(draft, trial)) return []
+  const draftKey = trial.draftKey
+  const selected = new Set(selectedStepIds)
+  const suggestions: TeachRevisionSuggestion[] = []
+  for (const step of draft.steps) {
+    if (!selected.has(step.id)) continue
+    const record = trial.records[step.id]
+    if (!record || record.status !== 'failed') continue
+    if (hasSuspectedCredential(record.note)) continue
+    const note = sanitizeTeachText(record.note, CANVAS_TEACHING_MAX_FAILURE_NOTE)
+    if (!note || hasSuspectedCredential(note)) continue
+    const originalDetail = sanitizeTeachText(step.detail, CANVAS_TEACHING_MAX_STEP_DETAIL)
+    const proposedDetail = revisionProposedDetail(originalDetail, note)
+    if (!proposedDetail || hasSuspectedCredential(proposedDetail)) continue
+    suggestions.push({
+      boardId: draft.boardId,
+      draftKey,
+      stepId: step.id,
+      note,
+      originalTitle: singleLine(sanitizeTeachText(step.title, CANVAS_TEACHING_MAX_STEP_TITLE)) || '步骤',
+      originalDetail,
+      proposedDetail
+    })
+  }
+  return suggestions
+}
+
+/** Editable text stays bounded; sanitization and credential blocking happen on preview and adoption. */
+export function updateTeachRevisionDetail(suggestion: TeachRevisionSuggestion, value: string): TeachRevisionSuggestion {
+  if (typeof value !== 'string') return suggestion
+  const proposedDetail = Array.from(value).slice(0, CANVAS_TEACHING_MAX_STEP_DETAIL).join('')
+  if (proposedDetail === suggestion.proposedDetail) return suggestion
+  return { ...suggestion, proposedDetail }
+}
+
+/**
+ * Adopt all previewed suggestions in one undoable history entry. Any empty,
+ * stale, cross-board or credential-suspect entry rejects the whole batch, so
+ * original trial passes can never survive the edit.
+ */
+export function adoptTeachRevision(
+  history: TeachHistory,
+  trial: TeachTrial | null | undefined,
+  suggestions: readonly TeachRevisionSuggestion[]
+): TeachRevisionAdoption {
+  const draft = history.present
+  if (suggestions.length === 0) return { history, adopted: false, reason: 'empty' }
+  if (!isTeachTrialCurrent(draft, trial)) return { history, adopted: false, reason: 'stale' }
+  const draftKey = trial.draftKey
+  const replacements = new Map<string, string>()
+  for (const suggestion of suggestions) {
+    if (suggestion.boardId !== draft.boardId) return { history, adopted: false, reason: 'board' }
+    if (suggestion.draftKey !== draftKey) return { history, adopted: false, reason: 'stale' }
+    if (replacements.has(suggestion.stepId)) return { history, adopted: false, reason: 'stale' }
+    const step = draft.steps.find(item => item.id === suggestion.stepId)
+    if (!step) return { history, adopted: false, reason: 'stale' }
+    const record = trial.records[step.id]
+    if (!record || record.status !== 'failed') return { history, adopted: false, reason: 'stale' }
+    if (hasSuspectedCredential(record.note) || hasSuspectedCredential(suggestion.note)) {
+      return { history, adopted: false, reason: 'credential' }
+    }
+    const currentNote = sanitizeTeachText(record.note, CANVAS_TEACHING_MAX_FAILURE_NOTE)
+    if (!currentNote) return { history, adopted: false, reason: 'empty' }
+    if (suggestion.note !== currentNote) return { history, adopted: false, reason: 'stale' }
+    if (hasSuspectedCredential(suggestion.proposedDetail)) return { history, adopted: false, reason: 'credential' }
+    const proposedDetail = sanitizeTeachText(suggestion.proposedDetail, CANVAS_TEACHING_MAX_STEP_DETAIL)
+    if (!proposedDetail) return { history, adopted: false, reason: 'empty' }
+    if (proposedDetail === step.detail) return { history, adopted: false, reason: 'unchanged' }
+    replacements.set(step.id, proposedDetail)
+  }
+  const next = editTeachHistory(history, current => ({
+    ...current,
+    steps: current.steps.map(step => {
+      const detail = replacements.get(step.id)
+      return detail === undefined ? step : { ...step, detail }
+    })
+  }))
+  if (next === history) return { history, adopted: false, reason: 'unchanged' }
+  return { history: next, adopted: true }
 }
 
 // ─── Preview and export ───

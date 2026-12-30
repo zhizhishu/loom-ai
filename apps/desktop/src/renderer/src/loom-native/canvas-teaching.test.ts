@@ -10,6 +10,10 @@ import {
 import {
   addCustomTeachStep,
   addTeachCandidate,
+  adoptTeachRevision,
+  buildTeachRevisionSuggestions,
+  hasSuspectedCredential,
+  updateTeachRevisionDetail,
   appendTeachNarration,
   canvasTeachCandidates,
   canvasTeachImageCount,
@@ -328,5 +332,91 @@ describe('canvas teaching manual trial run', () => {
     const otherBoardDraft = { ...history.present, boardId: 'other-board' }
     expect(isTeachTrialCurrent(otherBoardDraft, trial)).toBe(false)
     expect(teachTrialStepViews(otherBoardDraft, trial).map(view => view.status)).toEqual(['pending', 'pending'])
+  })
+})
+
+describe('canvas teaching feedback-driven revision', () => {
+  function fixture() {
+    const { board, first, second } = (() => {
+      const a = createNoteCard({ x: 0, y: 0, title: '第一步', text: '原始说明' })
+      const b = createNoteCard({ x: 200, y: 0, title: '第二步', text: '第二步说明' })
+      return { board: { ...createBoard('板'), cards: [a, b], arrows: [] } as CanvasBoard, first: a, second: b }
+    })()
+    const candidates = canvasTeachCandidates(board)
+    let history = startTeachHistory(createTeachDraft({ boardId: board.id, candidates, selectedIds: [`card:${first.id}`, `card:${second.id}`] }))
+    const [stepA, stepB] = history.present.steps
+    let trial = recordTeachTrialStep(history.present, null, stepA.id, 'passed')
+    const failed = recordTeachTrialStep(history.present, trial, stepB.id, 'failed', '按钮没有反应，需先确认开关已打开')
+    if (!failed) throw new Error('trial fixture missing')
+    trial = failed
+    return { board, history, trial, stepA, stepB, first }
+  }
+
+  it('derives suggestions only from selected failed steps with feedback and sanitizes editable detail', () => {
+    const { history, trial, stepA, stepB } = fixture()
+    expect(buildTeachRevisionSuggestions(history.present, trial, [stepA.id])).toEqual([])
+    const [suggestion] = buildTeachRevisionSuggestions(history.present, trial, [stepA.id, stepB.id])
+    if (!suggestion) throw new Error('expected suggestion')
+    expect(suggestion.stepId).toBe(stepB.id)
+    expect(suggestion.proposedDetail).toContain('第二步说明')
+    expect(suggestion.proposedDetail).toContain('按钮没有反应')
+    const edited = updateTeachRevisionDetail(suggestion, 'x'.repeat(1200))
+    expect(edited.proposedDetail).toHaveLength(1000)
+    expect(updateTeachRevisionDetail(suggestion, 'password: example').proposedDetail).toBe('password: example')
+    expect(adoptTeachRevision(history, trial, [updateTeachRevisionDetail(suggestion, 'password: example')])).toMatchObject({ adopted: false, reason: 'credential' })
+  })
+
+  it('excludes empty, stale, cross-board and credential-suspecting feedback', () => {
+    const { board, history, trial, stepB } = fixture()
+    const current = history.present
+    const emptyTrial = recordTeachTrialStep(current, trial, stepB.id, 'failed', '   ')
+    expect(buildTeachRevisionSuggestions(current, emptyTrial, [stepB.id])).toEqual([])
+    const secretTrial = recordTeachTrialStep(current, trial, stepB.id, 'failed', 'password: example')
+    expect(hasSuspectedCredential('password: example')).toBe(true)
+    expect(hasSuspectedCredential('sk-' + 'example'.repeat(2))).toBe(true)
+    expect(hasSuspectedCredential('https://x.test/a?token=q')).toBe(true)
+    expect(hasSuspectedCredential('按钮没有反应')).toBe(false)
+    expect(buildTeachRevisionSuggestions(current, secretTrial, [stepB.id])).toEqual([])
+    const [good] = buildTeachRevisionSuggestions(current, trial, [stepB.id])
+    if (!good) throw new Error('expected suggestion')
+    expect(adoptTeachRevision(history, trial, [{ ...good, boardId: 'other-board' }])).toMatchObject({ adopted: false, reason: 'board' })
+    expect(adoptTeachRevision(history, trial, [{ ...good, draftKey: 'stale-key' }])).toMatchObject({ adopted: false, reason: 'stale' })
+    expect(adoptTeachRevision(history, trial, [{ ...good, proposedDetail: 'password: example' }])).toMatchObject({ adopted: false, reason: 'credential' })
+    expect(adoptTeachRevision(history, trial, [{ ...good, proposedDetail: '   ' }])).toMatchObject({ adopted: false, reason: 'empty' })
+    expect(adoptTeachRevision(history, null, [good])).toMatchObject({ adopted: false, reason: 'stale' })
+    expect(adoptTeachRevision({ ...history, present: { ...current, boardId: 'other-board' } }, trial, [good]).adopted).toBe(false)
+    const revised = adoptTeachRevision(history, trial, [good])
+    expect(revised.adopted).toBe(true)
+    expect(buildTeachRevisionSuggestions(revised.history.present, trial, [stepB.id])).toEqual([])
+    expect(adoptTeachRevision(revised.history, trial, [good])).toMatchObject({ adopted: false, reason: 'stale' })
+    expect(board.id).toBe(current.boardId)
+  })
+
+  it('keeps a full step intact and rejects feedback that changed after preview', () => {
+    const { history, stepB } = fixture()
+    const full = updateTeachStep(history, stepB.id, { detail: '保留'.repeat(500) })
+    const trial = recordTeachTrialStep(full.present, null, stepB.id, 'failed', '先检查开关')
+    const [revision] = buildTeachRevisionSuggestions(full.present, trial, [stepB.id])
+    expect(revision.proposedDetail).toBe(full.present.steps[1].detail)
+    expect(adoptTeachRevision(full, trial, [revision])).toMatchObject({ adopted: false, reason: 'unchanged' })
+    const changed = setTeachTrialFailureNote(full.present, trial, stepB.id, '不同的说明')
+    expect(adoptTeachRevision(full, changed, [revision])).toMatchObject({ adopted: false, reason: 'stale' })
+  })
+
+  it('adopts only on explicit call, is undoable/redoable, and invalidates the old passing trial', () => {
+    const { history, trial, stepA, stepB } = fixture()
+    const [suggestion] = buildTeachRevisionSuggestions(history.present, trial, [stepB.id])
+    if (!suggestion) throw new Error('expected suggestion')
+    expect(history.present.steps[1].detail).toBe('第二步说明')
+    const outcome = adoptTeachRevision(history, trial, [{ ...suggestion, proposedDetail: '按钮没有反应，需先确认开关已打开' }])
+    expect(outcome.adopted).toBe(true)
+    expect(outcome.history.present.steps[1].detail).not.toBe('第二步说明')
+    expect(outcome.history.present.steps[0].detail).toBe(history.present.steps[0].detail)
+    expect(isTeachTrialCurrent(outcome.history.present, trial)).toBe(false)
+    expect(teachTrialStepViews(outcome.history.present, trial).map(view => view.status)).toEqual(['pending', 'pending'])
+    expect(buildTeachRevisionSuggestions(outcome.history.present, trial, [stepA.id, stepB.id])).toEqual([])
+    const undone = undoTeachHistory(outcome.history)
+    expect(undone.present).toEqual(history.present)
+    expect(redoTeachHistory(undone).present).toEqual(outcome.history.present)
   })
 })

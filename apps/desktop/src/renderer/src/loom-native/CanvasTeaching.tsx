@@ -12,10 +12,13 @@ import {
   CANVAS_TEACHING_SKILL_FILE,
   addCustomTeachStep,
   addTeachCandidate,
+  adoptTeachRevision,
   appendTeachNarration,
+  buildTeachRevisionSuggestions,
   canvasTeachCandidates,
   canvasTeachImageCount,
   createTeachDraft,
+  hasSuspectedCredential,
   isTeachTrialCurrent,
   moveTeachStep,
   redoTeachHistory,
@@ -33,8 +36,11 @@ import {
   teachTrialStepViews,
   undoTeachHistory,
   updateTeachStep,
+  updateTeachRevisionDetail,
   type TeachCandidate,
   type TeachHistory,
+  type TeachRevisionBlockReason,
+  type TeachRevisionSuggestion,
   type TeachTrial
 } from './canvas-teaching'
 
@@ -93,6 +99,9 @@ export function CanvasTeaching({ open, theme, board, initialSelectedIds, onClose
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [exportStatus, setExportStatus] = useState<'requested' | 'failed' | null>(null)
   const [trial, setTrial] = useState<TeachTrial | null>(null)
+  const [revisionSelected, setRevisionSelected] = useState<string[]>([])
+  const [revisionList, setRevisionList] = useState<TeachRevisionSuggestion[] | null>(null)
+  const [revisionError, setRevisionError] = useState<TeachRevisionBlockReason | null>(null)
   const boardIdRef = useRef(board.id)
 
   useEffect(() => {
@@ -103,6 +112,9 @@ export function CanvasTeaching({ open, theme, board, initialSelectedIds, onClose
     setConfirmOpen(false)
     setExportStatus(null)
     setTrial(null)
+    setRevisionSelected([])
+    setRevisionList(null)
+    setRevisionError(null)
   }, [board.id, initialDraft])
 
   const activeHistory = history.present.boardId === board.id ? history : startTeachHistory(initialDraft)
@@ -110,9 +122,14 @@ export function CanvasTeaching({ open, theme, board, initialSelectedIds, onClose
     setHistory(previous => mutate(previous.present.boardId === board.id ? previous : startTeachHistory(initialDraft)))
   }
   const draft = activeHistory.present
-  // Any draft edit (including step changes) invalidates manual trial confirmations.
+  // Any draft edit (including step changes) invalidates manual trial confirmations
+  // and pending revision suggestions.
   useEffect(() => {
     setTrial(null)
+    setRevisionSelected([])
+    setRevisionList(null)
+    setRevisionError(null)
+    setExportStatus(null)
   }, [draft])
   const trialCurrent = isTeachTrialCurrent(draft, trial)
   const trialViews = useMemo(() => teachTrialStepViews(draft, trial), [draft, trial])
@@ -125,6 +142,49 @@ export function CanvasTeaching({ open, theme, board, initialSelectedIds, onClose
     apply(current => current.present.steps.some(step => step.sourceId === candidate.id)
       ? removeTeachCandidate(current, candidate.id)
       : addTeachCandidate(current, candidate))
+  }
+
+  const failedSteps = trialViews.filter(view => view.status === 'failed')
+  // Changing a trial record invalidates its proposal, not the user's other selections.
+  useEffect(() => {
+    setRevisionList(null)
+    setRevisionError(null)
+    setRevisionSelected(current => current.every(id => trial?.records[id]?.status === 'failed')
+      ? current : current.filter(id => trial?.records[id]?.status === 'failed'))
+  }, [trial])
+  const ordinalOf = (stepId: string): number => draft.steps.findIndex(step => step.id === stepId) + 1
+
+  const toggleRevisionStep = (stepId: string): void => {
+    setRevisionError(null)
+    setRevisionList(null)
+    setRevisionSelected(current => current.includes(stepId) ? current.filter(id => id !== stepId) : [...current, stepId])
+  }
+
+  const previewRevision = (): void => {
+    setRevisionError(null)
+    const selected = revisionSelected.filter(id => trial?.records[id]?.status === 'failed')
+    if (selected.some(id => hasSuspectedCredential(trial?.records[id]?.note))) {
+      setRevisionList(null); setRevisionError('credential'); return
+    }
+    const suggestions = buildTeachRevisionSuggestions(draft, trial, selected)
+    if (!suggestions.length || suggestions.length !== selected.length) {
+      setRevisionList(null); setRevisionError(trialCurrent ? 'empty' : 'stale'); return
+    }
+    setRevisionList(suggestions)
+  }
+
+  const adoptRevision = (): void => {
+    if (!revisionList) return
+    const outcome = adoptTeachRevision(activeHistory, trial, revisionList)
+    if (!outcome.adopted) {
+      setRevisionError(outcome.reason ?? 'stale')
+      return
+    }
+    apply(current => current === activeHistory ? outcome.history : current)
+    setRevisionSelected([])
+    setRevisionList(null)
+    setRevisionError(null)
+    setExportStatus(null)
   }
 
   const confirmExport = (): void => {
@@ -339,12 +399,89 @@ export function CanvasTeaching({ open, theme, board, initialSelectedIds, onClose
                   maxLength={600}
                   rows={2}
                   placeholder={uiAttribute('记录你看到的实际失败情况…')}
-                  onChange={event => setTrial(previous => setTeachTrialFailureNote(draft, previous, step.id, event.target.value))}
+                  onChange={event => {
+                    const value = event.currentTarget.value
+                    setTrial(previous => setTeachTrialFailureNote(draft, previous, step.id, value))
+                  }}
                 />
               </label>}
             </fieldset>
           })}
           {trial && !trialCurrent && <p className="ln-canvas-ai-hint" role="alert">{t('试跑记录已失效：请重新逐步核对。')}</p>}
+        </fieldset>
+
+        <fieldset className="ln-canvas-ai-section" data-testid="canvas-teach-revision">
+          <legend>{t('根据试跑修订（仅建议）')}</legend>
+          <p className="ln-canvas-ai-hint" role="note">{t('选择失败的步骤，把试跑说明加入修订草稿。确认采纳前不会自动改稿或执行。')}</p>
+          {failedSteps.length === 0
+            ? <p className="ln-canvas-ai-hint">{t('标记步骤失败并填写说明后，可在这里预览修订。')}</p>
+            : <div className="ln-canvas-ai-reference-actions" role="group" aria-label={uiAttribute('选择要修订的失败步骤')}>
+              {failedSteps.map(view => {
+                const step = draft.steps.find(item => item.id === view.stepId)
+                if (!step) return null
+                const pressed = revisionSelected.includes(view.stepId)
+                return <button
+                  key={view.stepId}
+                  type="button"
+                  className="ln-canvas-quiet"
+                  aria-pressed={pressed}
+                  data-teach-revision-step={view.stepId}
+                  onClick={() => toggleRevisionStep(view.stepId)}
+                >{t('第 {0} 步：{1}', ordinalOf(view.stepId), step.title || t('步骤'))}</button>
+              })}
+            </div>}
+          {revisionList && revisionList.length > 0 && <div data-testid="canvas-teach-revision-preview">
+            <p className="ln-canvas-ai-hint" role="status" aria-live="polite">{t('以下为待采纳建议，尚未修改草稿。')}</p>
+            {revisionList.map(suggestion => {
+              const ordinal = ordinalOf(suggestion.stepId)
+              return <fieldset key={suggestion.stepId} className="ln-canvas-ai-section" data-teach-revision-proposal={suggestion.stepId}>
+                <legend>{t('第 {0} 步建议', ordinal)}</legend>
+                <p className="ln-canvas-ai-hint"><strong>{suggestion.originalTitle}</strong></p>
+                <p className="ln-canvas-ai-hint">{t('原说明：{0}', suggestion.originalDetail || t('（空）'))}</p>
+                {suggestion.proposedDetail === suggestion.originalDetail && <p className="ln-canvas-ai-hint" role="status">
+                  {t('原说明已接近长度上限，未自动追加。请手动合并以下反馈：{0}', suggestion.note)}
+                </p>}
+                <label className="ln-canvas-field">
+                  <span>{t('建议说明（可编辑）')}</span>
+                  <textarea
+                    aria-label={t('第 {0} 步修订建议说明', ordinal)}
+                    value={suggestion.proposedDetail}
+                    maxLength={CANVAS_TEACHING_MAX_STEP_DETAIL}
+                    rows={3}
+                    onChange={event => {
+                      const value = event.currentTarget.value
+                      setRevisionError(null)
+                      setRevisionList(current => current?.map(item => item.stepId === suggestion.stepId
+                        ? updateTeachRevisionDetail(item, value) : item) ?? null)
+                    }}
+                  />
+                </label>
+              </fieldset>
+            })}
+          </div>}
+          {revisionError && <p className="ln-canvas-ai-hint" role="alert">{
+            revisionError === 'credential' ? t('失败说明疑似包含凭据，已阻止带入建议；请移除后重试。')
+              : revisionError === 'stale' ? t('试跑记录或建议已过时，请重新核对后再提炼。')
+              : revisionError === 'board' ? t('建议与当前画板不一致，已阻止改稿。')
+              : revisionError === 'unchanged' ? t('建议未改变当前步骤，未修改草稿。')
+              : t('没有可用的失败说明或未选择失败步骤，未修改草稿。')
+          }</p>}
+          <div className="ln-canvas-form-actions">
+            <button
+              type="button"
+              className="ln-canvas-quiet"
+              disabled={!trialCurrent || revisionSelected.length === 0}
+              aria-label={uiAttribute('预览试跑修订建议')}
+              onClick={previewRevision}
+            >{t('预览修订建议')}</button>
+            <button
+              type="button"
+              className="ln-canvas-primary"
+              disabled={!revisionList || revisionList.length === 0}
+              aria-label={uiAttribute('采纳修订建议')}
+              onClick={adoptRevision}
+            >{t('采纳修订')}</button>
+          </div>
         </fieldset>
 
         {exportStatus === 'failed' && <p className="ln-canvas-ai-hint" role="alert">{t('导出失败，请重试')}</p>}

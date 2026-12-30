@@ -289,8 +289,9 @@ export function InfiniteCanvasWorkspace({ environment, theme }: InfiniteCanvasWo
   const [renameDraft, setRenameDraft] = useState('')
   const [deleteBoardOpen, setDeleteBoardOpen] = useState(false)
   const [aiOpen, setAiOpen] = useState(false)
-  const [teachingOpen, setTeachingOpen] = useState(false)
-  const [teachingSelection, setTeachingSelection] = useState<string[]>([])
+  const [teaching, setTeaching] = useState<{ client: BusinessEnvironment['client']; ids: string[] } | null>(null)
+  const teachingOpen = !!teaching && teaching.client === environment.client
+  useEffect(() => { if (teaching && !teachingOpen) setTeaching(null) }, [teaching, teachingOpen])
   const [referenceCard, setReferenceCard] = useState<CanvasImageCard | null>(null)
   const [previewCard, setPreviewCard] = useState<CanvasImageCard | null>(null)
   const [editingLayout, setEditingLayout] = useState<{ boardId: string; id: string } | null>(null)
@@ -573,7 +574,7 @@ export function InfiniteCanvasWorkspace({ environment, theme }: InfiniteCanvasWo
     setSelectedCardId(null)
     setSelectedArrowId(null)
     setRenameOpen(false)
-    setTeachingOpen(false)
+    setTeaching(null)
     scheduleSave()
   }, [paintViewport, scheduleSave])
 
@@ -590,7 +591,7 @@ export function InfiniteCanvasWorkspace({ environment, theme }: InfiniteCanvasWo
     paintViewport()
     setSelectedCardId(null)
     setSelectedArrowId(null)
-    setTeachingOpen(false)
+    setTeaching(null)
     scheduleSave()
   }, [paintViewport, scheduleSave])
 
@@ -619,7 +620,7 @@ export function InfiniteCanvasWorkspace({ environment, theme }: InfiniteCanvasWo
     viewportRef.current = sanitizeViewport(nextBoard.viewport)
     paintViewport()
     setDeleteBoardOpen(false)
-    setTeachingOpen(false)
+    setTeaching(null)
     setSelectedCardId(null)
     setSelectedArrowId(null)
     scheduleSave()
@@ -1253,7 +1254,7 @@ export function InfiniteCanvasWorkspace({ environment, theme }: InfiniteCanvasWo
         paintViewport()
         setSelectedCardId(null)
         setSelectedArrowId(null)
-        setTeachingOpen(false)
+        setTeaching(null)
         setNotice({
           tone: merged.added < imported.boards.length ? 'error' : 'info',
           text: merged.added < imported.boards.length
@@ -1273,9 +1274,8 @@ export function InfiniteCanvasWorkspace({ environment, theme }: InfiniteCanvasWo
     const ids: string[] = []
     if (selectedCardId) ids.push(`card:${selectedCardId}`)
     if (selectedArrowId) ids.push(`arrow:${selectedArrowId}`)
-    setTeachingSelection(ids)
-    setTeachingOpen(true)
-  }, [selectedArrowId, selectedCardId])
+    setTeaching({ client: environment.client, ids })
+  }, [environment.client, selectedArrowId, selectedCardId])
 
   const selectedArrow = board.arrows.find(arrow => arrow.id === selectedArrowId) ?? null
   const cardById = useMemo(() => new Map(board.cards.map(card => [card.id, card])), [board.cards])
@@ -1581,8 +1581,8 @@ export function InfiniteCanvasWorkspace({ environment, theme }: InfiniteCanvasWo
             open
             theme={theme}
             board={board}
-            initialSelectedIds={teachingSelection}
-            onClose={() => setTeachingOpen(false)}
+            initialSelectedIds={teaching.ids}
+            onClose={() => setTeaching(null)}
           />
         </Suspense>
       )}

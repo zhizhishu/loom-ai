@@ -422,6 +422,51 @@ describe('CanvasTeaching', () => {
     expect(markdown).not.toContain('打开设置')
   })
 
+  it('previews feedback revision without editing, adopts only on confirmation, and undoes back while invalidating the old trial', async () => {
+    const { board, a, b } = makeBoard()
+    const fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+    await mountTeaching(board, [`card:${a.id}`, `card:${b.id}`])
+    const revision = (): HTMLElement => teachingDialog().querySelector<HTMLElement>('[data-testid="canvas-teach-revision"]')!
+    expect(revision().textContent).toContain('不会自动改稿或执行')
+    expect(buttonByLabel('预览试跑修订建议', teachingDialog()).disabled).toBe(true)
+
+    await click(buttonByLabel('第 1 步标记通过', teachingDialog()))
+    await click(buttonByLabel('第 2 步标记失败', teachingDialog()))
+    await typeInto(teachingDialog().querySelector<HTMLTextAreaElement>('textarea[aria-label="第 2 步失败说明"]')!, '按钮没反应 password: ' + 'example')
+    await click(revision().querySelector('[data-teach-revision-step]'))
+    await click(buttonByLabel('预览试跑修订建议', teachingDialog()))
+    expect(revision().querySelector('[data-testid="canvas-teach-revision-preview"]')).toBeNull()
+    expect(revision().textContent).toContain('疑似包含凭据')
+    expect(teachingDialog().textContent).toContain('已确认 2 / 2 步')
+
+    await typeInto(teachingDialog().querySelector<HTMLTextAreaElement>('textarea[aria-label="第 2 步失败说明"]')!, '按钮没反应，先确认开关已打开')
+    expect(revision().querySelector<HTMLButtonElement>('[data-teach-revision-step]')?.getAttribute('aria-pressed')).toBe('true')
+    await click(buttonByLabel('预览试跑修订建议', teachingDialog()))
+    expect(revision().querySelector('[data-testid="canvas-teach-revision-preview"]')).not.toBeNull()
+    const stepDetails = (): string[] => Array.from(teachingDialog().querySelectorAll<HTMLTextAreaElement>('[data-teach-step] textarea')).map(el => el.value)
+    expect(stepDetails()[1]).toBe('同名第二步')
+    expect(teachingDialog().textContent).toContain('尚未修改草稿')
+    expect(teachingDialog().textContent).toContain('已确认 2 / 2 步')
+
+    const proposal = revision().querySelector<HTMLTextAreaElement>('textarea[aria-label="第 2 步修订建议说明"]')!
+    expect(proposal.value).toContain('按钮没反应')
+    await typeInto(proposal, '同名第二步\n先确认开关已打开，再点击按钮。')
+    await click(buttonByLabel('采纳修订建议', teachingDialog()))
+    expect(stepDetails()[1]).toContain('先确认开关已打开')
+    expect(stepDetails()[0]).toBe('先打开设置 https://example.com/a 密钥 [已移除敏感信息]')
+    expect(teachingDialog().textContent).toContain('已确认 0 / 2 步')
+    expect(teachingDialog().querySelector('[data-trial-status="passed"]')).toBeNull()
+    expect(revision().querySelector('[data-testid="canvas-teach-revision-preview"]')).toBeNull()
+
+    await click(buttonByLabel('撤销编辑', teachingDialog()))
+    expect(stepDetails()[1]).toBe('同名第二步')
+    expect(teachingDialog().textContent).toContain('已确认 0 / 2 步')
+    await click(buttonByLabel('重做编辑', teachingDialog()))
+    expect(stepDetails()[1]).toContain('先确认开关已打开')
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
   it('opens from the canvas dock and isolates the draft when switching boards', async () => {
     const client = { calls: [] as unknown[], request: async () => { throw new Error('unused') } }
     const environment = { client } as unknown as Pick<BusinessEnvironment, 'client'>
@@ -439,6 +484,18 @@ describe('CanvasTeaching', () => {
     const firstCandidate = document.querySelector<HTMLButtonElement>('[data-teach-candidate]')
     expect(firstCandidate).not.toBeNull()
     await click(firstCandidate)
+    expect(document.querySelectorAll('[data-teach-step]')).toHaveLength(1)
+
+    // A connection change must not expose a draft to a different signed-in session.
+    const other = { client: { request: vi.fn() } } as unknown as Pick<BusinessEnvironment, 'client'>
+    await act(async () => { root.render(createElement(InfiniteCanvasWorkspace, { environment: other, theme: 'day' })) })
+    expect(document.querySelector('[data-testid="canvas-teaching"]')).toBeNull()
+    await act(async () => { root.render(createElement(InfiniteCanvasWorkspace, { environment, theme: 'day' })) })
+    expect(document.querySelector('[data-testid="canvas-teaching"]')).toBeNull()
+    await click(buttonByLabel('技能教学', host))
+    await settleLazy()
+    expect(document.querySelectorAll('[data-teach-step]')).toHaveLength(0)
+    await click(teachingDialog().querySelector('[data-teach-candidate]'))
     expect(document.querySelectorAll('[data-teach-step]')).toHaveLength(1)
 
     // Creating another board through the existing canvas control closes the draft.
