@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { readFileSync } from 'node:fs'
-import { URL } from 'node:url'
+import { resolve } from 'node:path'
 import { act, useEffect } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -39,7 +39,7 @@ it('shows progress immediately and offers a reload during a prolonged startup', 
 })
 
 it('ships a retry link inside the unmounted root even when no module can run', () => {
-  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8')
+  const html = readFileSync(resolve(import.meta.dirname, '../index.html'), 'utf8')
   expect(html).toMatch(/<div id="root">[\s\S]*页面未能启动[\s\S]*<a href="">重新加载<\/a>[\s\S]*<\/div>/)
   expect(html).not.toMatch(/\bon(?:click|error)=/i)
 })
