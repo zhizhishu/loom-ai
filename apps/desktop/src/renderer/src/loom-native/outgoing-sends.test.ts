@@ -262,7 +262,15 @@ describe('ordinary send vs explicit retry identity', () => {
     expect(app).toContain('options?.explicitRetry !== true')
     expect(app).toContain('explicitRetry: true')
     expect(view).toContain('onSend(composerRecipientsForSend(), true)')
-    expect(view).toContain('const sendComposer = () => onSend(composerRecipientsForSend())')
+    const sendComposerBody = view.match(/const sendComposer = \(\) => \{([\s\S]*?)\r?\n  \}/)?.[1]
+    expect(sendComposerBody).toBeDefined()
+    const body = sendComposerBody ?? ''
+    expect(body).toContain('setParallelChoice(null)')
+    expect(body.indexOf('setParallelChoice(null)')).toBeLessThan(body.indexOf('onSend(composerRecipientsForSend())'))
+    expect(body.match(/onSend\(/g)).toHaveLength(1)
+    expect(body.match(/onSend\(composerRecipientsForSend\(\)\)/g)).toHaveLength(1)
+    expect(body).not.toContain('explicitRetry')
+    expect(body).not.toContain(', true')
   })
 })
 

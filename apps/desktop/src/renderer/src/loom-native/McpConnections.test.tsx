@@ -232,6 +232,7 @@ describe('unified MCP management', () => {
 
     await act(async () => { reload.click() })
     expect(request.mock.calls).toEqual([['mcp.config.get'], ['mcp.config.get']])
+    expect(host.textContent).not.toMatch(/读取失败|fixture transport down/)
     expect(host.textContent).toContain('已启用 1')
     expect(host.textContent).toContain('云端主机 1')
   })

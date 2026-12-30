@@ -369,7 +369,7 @@ function McpConnectionsEditor({ client, theme, onChanged, onDirty, canProbe, can
           onClick={() => { setCreating(true); setError(''); setNotice('') }}><Icon name="plus" size={14}/>{t('添加 MCP')}</button>}
     </div>
     {error && <FormMessage error>{error}</FormMessage>}{notice && <FormMessage>{notice}</FormMessage>}
-    {!read ? <p className="ln-inspector-empty">{t('正在读取连接…')}</p> : read.status === 'error' ? <FormMessage error>{read.message}</FormMessage> : <>
+    {!read ? <p className="ln-inspector-empty">{t('正在读取连接…')}</p> : read.status === 'error' ? <FormMessage error><strong>{t('读取失败')}</strong> {read.message}</FormMessage> : <>
       {read.fileIssue && <FormMessage error>{read.fileIssue.message}</FormMessage>}
       {read.permissionIssue && <>
         <FormMessage error>{t('请在运行 LOOM 的电脑上检查 mcp.json 的访问权限')}</FormMessage>

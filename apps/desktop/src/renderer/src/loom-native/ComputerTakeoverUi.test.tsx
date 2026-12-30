@@ -380,9 +380,11 @@ describe('device sharing in the computer panel', () => {
     await expect(createDeviceShare(shapeless, 'node_a', 'tenant-b', ['computer.view'], '未确认')).rejects.toThrow('未确认')
   })
 
-  // No DOM harness here, so the two things a click could break are pinned where they live:
-  // a read-only share keeps a disabled takeover button, and the sharing port keeps one
-  // identity per workbench so the list cannot re-fetch on every render.
+  // No DOM harness here, so the things a click could break are pinned where they live:
+  // a read-only share keeps a disabled takeover button, the sharing port keeps one
+  // identity per workbench, and the list follows the connection identity (which includes
+  // the client and built-in computer) without re-fetching on every render. Every late
+  // answer is tagged with the connection and ticket that asked for it.
   it('renders a disabled takeover button for a read-only share instead of hiding it', () => {
     const panel = readFileSync(new URL('./ComputerPanel.tsx', import.meta.url), 'utf8')
     expect(panel).toContain('<button type="button" className="ln-action" disabled aria-disabled="true">{copy.takeoverReadOnly}</button>')
@@ -390,8 +392,20 @@ describe('device sharing in the computer panel', () => {
     expect(panel).toContain('if (!port || !access.control || !viewRef.current || busy) return')
     const workspace = readFileSync(new URL('./ComputerWorkspace.tsx', import.meta.url), 'utf8')
     expect(workspace).toContain('const sharing=useMemo(()=>workbench?.sharing??desktopComputerSharing(),[workbench])')
-    expect(workspace).toContain('},[workbench,sharing])')
-    // A shared device must reach the node-scoped assistant routes, not the Owner-only ones.
+    expect(workspace).toContain('const connection=useMemo<ConnectionScope>(()=>({workbench,sharing}),[workbench,sharing,client,workbench?.builtinComputer])')
+    expect(workspace).toContain('},[workbench,sharing,connection])')
+    expect(workspace).toContain('useEffect(()=>{void load();return ()=>{loadTicket.current++}},[load])')
+    expect(workspace).toContain('const ticket=++loadTicket.current')
+    expect(workspace).toContain('const scope=connection')
+    expect(workspace).toContain("const base=current?.scope===scope?current:{scope,nodes:[],shared:[],loading:false,error:'',sharedError:''}")
+    expect(workspace.split('if(ticket!==loadTicket.current)return').length - 1).toBe(4)
+    // The port memo keeps one identity for its target inputs: local only when allowed,
+    // nothing for the sandbox or an unusable target, and the node-scoped port for a shared
+    // device so it reaches the node-scoped assistant routes, not the Owner-only ones.
+    expect(workspace).toContain("if(nodeId==='local')return localAllowed?workbench?.computer:undefined")
+    expect(workspace).toContain('if(nodeId===builtinId||!allowed)return undefined')
     expect(workspace).toContain('if(sharedSelected)return desktopRemoteComputer(nodeId)??workbench?.remoteComputer?.(nodeId)')
+    expect(workspace).toContain('return workbench?.remoteComputer?.(nodeId)')
+    expect(workspace).toContain('},[workbench,nodeId,allowed,localAllowed,sharedSelected])')
   })
 })
