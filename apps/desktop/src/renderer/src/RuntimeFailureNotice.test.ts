@@ -252,6 +252,14 @@ describe('RuntimeFailureNotice', () => {
     expect(markup).toContain('aria-label="Claude Code 返回错误"')
   })
 
+  it('keeps the left separator and rejects embedded matches without lookbehind', () => {
+    const github = 'ghp_abcdefghijklmnop'
+    const jwt = 'eyJabcdefgh.abcdefgh.abcdefgh'
+    expect(redactRuntimeCredentials(`${github},${github} (${jwt})`)).toBe('[redacted],[redacted] ([redacted])')
+    expect(redactRuntimeCredentials(`${jwt} / ${jwt}`)).toBe('[redacted] / [redacted]')
+    expect(redactRuntimeCredentials(`x${github} _${jwt} -${jwt}`)).toBe(`x${github} _${jwt} -${jwt}`)
+  })
+
   it('keeps stable error codes and prose that only look like credential markers', () => {
     const text = 'HTTP 500 provider_error token_expired session_timeout; retry after 30s'
     expect(redactRuntimeCredentials(text)).toBe(text)

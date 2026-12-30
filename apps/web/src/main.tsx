@@ -1,7 +1,10 @@
+import './structured-clone'
 import '../../desktop/src/renderer/src/loom-native/layers.css'
 import '../../desktop/src/renderer/src/runtime-error-log'
 import { browserAuthStorage } from './auth-storage'
-import { acquireTabRecovery } from './tab-recovery'
+import { acquireTabRecovery, type TabStatus } from './tab-recovery'
+import { timeoutSignal, withAbort } from './abort'
+import { StartupFailure, StartupProgress, WebErrorBoundary } from './StartupNotice'
 import { takeLoginTicket } from './login-ticket'
 import { StrictMode, lazy, Suspense, useEffect, useState, useRef } from 'react'
 import { HostWorkspacePicker } from './HostWorkspacePicker'
@@ -113,6 +116,10 @@ function takeInviteToken(location: Pick<Location, 'hash' | 'pathname' | 'search'
 const startupAuthMail = publicShareToken === null ? takeAuthMailLink(window.location, window.history) : null
 const startupInvite = publicShareToken === null ? takeInviteToken() : null
 let startupScanning = false
+// The lease, like the one-shot ticket, belongs to the document across StrictMode remounts.
+let tabStatus: TabStatus = 'checking'
+let tabListener: ((status: TabStatus) => void) | undefined
+function reportTab(status: TabStatus): void { tabStatus = status; tabListener?.(status) }
 let retryStartup: (() => Promise<boolean>) | null = null
 // 恢复流程懒启动：公开分享页（/s/<token>）不做任何登录初始化，连 tab 恢复与 ticket
 // 扫描都不发起；只有登录入口第一次挂载时才创建这个 Promise（StrictMode 重挂共用同一份）。
@@ -125,7 +132,8 @@ function ensureRecovery(): Promise<boolean> {
       let ticket: string | null = null
       let ticketError: unknown
       try { ticket = takeLoginTicket(); startupScanning = ticket !== null } catch (error) { ticketError = error }
-      const owner = await acquireTabRecovery()
+      const owner = await acquireTabRecovery(sessionStorage, reportTab).catch(error => { reportTab('blocked'); throw error })
+      reportTab('owned')
       let restored = false
       try { restored = await transport.restore(owner.fork, owner.assert, ticket === null && !ticketError) }
       catch (error) {
@@ -251,6 +259,8 @@ function WebEntry() {
   const [busy, setBusy] = useState(false)
   const [scanning, setScanning] = useState(startupScanning)
   const [restoring, setRestoring] = useState(true)
+  const [ownership, setOwnership] = useState(tabStatus)
+  const [restoreTimedOut, setRestoreTimedOut] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [errorDiagnostic, setErrorDiagnostic] = useState<string | null>(null)
   const [connection, setConnection] = useState<ConnectionState>('connecting')
@@ -266,19 +276,19 @@ function WebEntry() {
     : null
   const openWorkspace = (): Promise<void> => {
     const scope = sessionScope()
-    if (!transport.authenticated || !scope || authMailRef.current) return Promise.resolve()
+    if (tabStatus !== 'owned' || !transport.authenticated || !scope || authMailRef.current) return Promise.resolve()
     if (adapterRef.current?.scope === scope) return Promise.resolve()
     const epoch = authEpoch.current
     const inFlight = preparing.current
     if (inFlight?.scope === scope && inFlight.epoch === epoch) return inFlight.promise
-    const isCurrent = () => authEpoch.current === epoch && transport.authenticated
+    const isCurrent = () => tabStatus === 'owned' && authEpoch.current === epoch && transport.authenticated
       && sessionScope() === scope && !authMailRef.current
     setWorkspaceFailed(false)
     const promise: Promise<void> = (async () => {
-      const [{ LoomApp: App }, { createThreadAdapter }] = await Promise.all([
+      const [{ LoomApp: App }, { createThreadAdapter }] = await withAbort(Promise.all([
         import('../../desktop/src/renderer/src/loom-native/LoomApp'),
         import('./camp-adapter'),
-      ])
+      ]), timeoutSignal(25_000))
       if (!isCurrent()) return
       const next = createThreadAdapter(transport, selectWorkspace)
       // Transfer an explicit login-page choice only to this verified scope.
@@ -313,6 +323,7 @@ function WebEntry() {
       authEpoch.current++
       const mounted = adapterRef.current
       setWorkspaceFailed(false)
+      setRestoreTimedOut(false)
       if (mounted) {
         // An expired tab retains hidden drafts for the same scope. Never rebind an
         // old account's live shell, even briefly, to a different authenticated scope.
@@ -352,25 +363,31 @@ function WebEntry() {
   }, [authenticated, authGeneration, authMailLink])
   useEffect(() => {
     let cancelled = false
+    tabListener = setOwnership
+    setOwnership(tabStatus)
     void ensureRecovery().then(async restored => {
       if (cancelled) return
       if (restored && transport.authenticated) {
         if (!authMailRef.current) await openWorkspace()
         if (!cancelled) setAuthenticated(transport.authenticated)
       }
-    }).catch(e => { if (!cancelled) setError(e instanceof TypeError ? '暂时无法连接，网络恢复后会重试。' : e instanceof Error ? e.message : '恢复失败，请重试。') })
-      .finally(() => { if (!cancelled) { setRestoring(false); setScanning(false) } })
-    return () => { cancelled = true }
+    }).catch(e => {
+      if (cancelled) return
+      if (e instanceof DOMException && e.name === 'TimeoutError' && !transport.authenticated) setRestoreTimedOut(true)
+      setError(e instanceof TypeError ? '暂时无法连接，网络恢复后会重试。' : e instanceof Error ? e.message : '恢复失败，请重试。')
+    }).finally(() => { if (!cancelled) { setRestoring(false); setScanning(false) } })
+    return () => { cancelled = true; tabListener = undefined }
   }, [])
   useEffect(() => {
     if (restoring || authenticated) return
     let active = true, pending = false
     const retry = async (): Promise<void> => {
-      if (!retryStartup || pending || document.visibilityState !== 'visible') return
+      if (tabStatus !== 'owned' || !retryStartup || pending || document.visibilityState !== 'visible') return
       pending = true
       try {
         const restored = await retryStartup()
         retryStartup = null
+        if (active) setRestoreTimedOut(false)
         if (active && restored && transport.authenticated) {
           if (!authMailRef.current) await openWorkspace()
           if (active) { setAuthenticated(transport.authenticated); setError(null) }
@@ -413,7 +430,10 @@ function WebEntry() {
       setBusy(true); setScanning(true); setError(null)
       // Same-document scans reuse this tab's verified editor. Copied tabs were
       // already separated by startup recovery before this handler can sign in.
-      void ensureRecovery().catch(() => false).then(() => transport.loginTicket(ticket!)).then(async () => {
+      void ensureRecovery().catch(() => false).then(() => {
+        if (tabStatus !== 'owned') throw new Error('无法确认标签页的编辑归属，请重新加载。')
+        return transport.loginTicket(ticket!)
+      }).then(async () => {
         if (!active) return
         await openWorkspace(); if (active) setAuthenticated(transport.authenticated)
       }).catch(e => { if (active) setError(e instanceof Error ? e.message : '扫码登录失败。') })
@@ -470,10 +490,10 @@ function WebEntry() {
       .catch(error => setError(error instanceof Error ? error.message : '第三方登录没有开始，请重试。'))
   }
   useEffect(() => {
-    if (authenticated && !authMailLink && (!adapter || adapter.scope !== sessionScope())) {
-      void openWorkspace().catch(() => setError('读取账号信息失败。'))
+    if (ownership === 'owned' && authenticated && !authMailLink && (!adapter || adapter.scope !== sessionScope())) {
+      void openWorkspace().catch(() => setError('工作区加载失败，请重试。'))
     }
-  }, [authenticated, authGeneration, authMailLink, adapter])
+  }, [authenticated, authGeneration, authMailLink, adapter, ownership])
   const leaveMail = (): void => {
     window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search)
     navigateAuthMail(null)
@@ -484,7 +504,7 @@ function WebEntry() {
   }
   const current = !authenticated || adapter?.scope === sessionScope() ? adapter : null
   const App = current?.App
-  if (readyLanguageApi !== languageApi) return <div className="language-bootstrap" aria-busy="true" />
+  if (readyLanguageApi !== languageApi) return <StartupProgress message={t('正在加载…')} />
   // Mail links remain reachable in logged-in tabs and do not wait for workspace restoration.
   if (authMailLink) return <><LanguagePreferenceReadNotice />{authMailLink.kind === 'reset'
     ? <ResetPasswordPage key={mailGeneration} link={authMailLink} onLogin={leaveMail} onRequest={requestMail}
@@ -495,24 +515,30 @@ function WebEntry() {
         }} />
     : <EmailRequestPage key={mailGeneration} link={authMailLink} mailEnabled={authStatus?.mailEnabled ?? (authStatus === null ? null : false)}
         request={email => transport.requestPasswordReset(email)} verify={token => transport.verifyEmail(token)} onLogin={leaveMail} />}</>
-  if (restoring && !current) return <div className="language-bootstrap" aria-busy="true" />
+  const leaseNotice = ownership === 'blocked' ? <StartupFailure message="无法确认标签页的编辑归属。请重新加载后再编辑。" />
+    : ownership === 'checking' ? <StartupProgress message={t('正在恢复登录…')} /> : null
+  if (!current && leaseNotice) return leaseNotice
+  if (restoring && !current) return <StartupProgress message={t(scanning ? '正在扫码登录…' : '正在恢复登录…')} />
+  if (!current && restoreTimedOut && !authenticated) return <StartupFailure message="恢复登录超时，请重新加载。" />
+  const hideWorkspace = !authenticated || ownership !== 'owned'
   return <>
+    {leaseNotice}
     <LanguagePreferenceReadNotice />
     <WebConnectionRecovery transport={transport} enabled={authenticated} onNotice={setError}>
-      {current && App && <div key={current.scope} className="web-authenticated-shell" hidden={!authenticated} inert={!authenticated}><ThreadClientProvider client={current.environment.client}>
+      {current && App && <div key={current.scope} className="web-authenticated-shell" hidden={hideWorkspace} inert={hideWorkspace}><ThreadClientProvider client={current.environment.client}>
         <CurrentUserProfileProvider api={current.profile}>
           <App environment={current.environment} initialSettingsSection={readLinkedSettingsSection()} onSettingsSectionChange={syncSettingsSectionUrl} onLogout={() => { setError(null); void transport.logout().then(() => { if (!transport.authenticated && adapterRef.current === current) { adapterRef.current = null; setAdapter(null) } }, e => setError(e instanceof Error ? e.message : '退出未完成，请重试。')) }} />
         </CurrentUserProfileProvider>
       </ThreadClientProvider></div>}
       {authenticated && !current && (workspaceFailed
-        ? <button type="button" onClick={() => { setError(null); void openWorkspace().catch(() => setError('读取账号信息失败。')) }}>{t('重试')}</button>
-        : <span role="status">{t('正在加载…')}</span>)}
+        ? <StartupFailure message={t('工作区加载失败，请重试。')} />
+        : <StartupProgress message={t('正在加载…')} />)}
       {authenticated && connection === 'reconnecting' && <div className="web-live-status" role="status">{t('实时更新重连中…')}</div>}
       {authenticated && <UploadStatus transport={transport} />}
       {authenticated && error && <div className="web-recovery-error" role="alert">{t(error)}<button type="button" className="quiet-button compact" onClick={() => setError(null)}>{t('关闭')}</button></div>}
       {workspaceChoice && <HostWorkspacePicker transport={transport} onSelect={finishWorkspace} />}
     </WebConnectionRecovery>
-    {!authenticated && <WebLogin languageApi={languageApi} hostKind={hostKind}
+    {!authenticated && ownership === 'owned' && <WebLogin languageApi={languageApi} hostKind={hostKind}
       status={scanning ? 'scanning' : restoring ? 'restoring' : busy ? 'submitting' : null}
       error={error} errorDiagnostic={errorDiagnostic} onLogin={token => { void login(token) }}
       authStatus={authStatus} inviteToken={inviteToken}
@@ -526,13 +552,13 @@ function renderShare(token: string): void {
     const t = useUiText()
     return <main role="alert">{t('加载失败')} <button type="button" onClick={() => renderShare(token)}>{t('重试')}</button></main>
   }
-  const SharePage = lazy<typeof import('./SharePage').default>(() => import('./SharePage').catch(() => ({ default: RetryShare })))
-  root.render(<StrictMode><Suspense fallback={<div className="language-bootstrap" aria-busy="true" />}>
+  const SharePage = lazy<typeof import('./SharePage').default>(() => withAbort(import('./SharePage'), timeoutSignal(25_000)).catch(() => ({ default: RetryShare })))
+  root.render(<StrictMode><WebErrorBoundary><Suspense fallback={<StartupProgress message="正在加载…" />}>
     <SharePage token={token} />
-  </Suspense></StrictMode>)
+  </Suspense></WebErrorBoundary></StrictMode>)
 }
 if (publicShareToken !== null) {
   renderShare(publicShareToken)
 } else {
-  root.render(<StrictMode><WebEntry /></StrictMode>)
+  root.render(<StrictMode><WebErrorBoundary><WebEntry /></WebErrorBoundary></StrictMode>)
 }

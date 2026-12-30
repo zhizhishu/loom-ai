@@ -1,3 +1,5 @@
+import { accessStore, openDatabase } from './browser-storage.ts'
+
 /** One ordinary Bearer Session lets this browser reopen. Editor proofs, drafts,
  * commands and tab ownership are deliberately absent from durable auth storage. */
 export interface BrowserSession {
@@ -17,41 +19,23 @@ export interface AuthStorage {
 export const TAB_AUTH_KEY = 'loom.web.auth.v1'
 
 let database: Promise<IDBDatabase> | undefined
-const openBrowserDatabase = () => database ??= new Promise<IDBDatabase>((resolve, reject) => {
-  const request = indexedDB.open('loom-web-auth-v1', 1)
-  request.onupgradeneeded = () => request.result.createObjectStore('sessions')
-  request.onsuccess = () => resolve(request.result)
-  request.onerror = () => { database = undefined; reject(new Error('无法打开浏览器登录存储。')) }
-})
+const openBrowserDatabase = () => database ??= openDatabase('loom-web-auth-v1', 'sessions', '无法打开浏览器登录存储。')
+  .catch(error => { database = undefined; throw error })
 
 /** Serialize only active preference writes across tabs. The navigation JSON stays
  * in localStorage; this existing IDB store holds no copy, queue or project data. */
 export async function withBrowserPreferenceWrite<T>(scope: string, update: () => T): Promise<T> {
   const db = await openBrowserDatabase()
-  return new Promise((resolve, reject) => {
-    const transaction = db.transaction('sessions', 'readwrite')
-    const request = transaction.objectStore('sessions').get(`presentation:${scope}`)
-    let result: T
-    let failure: unknown
-    request.onsuccess = () => {
-      try { result = update() } catch (error) { failure = error; transaction.abort() }
-    }
-    transaction.oncomplete = () => resolve(result)
-    transaction.onerror = transaction.onabort = () => reject(failure ?? new Error('界面偏好暂时无法保存。'))
-  })
+  return accessStore(db, 'sessions', 'readwrite', `presentation:${scope}`, '界面偏好暂时无法保存。', () => update())
 }
 
 export function browserAuthStorage(origin: string): AuthStorage {
   const access = async (update?: (value: BrowserSession | null, store: IDBObjectStore) => void): Promise<BrowserSession | null> => {
     const db = await openBrowserDatabase()
-    return new Promise((resolve, reject) => {
-      const transaction = db.transaction('sessions', update ? 'readwrite' : 'readonly')
-      const store = transaction.objectStore('sessions')
-      const request = store.get(origin)
-      let value: BrowserSession | null = null
-      request.onsuccess = () => { value = request.result ?? null; update?.(value, store) }
-      transaction.oncomplete = () => resolve(value)
-      transaction.onerror = transaction.onabort = () => reject(new Error('登录状态未能保存，请检查浏览器存储后重试。'))
+    return accessStore(db, 'sessions', update ? 'readwrite' : 'readonly', origin, '登录状态未能保存，请检查浏览器存储后重试。', (row, store) => {
+      const value = (row ?? null) as BrowserSession | null
+      update?.(value, store)
+      return value
     })
   }
   return {
