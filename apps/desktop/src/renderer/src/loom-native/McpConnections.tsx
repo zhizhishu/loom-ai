@@ -354,22 +354,14 @@ function McpConnectionsEditor({ client, theme, onChanged, onDirty, canProbe, can
     && !readyRead.permissionIssue && !readyRead.fileIssue
   return <section className="ln-mcp-connections" aria-label={t('MCP 连接管理')}>
     <div className="ln-panel-title">
-      <div>
+      <div data-testid="mcp-connection-summary"
+        data-enabled-count={enabledCount} data-disabled-count={connections.length - enabledCount}
+        data-host-count={hostCount} data-node-count={nodeCount} data-issue-count={issueCount}>
         <h3>{t('MCP 连接')}</h3>
-        <div className="ln-mcp-badges" data-testid="mcp-connection-summary"
-          data-enabled-count={enabledCount} data-disabled-count={connections.length - enabledCount}
-          data-host-count={hostCount} data-node-count={nodeCount} data-issue-count={issueCount}>
-          <span>{t('外部工具')}</span>
-          <span>{t('范围')} · {t('所有者')}</span>
-          {readyRead
-            ? <>
-              <span>{t('当前主机')} · {t('云端主机')} {hostCount} · {t('本机与设备')} {nodeCount}</span>
-              <span>{t('已启用')} {enabledCount} · {t('已停用')} {connections.length - enabledCount}</span>
-              {issueCount > 0 && <span>{t('问题数')} {issueCount}</span>}
-            </>
-            : <span>{reading ? t('正在读取连接…') : read?.status === 'error' ? t('读取失败') : t('尚未配置')}</span>}
-        </div>
-        <small>{t('LOOM 保管连接和密钥，保存后浏览器不再显示密钥原文')}</small>
+        {readyRead && <small>{t('已启用')} {enabledCount} · {t('已停用')} {connections.length - enabledCount}
+          {!canManage && <> · {t('只读')}</>}
+          {issueCount > 0 && <> · {t('问题数')} {issueCount}</>}
+        </small>}
       </div>
       <button type="button" className="ln-action" disabled={reading || busy} onClick={() => { setError(''); setNotice(''); void load() }}>{reading ? t('正在读取连接…') : t('重新读取')}</button>
       {canManage && read?.status === 'ready' && read.connections.length > 0 && !creating &&
@@ -391,51 +383,58 @@ function McpConnectionsEditor({ client, theme, onChanged, onDirty, canProbe, can
         {transport === 'stdio' && <label className="ln-field"><span>{t('启动参数')}</span><textarea rows={3} value={args} onChange={event => setArgs(event.target.value)} disabled={busy} spellCheck={false} aria-label={t('MCP 启动参数')} placeholder={t('每行一个参数')}/></label>}
         <div className="ln-panel-title"><h3>{transport === 'http' ? t('请求头 / 访问令牌') : t('环境变量')}</h3><button type="button" className="ln-action" disabled={busy || pairs.length >= 20} onClick={() => setPairs(value => [...value,{ key:'',value:'' }])}>{t('添加一项')}</button></div>
         {pairs.map((pair,index) => <div className="ln-native-key-value" key={index}><input value={pair.key} onChange={event => setPairs(current => current.map((row,i) => i === index ? { ...row,key:event.target.value } : row))} aria-label={t('连接字段 {0} 名称', index + 1)} placeholder={transport === 'http' ? t('例如：Authorization') : t('例如：SERVICE_TOKEN')} disabled={busy} autoComplete="off" spellCheck={false}/><input type="password" value={pair.value} onChange={event => setPairs(current => current.map((row,i) => i === index ? { ...row,value:event.target.value } : row))} aria-label={t('连接字段 {0} 值', index + 1)} disabled={busy} autoComplete="new-password"/><IconButton icon="close" label={t('移除连接字段 {0}', index + 1)} disabled={busy} onClick={() => setPairs(current => current.filter((_,i) => i !== index))}/></div>)}
-        <p className="ln-native-help">{t('保存不会启动程序、启用连接或分配给助手。如需 OAuth 登录，请在服务客户端完成。')}</p>
+        <p className="ln-native-help">{t('LOOM 保管连接和密钥，保存后浏览器不再显示密钥原文')}。{t('保存不会启动程序、启用连接或分配给助手。如需 OAuth 登录，请在服务客户端完成。')}</p>
         {(!name.trim() || !endpoint.trim()) && <small className="ln-native-help">{t('先填写连接名称和地址或命令。')}</small>}
         <footer className="ln-form-actions"><button type="button" className="ln-action" disabled={busy} onClick={() => { if (draftDirty) setDiscardCreate(true); else { clearDraft(); setError('') } }}>{t('取消')}</button><button type="submit" className="ln-action is-primary" disabled={!canManage || busy || reading || read.permissionIssue || Boolean(read.fileIssue) || !name.trim() || !endpoint.trim()}>{busy ? t('保存中…') : t('保存连接，暂不启用')}</button></footer>
       </form>}
-      {!creating && read.connections.length > 0 && <p className="ln-native-help">{t('这里只记录位置偏好，不会自动切换运行设备')}</p>}
-      {!!read.connections.length && <label className="ln-cap-search ln-mcp-search">
+      {(read.connections.length > 3 || query !== '') && <label className="ln-cap-search ln-mcp-search">
         <Icon name="search" size={16}/>
         <span className="ln-sr-only">{t('搜索 MCP 连接')}</span>
         <input type="search" value={query} onChange={event => setQuery(event.target.value)} aria-label={t('搜索 MCP 连接')} placeholder={t('搜索 MCP 连接')}/>
       </label>}
       {!visibleRows.length && !!read.connections.length && <p role="status">{t('没有找到匹配的连接')} <button type="button" className="ln-text-action" onClick={() => setQuery('')}>{t('清除筛选')}</button></p>}
-      {visibleRows.map(connection => <article key={connection.serverId}
-        data-testid="mcp-connection" data-location={connection.executionLocation} data-enabled={connection.enabled}
-        data-catalog-id={connection.catalogId ?? undefined}>
-        <details className="ln-cap-detail" data-mcp-detail="">
-          <summary className="ln-native-resource">
-            <span className="ln-native-type"><Icon name={connection.transport === 'http' ? 'globe' : 'computer'} size={18}/></span>
-            <span className="ln-native-resource-copy">
-              <strong>{connection.name}</strong>
-              <small>{connection.transport === 'http' ? t('HTTP 服务') : t('命令行程序')} · {mcpLocationLabel(connection.executionLocation)} · {t('{0} 位助手', connection.assignedAgentIds.length)}</small>
-            </span>
-            <span>{connection.enabled ? t('已启用') : t('已停用')}</span>
-          </summary>
-          <div className="ln-native-resource-copy">
-            {connection.source === 'marketplace' && <small>{t('来自市场')} · </small>}
-            <small>{connection.authentication.credential === 'none' ? t('未设置密钥') : t('密钥由主机保管')}{connection.risk.level === 'high' ? t(' · 高风险') : ''}</small>
-            {connection.transport === 'http' && !!connection.serverId?.trim() && probeAllowed && <ProbeAddress key={read.configDigest} port={port}
-              serverId={connection.serverId} configDigest={read.configDigest} disabled={busy}
-              onReload={() => { void load() }}/>}
-          </div>
-          <div className="ln-mcp-row-actions">
-            {canManage && canAssign === true && read.permissionIssue === false && !read.fileIssue && !connection.configurationIssues.length &&
-              (connection.risk.level === 'standard' || connection.risk.level === 'high') && typeof connection.enabled === 'boolean' &&
-              !!read.configDigest.trim() && !!connection.serverId?.trim() &&
-              <button type="button" className="ln-action" data-mcp-assign="" disabled={busy || creating || reading}
-                onClick={event => { setError(''); setNotice(''); setMemberTarget({ row: connection, digest: read.configDigest, opener: event.currentTarget }) }}>
-                {t('分配助手')}</button>}
-            {canManage && (['edit', 'delete'] as const).map(mode => <button key={mode} type="button" className="ln-action" disabled={busy || creating || reading || read.permissionIssue || Boolean(read.fileIssue)}
-              onClick={() => { setError(''); setNotice(''); setSavedAction({ mode, row: connection, client, digest: read.configDigest }) }}>{mode === 'edit' ? t('编辑') : t('删除')}</button>)}
-            {canManage && <button type="button" className="ln-action" disabled={busy || reading || read.permissionIssue || Boolean(read.fileIssue)} onClick={() => { if (!connection.enabled && connection.risk.level === 'high') setRisk(connection); else void enable(connection) }}>{connection.enabled ? t('停用') : t('启用')}</button>}
-          </div>
-        </details>
-        {connection.configurationIssues.map((issue,index) => <p className="ln-native-warning" key={index}>{issue.message}</p>)}
-      </article>)}
-      {!read.connections.length && !creating && <Empty className="ln-empty--inline"><EmptyHeader><EmptyMedia variant="icon"><Icon name="globe" size={18}/></EmptyMedia><EmptyTitle>{t('还没有 MCP 连接')}</EmptyTitle><EmptyDescription>{t('从市场安装，或填写服务地址或启动命令。新连接默认停用。')}</EmptyDescription></EmptyHeader>{canManage && <EmptyContent><button type="button" className="ln-action is-primary" disabled={busy || read.permissionIssue || Boolean(read.fileIssue)} onClick={() => { setCreating(true); setError(''); setNotice('') }}>{t('添加 MCP')}</button></EmptyContent>}</Empty>}
+      {!!visibleRows.length && <div className="ln-settings-rows" data-mcp-list="">
+        {visibleRows.map(connection => <article key={connection.serverId}
+          data-testid="mcp-connection" data-location={connection.executionLocation} data-enabled={connection.enabled}
+          data-catalog-id={connection.catalogId ?? undefined}>
+          <details className="ln-cap-detail" data-mcp-detail="">
+            <summary className="ln-native-resource">
+              <span className="ln-native-type"><Icon name={connection.transport === 'http' ? 'globe' : 'computer'} size={18}/></span>
+              <span className="ln-native-resource-copy">
+                <strong>{connection.name}</strong>
+                <small>{connection.transport === 'http' ? t('HTTP 服务') : t('命令行程序')} · {mcpLocationLabel(connection.executionLocation)} · {t('{0} 位助手', connection.assignedAgentIds.length)}</small>
+              </span>
+              <span>{connection.enabled ? t('已启用') : t('已停用')}</span>
+            </summary>
+            <div className="ln-native-resource-copy">
+              {connection.source === 'marketplace' && <small>{t('来自市场')} · </small>}
+              <small>{connection.authentication.credential === 'none' ? t('未设置密钥') : t('密钥由主机保管')}{connection.risk.level === 'high' ? t(' · 高风险') : ''}</small>
+              {connection.transport === 'http' && !!connection.serverId?.trim() && probeAllowed && <ProbeAddress key={read.configDigest} port={port}
+                serverId={connection.serverId} configDigest={read.configDigest} disabled={busy}
+                onReload={() => { void load() }}/>}
+            </div>
+            {canManage && <div className="ln-mcp-row-actions">
+              {canAssign === true && read.permissionIssue === false && !read.fileIssue && !connection.configurationIssues.length &&
+                (connection.risk.level === 'standard' || connection.risk.level === 'high') && typeof connection.enabled === 'boolean' &&
+                !!read.configDigest.trim() && !!connection.serverId?.trim() &&
+                <button type="button" className="ln-action" data-mcp-assign="" disabled={busy || creating || reading}
+                  onClick={event => { setError(''); setNotice(''); setMemberTarget({ row: connection, digest: read.configDigest, opener: event.currentTarget }) }}>
+                  {t('分配助手')}</button>}
+              {(['edit', 'delete'] as const).map(mode => <button key={mode} type="button" className="ln-action" disabled={busy || creating || reading || read.permissionIssue || Boolean(read.fileIssue)}
+                onClick={() => { setError(''); setNotice(''); setSavedAction({ mode, row: connection, client, digest: read.configDigest }) }}>{mode === 'edit' ? t('编辑') : t('删除')}</button>)}
+              <button type="button" className="ln-action" disabled={busy || reading || read.permissionIssue || Boolean(read.fileIssue)} onClick={() => { if (!connection.enabled && connection.risk.level === 'high') setRisk(connection); else void enable(connection) }}>{connection.enabled ? t('停用') : t('启用')}</button>
+            </div>}
+          </details>
+          {connection.configurationIssues.map((issue,index) => <p className="ln-native-warning" key={index}>{issue.message}</p>)}
+        </article>)}
+      </div>}
+      {!!read.connections.length && <details className="ln-cap-detail" data-mcp-detail="" data-mcp-info="">
+        <summary>{t('外部工具')} · {t('连接与权限')}</summary>
+        <p>{t('当前主机')} · {t('云端主机')} {hostCount} · {t('本机与设备')} {nodeCount}</p>
+        <p>{t('范围')} · {t('所有者')} · {t('这里只记录位置偏好，不会自动切换运行设备')}</p>
+        <p>{t('LOOM 保管连接和密钥，保存后浏览器不再显示密钥原文')}</p>
+      </details>}
+      {!read.connections.length && !creating && <Empty className="ln-empty--inline"><EmptyHeader><EmptyMedia variant="icon"><Icon name="globe" size={18}/></EmptyMedia><EmptyTitle>{t('还没有 MCP 连接')}</EmptyTitle>{canManage && <EmptyDescription>{t('从市场安装，或填写服务地址或启动命令。新连接默认停用。')}</EmptyDescription>}</EmptyHeader>{canManage && <EmptyContent><button type="button" className="ln-action is-primary" disabled={busy || read.permissionIssue || Boolean(read.fileIssue)} onClick={() => { setCreating(true); setError(''); setNotice('') }}>{t('添加 MCP')}</button></EmptyContent>}</Empty>}
     </>}
     {discardCreate && <UnsavedNotice theme={theme} onKeep={() => setDiscardCreate(false)} onDiscard={() => { setDiscardCreate(false); clearDraft(); setError('') }}/>}
     {canManage && <details className="ln-cap-detail" data-mcp-detail="" data-mcp-inbound="">

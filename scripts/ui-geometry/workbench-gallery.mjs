@@ -197,8 +197,10 @@ export async function captureGallery(browser, origin, out) {
       await settle()
       await click('[data-testid="plugins-mcp"]')
       await waitPresent('[data-testid="mcp-connection"]')
-      await click('[data-mcp-detail] > summary')
-      await waitPresent('[data-mcp-detail][open] > .ln-native-resource-copy')
+      const connection = '[data-testid="mcp-connection"][data-enabled="true"]'
+      await waitPresent('[data-testid="mcp-connection"][data-enabled="false"]')
+      await click(connection + ' summary')
+      await waitPresent(connection + ' [data-mcp-detail][open] > .ln-native-resource-copy')
       if (await browser.evaluate('!!' + q('.ln-mcp-probe, [data-mcp-inbound], .ln-mcp-row-actions button'))) throw Error('Member offered owner-only MCP management')
       shots.push(await shot('gallery-' + view.key + '-mcp', view, 'single-running', 'member view of saved connection'))
       await section('devices')

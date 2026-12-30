@@ -164,8 +164,12 @@ const request = async (method: string, params?: unknown) => {
     case 'preferences.tasks.get': return { enabled: false, headsUpAfterSequence: 0, observedThroughChangeSequence: 0 }
     case 'notifications.preference.get': return { headsUpEnabled: true, approvalHeadsUpEnabled: true, userMentionHeadsUpEnabled: true, turnCompletedHeadsUpEnabled: true, turnIncompleteHeadsUpEnabled: true, singleChatHeadsUpEnabled: true, missionNeedsYouHeadsUpEnabled: true, missionStatusHeadsUpEnabled: true, taskStatusHeadsUpEnabled: true, missionStatuses: [], taskStatuses: [], version: 1, updatedAt: at }
     case 'mcp.config.get': return { exists: true, configDigest: 'fixture-revision', path: '', permissionIssue: false, servers: [{
-      serverId: 'fixture', name: 'Fixture', enabled: true, assignedAgentIds: [], source: 'manual', riskLevel: 'standard', riskAcknowledged: false,
-      executionLocation: 'host', transport: 'streamable_http', endpoint: 'https://fixture.invalid/', definitionJson: '{}' }] }
+      serverId: 'fixture', name: galleryMode ? 'github-mcp' : 'Fixture', enabled: true,
+      assignedAgentIds: galleryMode ? [agents[0].agentId] : [], source: 'manual', riskLevel: 'standard', riskAcknowledged: false,
+      executionLocation: 'host', transport: 'streamable_http', endpoint: 'https://fixture.invalid/', definitionJson: '{}' },
+      ...(galleryMode ? [{ serverId: 'fixture-local', name: 'filesystem-mcp', enabled: false, assignedAgentIds: [],
+        source: 'manual', riskLevel: 'standard', riskAcknowledged: false, executionLocation: 'node', transport: 'stdio',
+        definitionJson: '{}' }] : [])] }
     case 'mcp.servers.probe': return { status: 'reachable', classification: 'mcp_discover', latencyMs: 5, httpStatus: 200 }
     default: throw Error('Not provided by geometry fixture: ' + method)
   }

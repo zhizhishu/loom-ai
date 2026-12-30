@@ -180,6 +180,9 @@ describe('unified MCP management', () => {
     expect(summary?.getAttribute('data-host-count')).toBe('1')
     expect(summary?.getAttribute('data-node-count')).toBe('1')
     expect(summary?.getAttribute('data-issue-count')).toBe('0')
+    expect(host.querySelectorAll('[data-mcp-list] article')).toHaveLength(2)
+    expect(host.querySelector('[data-mcp-info]')?.hasAttribute('open')).toBe(false)
+    expect(host.querySelector('input[type="search"]')).toBeNull()
     const access = host.querySelector<HTMLDetailsElement>('[data-mcp-inbound]')!
     expect(access.open).toBe(false)
     await act(async () => { access.querySelector('summary')!.click() })
@@ -191,6 +194,24 @@ describe('unified MCP management', () => {
     // The summary never prints definition JSON, arguments or credentials.
     expect(text).not.toContain('synthetic-arg-secret')
     expect(text).not.toContain('synthetic-secret-value')
+  })
+
+  it('keeps a live search clearable when a refresh shrinks the list', async () => {
+    const request = vi.fn().mockResolvedValueOnce(config({ servers: ['first', 'second', 'third', 'last'].map(name => server({ serverId: name, name })) }))
+      .mockResolvedValueOnce(config())
+    await mount(request)
+    const input = host.querySelector<HTMLInputElement>('input[type="search"]')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'last')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(host.querySelectorAll('article')).toHaveLength(1)
+    await act(async () => { button(host, '重新读取')!.click() })
+    expect(host.querySelector('input[type="search"]')).toBe(input)
+    expect(host.querySelector('article')).toBeNull()
+    await act(async () => { button(host, '清除筛选')!.click() })
+    expect(host.querySelectorAll('article')).toHaveLength(2)
+    expect(request.mock.calls).toEqual([['mcp.config.get'], ['mcp.config.get']])
   })
 
   it('reports an unreadable config instead of an empty list and reloads only on click', async () => {
