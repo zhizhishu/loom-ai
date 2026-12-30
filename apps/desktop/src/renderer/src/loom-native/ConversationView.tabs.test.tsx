@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, type ReactElement } from 'react'
+import { act, useState, type ReactElement } from 'react'
 import { createRoot } from 'react-dom/client'
 import { describe, expect, it, vi } from 'vitest'
 import type { LoomArtifact, LoomCandidate, MissionRecord } from '@contracts'
@@ -9,6 +9,7 @@ import { ExecutionToolGroupStateContext } from '../ExecutionToolGroup'
 import type { AgentProfile, ConversationItem, ThreadSnapshot, WorkBundle } from './types'
 import type { OutgoingSend } from './outgoing-sends'
 import { ConversationView } from './ConversationView'
+import * as foreground from './ForegroundAsk'
 
 // React 19 的 `act` 需要这个全局声明（与 ConversationView.run-tools.test.tsx 同一做法）。
 ;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -783,6 +784,7 @@ describe('foreground quick ask in the expanded progress capsule', () => {
     host.querySelector<HTMLButtonElement>('[data-testid="foreground-ask-submit"]') as HTMLButtonElement
   const askAnswer = (host: HTMLElement): HTMLElement | null =>
     host.querySelector<HTMLElement>('[data-testid="foreground-ask-answer"]')
+  const bringButton = (host: HTMLElement) => host.querySelector<HTMLButtonElement>('[data-testid="foreground-ask-bring"]')
 
   function foregroundClient() {
     const pending: Array<{ method: string; args: unknown; resolve(value: unknown): void; reject(reason?: unknown): void }> = []
@@ -880,6 +882,139 @@ describe('foreground quick ask in the expanded progress capsule', () => {
       expect(onDraft).not.toHaveBeenCalled()
     } finally {
       await screen.unmount()
+    }
+  })
+
+  it('appends only the public reply once on request, focuses the sole editor and leaves Enter as the send action', async () => {
+    const { client, pending } = foregroundClient()
+    const thread = singleThread([activeRun({ canSteer: true, executionEpoch: 7 })])
+    const onDraft = vi.fn(), onSend = vi.fn(), onStartNewTask = vi.fn(), onStopRun = vi.fn()
+    const original = '  普通草稿\n保留空白  '
+    const answer = '  公开答复\n第二行  '
+    function Editor() {
+      const [draft, setDraft] = useState(original)
+      return view(client, thread, [], { draft, onDraft: value => { onDraft(value); setDraft(value) }, onSend, onStartNewTask, onStopRun })
+    }
+    const screen = await render(<Editor/>)
+    try {
+      await enterAsk(screen.host)
+      await typeInto(askInput(screen.host), '只问前台')
+      await press(askInput(screen.host), 'Enter')
+      expect(bringButton(screen.host)).toBeNull()
+      await settlePending(pending[0]!, { isolated: true, threadId: 'th-1', text: answer, reasoning: '不可带回的推理' })
+      expect(onDraft).not.toHaveBeenCalled()
+      const bring = bringButton(screen.host)!
+      expect(bring.disabled).toBe(false)
+      await act(async () => { askInput(screen.host).dispatchEvent(new Event('compositionstart', { bubbles: true })) })
+      await click(bring)
+      expect(onDraft).not.toHaveBeenCalled()
+      await act(async () => { askInput(screen.host).dispatchEvent(new Event('compositionend', { bubbles: true })) })
+      await act(async () => { bring.click(); bring.click() })
+      expect(onDraft).toHaveBeenCalledTimes(1)
+      expect(onDraft).toHaveBeenCalledWith(`${original}\n${answer}`)
+      expect(askSection(screen.host)).toBeNull()
+      const editors = screen.host.querySelectorAll<HTMLTextAreaElement>('.ln-composer textarea')
+      expect(editors).toHaveLength(1)
+      expect(editors[0]!.value).toBe(`${original}\n${answer}`)
+      expect(document.activeElement).toBe(editors[0])
+      await enterAsk(screen.host)
+      expect(askInput(screen.host).value).toBe('只问前台')
+      expect(bringButton(screen.host)?.disabled).toBe(true)
+      await leaveAsk(screen.host)
+      expect(pending).toHaveLength(1)
+      expect(onSend).not.toHaveBeenCalled()
+      expect(onStopRun).not.toHaveBeenCalled()
+      expect(onStartNewTask).not.toHaveBeenCalled()
+      await press(screen.host.querySelector<HTMLTextAreaElement>('.ln-composer textarea')!, 'Enter')
+      expect(onSend).toHaveBeenCalledTimes(1)
+      expect(onSend).toHaveBeenCalledWith(expect.objectContaining({ steerTargets: [{ agentRunId: 'run-live', executionEpoch: 7 }] }))
+    } finally { await screen.unmount() }
+  })
+
+  it('rejects a retained host callback after client and epoch A→B→A, even for identical public text and scope', async () => {
+    const first = foregroundClient(), second = foregroundClient()
+    const onDraft = vi.fn(), onSend = vi.fn()
+    const show = (client: ThreadClient, epoch: number) => view(client, singleThread([activeRun({ executionEpoch: epoch })]), [], { onDraft, onSend })
+    // Observe the real component without replacing its input, request or click handling.
+    const surface = vi.spyOn(foreground, 'ForegroundAsk')
+    const screen = await render(show(first.client, 7))
+    const answer = '相同公开答复'
+    const askAgain = async () => {
+      await typeInto(askInput(screen.host), '当前问题')
+      await click(askSubmit(screen.host))
+      await settlePending(first.pending.at(-1)!, { isolated: true, threadId: 'th-1', text: answer })
+      return surface.mock.calls.at(-1)![0]
+    }
+    try {
+      await enterAsk(screen.host)
+      const old = await askAgain()
+      expect(old.canBringAnswerToDraft).toBe(true)
+      await screen.rerender(show(first.client, 8))
+      expect(bringButton(screen.host)).toBeNull()
+      await screen.rerender(show(second.client, 7))
+      await screen.rerender(show(first.client, 7))
+      expect(askAnswer(screen.host)).toBeNull()
+      const fresh = await askAgain()
+      expect(fresh.controller.scope).toBe(old.controller.scope)
+      await act(async () => {
+        old.onBringAnswerToDraft!(answer, old.controller.scope)
+        fresh.onBringAnswerToDraft!('并非当前答复', fresh.controller.scope)
+        fresh.onBringAnswerToDraft!(answer, `${fresh.controller.scope}:other`)
+      })
+      expect(onDraft).not.toHaveBeenCalled()
+      await click(bringButton(screen.host)!)
+      expect(onDraft).toHaveBeenCalledTimes(1)
+      expect(onDraft).toHaveBeenCalledWith(answer)
+      expect(onSend).not.toHaveBeenCalled()
+    } finally { await screen.unmount(); surface.mockRestore() }
+  })
+
+  it('checks the current plain draft, busy state and combined UTF-8 limit without truncating either side', async () => {
+    const { client, pending } = foregroundClient()
+    const onDraft = vi.fn(), onSend = vi.fn()
+    const thread = singleThread()
+    const show = (over: Partial<ViewProps> = {}) => view(client, thread, [], { draft: '初稿', onDraft, onSend, ...over })
+    const screen = await render(show())
+    try {
+      await enterAsk(screen.host)
+      await typeInto(askInput(screen.host), '问题')
+      await click(askSubmit(screen.host))
+      await settlePending(pending[0]!, { isolated: true, threadId: 'th-1', text: '答' })
+      for (const blocked of [{ sending: true }, { pendingConfirmationIds: ['pending'] }, { draft: '＠Nova' }]) {
+        await screen.rerender(show(blocked))
+        expect(bringButton(screen.host)?.disabled).toBe(true)
+        await click(bringButton(screen.host)!)
+      }
+      const full = 'a'.repeat(1_048_576 - 4) // LF + 答 occupy four bytes.
+      await screen.rerender(show({ draft: `${full}a` }))
+      expect(bringButton(screen.host)?.disabled).toBe(true)
+      expect(screen.host.textContent).toContain('追加后将超过草稿上限，原草稿未更改。')
+      await click(bringButton(screen.host)!)
+      expect(onDraft).not.toHaveBeenCalled()
+      expect(askAnswer(screen.host)?.textContent).toBe('答')
+      await screen.rerender(show({ draft: full }))
+      expect(bringButton(screen.host)?.disabled).toBe(false)
+      await click(bringButton(screen.host)!)
+      expect(onDraft).toHaveBeenCalledTimes(1)
+      expect(onDraft).toHaveBeenCalledWith(`${full}\n答`)
+      expect(onSend).not.toHaveBeenCalled()
+    } finally { await screen.unmount() }
+  })
+
+  it('does not lend a foreign or invalid root a draft action, even if isolated quick ask is available', async () => {
+    for (const root of [activeRun({ executionEpoch: 0 }), activeRun({ threadId: 'th-2' })]) {
+      const { client, pending } = foregroundClient()
+      const onDraft = vi.fn()
+      const screen = await render(view(client, singleThread([root]), [], { onDraft }))
+      try {
+        await enterAsk(screen.host)
+        await typeInto(askInput(screen.host), '问题')
+        await click(askSubmit(screen.host))
+        await settlePending(pending[0]!, { isolated: true, threadId: 'th-1', text: '公开答复' })
+        expect(bringButton(screen.host)?.disabled).toBe(true)
+        await click(bringButton(screen.host)!)
+        expect(onDraft).not.toHaveBeenCalled()
+      } finally { await screen.unmount() }
     }
   })
 

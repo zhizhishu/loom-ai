@@ -5,6 +5,7 @@ import { ConfirmDialog, SurfaceDialog } from './Controls'
 import { VoiceDraft } from './VoiceDraft'
 import {
   CANVAS_TEACHING_MAX_DESCRIPTION,
+  CANVAS_TEACHING_MAX_FAILURE_NOTE,
   CANVAS_TEACHING_MAX_NARRATION,
   CANVAS_TEACHING_MAX_STEP_DETAIL,
   CANVAS_TEACHING_MAX_STEP_TITLE,
@@ -18,7 +19,9 @@ import {
   canvasTeachCandidates,
   canvasTeachImageCount,
   createTeachDraft,
+  createTeachRepracticeTarget,
   hasSuspectedCredential,
+  isTeachRepracticeCurrent,
   isTeachTrialCurrent,
   moveTeachStep,
   redoTeachHistory,
@@ -33,12 +36,14 @@ import {
   setTeachTitle,
   startTeachHistory,
   teachPreviewEntries,
+  teachRepracticeStepViews,
   teachTrialStepViews,
   undoTeachHistory,
   updateTeachStep,
   updateTeachRevisionDetail,
   type TeachCandidate,
   type TeachHistory,
+  type TeachRepracticeTarget,
   type TeachRevisionBlockReason,
   type TeachRevisionSuggestion,
   type TeachTrial
@@ -102,6 +107,8 @@ export function CanvasTeaching({ open, theme, board, initialSelectedIds, onClose
   const [revisionSelected, setRevisionSelected] = useState<string[]>([])
   const [revisionList, setRevisionList] = useState<TeachRevisionSuggestion[] | null>(null)
   const [revisionError, setRevisionError] = useState<TeachRevisionBlockReason | null>(null)
+  const [repracticeTarget, setRepracticeTarget] = useState<TeachRepracticeTarget | null>(null)
+  const [repracticeActive, setRepracticeActive] = useState(false)
   const boardIdRef = useRef(board.id)
 
   useEffect(() => {
@@ -115,7 +122,15 @@ export function CanvasTeaching({ open, theme, board, initialSelectedIds, onClose
     setRevisionSelected([])
     setRevisionList(null)
     setRevisionError(null)
+    setRepracticeTarget(null)
+    setRepracticeActive(false)
   }, [board.id, initialDraft])
+
+  useEffect(() => {
+    if (open) return
+    setRepracticeTarget(null)
+    setRepracticeActive(false)
+  }, [open])
 
   const activeHistory = history.present.boardId === board.id ? history : startTeachHistory(initialDraft)
   const apply = (mutate: (current: TeachHistory) => TeachHistory): void => {
@@ -134,6 +149,18 @@ export function CanvasTeaching({ open, theme, board, initialSelectedIds, onClose
   const trialCurrent = isTeachTrialCurrent(draft, trial)
   const trialViews = useMemo(() => teachTrialStepViews(draft, trial), [draft, trial])
   const trialConfirmed = trialViews.filter(view => view.status !== 'pending').length
+  const repracticeCurrent = isTeachRepracticeCurrent(draft, repracticeTarget)
+  const repracticeViews = useMemo(
+    () => teachRepracticeStepViews(draft, trial, repracticeTarget),
+    [draft, trial, repracticeTarget]
+  )
+  const repracticeConfirmed = repracticeViews.filter(view => view.status !== 'pending').length
+  // Stale, expired or foreign re-practice targets are cleared, never carried to another draft.
+  useEffect(() => {
+    if (repracticeCurrent) return
+    setRepracticeTarget(null)
+    setRepracticeActive(false)
+  }, [repracticeCurrent])
   const previewEntries = useMemo(() => teachPreviewEntries(draft), [draft])
   const safePreviewIndex = previewEntries.length === 0 ? 0 : Math.min(previewIndex, previewEntries.length - 1)
   const previewEntry = previewEntries[safePreviewIndex] ?? null
@@ -175,12 +202,15 @@ export function CanvasTeaching({ open, theme, board, initialSelectedIds, onClose
 
   const adoptRevision = (): void => {
     if (!revisionList) return
+    const changedStepIds = revisionList.map(suggestion => suggestion.stepId)
     const outcome = adoptTeachRevision(activeHistory, trial, revisionList)
     if (!outcome.adopted) {
       setRevisionError(outcome.reason ?? 'stale')
       return
     }
     apply(current => current === activeHistory ? outcome.history : current)
+    setRepracticeTarget(createTeachRepracticeTarget(outcome.history.present, changedStepIds))
+    setRepracticeActive(false)
     setRevisionSelected([])
     setRevisionList(null)
     setRevisionError(null)
@@ -201,6 +231,12 @@ export function CanvasTeaching({ open, theme, board, initialSelectedIds, onClose
     }
   }
 
+  const closeTeaching = (): void => {
+    setRepracticeTarget(null)
+    setRepracticeActive(false)
+    onClose()
+  }
+
   if (!open) return null
 
   return <>
@@ -209,7 +245,7 @@ export function CanvasTeaching({ open, theme, board, initialSelectedIds, onClose
       theme={theme}
       title={t('画布技能教学')}
       description={t('把明确选择的画布步骤、箭头和口述整理成可编辑、可预演的 SKILL.md 草稿。')}
-      onClose={onClose}
+      onClose={closeTeaching}
       className="ln-canvas-ai-dialog"
     >
       <div className="ln-canvas-form" data-testid="canvas-teaching">
@@ -484,12 +520,97 @@ export function CanvasTeaching({ open, theme, board, initialSelectedIds, onClose
           </div>
         </fieldset>
 
+        {repracticeCurrent && repracticeViews.length > 0 && <fieldset className="ln-canvas-ai-section" data-testid="canvas-teach-repractice">
+          <legend>{t('本次修订复练')}</legend>
+          <p className="ln-canvas-ai-hint" role="note">{t('只复练本次采纳修订修改的步骤；未复验的步骤保持未确认，不会自动标为通过或自动执行。失败后可再次走修订流程。')}</p>
+          {!repracticeActive
+            ? <>
+              <div data-testid="canvas-teach-repractice-targets">
+                {repracticeViews.map(view => {
+                  const step = draft.steps.find(item => item.id === view.stepId)
+                  if (!step) return null
+                  const statusLabel = view.status === 'passed' ? t('已通过') : view.status === 'failed' ? t('未通过') : t('待确认')
+                  return <p key={view.stepId} className="ln-canvas-ai-hint" data-repractice-target-step={view.stepId} data-repractice-target-status={view.status}>
+                    <strong>{t('第 {0} 步：{1}', ordinalOf(view.stepId), step.title || t('步骤'))}</strong>
+                    {' · '}{statusLabel}
+                  </p>
+                })}
+              </div>
+              <div className="ln-canvas-form-actions">
+                <button
+                  type="button"
+                  className="ln-canvas-primary"
+                  aria-label={uiAttribute('复练修改步骤')}
+                  onClick={() => setRepracticeActive(true)}
+                >{t('复练修改步骤')}</button>
+              </div>
+            </>
+            : <>
+              <p className="ln-canvas-ai-hint" role="status" aria-live="polite">{t('已确认 {0} / {1} 步', repracticeConfirmed, repracticeViews.length)}</p>
+              {repracticeViews.map(view => {
+                const step = draft.steps.find(item => item.id === view.stepId)
+                if (!step) return null
+                const ordinal = ordinalOf(view.stepId)
+                const statusLabel = view.status === 'passed' ? t('已通过') : view.status === 'failed' ? t('未通过') : t('待确认')
+                return <fieldset key={view.stepId} className="ln-canvas-ai-section" data-repractice-step={view.stepId} data-repractice-status={view.status}>
+                  <legend>{t('第 {0} 步复练：{1}', ordinal, statusLabel)}</legend>
+                  <p className="ln-canvas-ai-hint"><strong>{step.title}</strong>{step.detail ? ` — ${step.detail}` : ''}</p>
+                  <div className="ln-canvas-form-actions">
+                    <button
+                      type="button"
+                      className="ln-canvas-quiet"
+                      aria-label={uiAttribute('复练第 {0} 步标记通过', ordinal)}
+                      aria-pressed={view.status === 'passed'}
+                      onClick={() => setTrial(previous => recordTeachTrialStep(draft, previous, view.stepId, 'passed'))}
+                    >{t('标记通过')}</button>
+                    <button
+                      type="button"
+                      className="ln-canvas-quiet"
+                      aria-label={uiAttribute('复练第 {0} 步标记失败', ordinal)}
+                      aria-pressed={view.status === 'failed'}
+                      onClick={() => setTrial(previous => recordTeachTrialStep(draft, previous, view.stepId, 'failed', view.note))}
+                    >{t('标记失败')}</button>
+                    <button
+                      type="button"
+                      className="ln-canvas-quiet"
+                      disabled={view.status === 'pending'}
+                      aria-label={uiAttribute('复练第 {0} 步重新验证', ordinal)}
+                      onClick={() => setTrial(previous => reverifyTeachTrialStep(draft, previous, view.stepId))}
+                    >{t('重新验证')}</button>
+                  </div>
+                  {view.status === 'failed' && <label className="ln-canvas-field">
+                    <span>{t('失败说明')}</span>
+                    <textarea
+                      aria-label={t('复练第 {0} 步失败说明', ordinal)}
+                      value={view.note}
+                      maxLength={CANVAS_TEACHING_MAX_FAILURE_NOTE}
+                      rows={2}
+                      placeholder={uiAttribute('记录你看到的实际失败情况…')}
+                      onChange={event => {
+                        const value = event.currentTarget.value
+                        setTrial(previous => setTeachTrialFailureNote(draft, previous, view.stepId, value))
+                      }}
+                    />
+                  </label>}
+                </fieldset>
+              })}
+              <div className="ln-canvas-form-actions">
+                <button
+                  type="button"
+                  className="ln-canvas-quiet"
+                  aria-label={uiAttribute('退出复练')}
+                  onClick={() => setRepracticeActive(false)}
+                >{t('退出复练')}</button>
+              </div>
+            </>}
+        </fieldset>}
+
         {exportStatus === 'failed' && <p className="ln-canvas-ai-hint" role="alert">{t('导出失败，请重试')}</p>}
         {exportStatus === 'requested' && <p className="ln-canvas-ai-hint" role="status" aria-live="polite">
           {t('已请求导出 SKILL.md 草稿及手动试跑核对记录：未保存到技能库，未授予权限，也不会自动执行。')}
         </p>}
         <footer className="ln-canvas-form-actions">
-          <button type="button" className="ln-canvas-quiet" onClick={onClose}>{t('关闭')}</button>
+          <button type="button" className="ln-canvas-quiet" onClick={closeTeaching}>{t('关闭')}</button>
           <button
             type="button"
             className="ln-canvas-primary"

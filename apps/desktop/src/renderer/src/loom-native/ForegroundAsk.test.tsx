@@ -3,7 +3,7 @@ import { act, type ReactElement } from 'react'
 import { createRoot } from 'react-dom/client'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ThreadClient } from '../camp-client'
-import { ForegroundAsk, appendDictationText, foregroundAskParams, readForegroundAskAnswer, readForegroundAskCacheReadTokens, useForegroundAsk } from './ForegroundAsk'
+import { ForegroundAsk, appendDictationText, foregroundAskParams, readForegroundAskAnswer, readForegroundAskCacheReadTokens, useForegroundAsk, type ForegroundAskController } from './ForegroundAsk'
 import { subagentUsageText } from './subagent-usage'
 
 type VoiceProps = { onText(value: string): void; reply?: string; disabled?: boolean }
@@ -53,7 +53,8 @@ function fakeClient() {
 }
 
 function Harness({ client, threadId, scopeKey = null, timeoutMs = 30_000, draft = '', plainText = false,
-  canSupplement = false, onSupplement, supplementKey = null, canStartNewTask = false, onStartNewTask }: {
+  canSupplement = false, onSupplement, supplementKey = null, canStartNewTask = false, onStartNewTask,
+  canBringAnswerToDraft, onBringAnswerToDraft }: {
   client: ThreadClient | null
   threadId: string | null
   scopeKey?: string | null
@@ -65,12 +66,29 @@ function Harness({ client, threadId, scopeKey = null, timeoutMs = 30_000, draft 
   supplementKey?: string | null
   canStartNewTask?: boolean
   onStartNewTask?(): void
+  canBringAnswerToDraft?: boolean
+  onBringAnswerToDraft?(answer: string, scope: string): void
 }) {
   const controller = useForegroundAsk({ client, threadId, scopeKey, timeoutMs })
   // Mirror production ConversationView: the foreground surface is keyed by the full scope identity.
   return <ForegroundAsk key={scopeKey} controller={controller} draft={draft} plainText={plainText}
     canSupplement={canSupplement} onSupplement={onSupplement} supplementKey={supplementKey}
-    canStartNewTask={canStartNewTask} onStartNewTask={onStartNewTask}/>
+    canStartNewTask={canStartNewTask} onStartNewTask={onStartNewTask}
+    canBringAnswerToDraft={canBringAnswerToDraft} onBringAnswerToDraft={onBringAnswerToDraft}/>
+}
+
+function fakeController(overrides: Partial<ForegroundAskController> = {}): ForegroundAskController {
+  return {
+    scope: 'client-1:th-1:run-1:7',
+    text: '当前问题',
+    answer: '公开答复正文',
+    status: 'answered',
+    pending: false,
+    cancelWait: vi.fn(),
+    setText: vi.fn(),
+    ask: vi.fn(async () => {}),
+    ...overrides
+  }
 }
 
 interface Mounted {
@@ -122,6 +140,13 @@ const submitButton = (host: HTMLElement): HTMLButtonElement =>
   host.querySelector<HTMLButtonElement>('[data-testid="foreground-ask-submit"]') as HTMLButtonElement
 const answerOf = (host: HTMLElement): HTMLElement | null =>
   host.querySelector<HTMLElement>('[data-testid="foreground-ask-answer"]')
+const bringButton = (host: HTMLElement): HTMLButtonElement | null =>
+  host.querySelector<HTMLButtonElement>('[data-testid="foreground-ask-bring"]')
+function reactOnClick(element: HTMLElement): (() => void) | null {
+  const key = Object.keys(element).find(key => key.startsWith('__reactProps$'))
+  const props = key ? (element as unknown as Record<string, { onClick?: () => void }>)[key] : undefined
+  return props?.onClick ?? null
+}
 
 beforeEach(() => { voice.props = null; voice.instances = []; voice.onDisposeText = null })
 
@@ -223,6 +248,375 @@ describe('ForegroundAsk', () => {
       expect(askInput(screen.host).value).toBe('原草稿正文')
       expect(request).not.toHaveBeenCalled()
       expect(pending).toHaveLength(0)
+    } finally {
+      await screen.unmount()
+    }
+  })
+
+  it('offers bring-to-draft only after an opted-in answered non-pending reply and passes the full public answer and scope on click', async () => {
+    const { client, request, pending } = fakeClient()
+    const onBringAnswerToDraft = vi.fn()
+    const screen = await render(<Harness client={client} threadId="th-1" scopeKey="run-1:7"
+      canBringAnswerToDraft onBringAnswerToDraft={onBringAnswerToDraft}/>)
+    try {
+      expect(bringButton(screen.host)).toBeNull()
+      await typeInto(askInput(screen.host), '问题文本不应被带回')
+      await click(submitButton(screen.host))
+      expect(bringButton(screen.host)).toBeNull()
+      expect(onBringAnswerToDraft).not.toHaveBeenCalled()
+
+      await resolve(pending[0]!, { isolated: true, threadId: 'th-1', text: '  公开答复正文  ', reasoning: '私有推理' })
+      expect(screen.host.textContent).toContain('使用前台配置，不存历史。')
+      const bring = bringButton(screen.host)
+      expect(bring).not.toBeNull()
+      expect(bring?.textContent).toBe('带回草稿')
+      expect(bring?.className).toContain('ln-action')
+      expect(bring?.title).toBe('仅在点击后把公开答复带回草稿')
+      expect(bring?.disabled).toBe(false)
+      expect(onBringAnswerToDraft).not.toHaveBeenCalled()
+      expect(request).toHaveBeenCalledTimes(1)
+
+      await click(bring as HTMLButtonElement)
+      expect(onBringAnswerToDraft).toHaveBeenCalledTimes(1)
+      const [answer, scope] = onBringAnswerToDraft.mock.calls[0] as [string, string]
+      expect(answer).toBe('  公开答复正文  ')
+      expect(answer).not.toContain('私有推理')
+      expect(answer).not.toContain('问题文本不应被带回')
+      expect(scope).toMatch(/^[^:]+:th-1:run-1:7$/)
+      expect(request).toHaveBeenCalledTimes(1)
+      expect(askInput(screen.host).value).toBe('问题文本不应被带回')
+      expect(answerOf(screen.host)?.textContent).toBe('  公开答复正文  ')
+    } finally {
+      await screen.unmount()
+    }
+  })
+
+  it('passes the exact current controller answer and scope once and rejects a mutated stale controller', async () => {
+    const onBringAnswerToDraft = vi.fn()
+    const controller = fakeController({ scope: 'client-9:th-9:run-9:42', answer: '  完整公开答复  ' })
+    const screen = await render(<ForegroundAsk controller={controller} draft="" plainText={false}
+      canBringAnswerToDraft onBringAnswerToDraft={onBringAnswerToDraft}/>)
+    try {
+      const bring = bringButton(screen.host)
+      expect(bring).not.toBeNull()
+      await click(bring as HTMLButtonElement)
+      expect(onBringAnswerToDraft).toHaveBeenCalledTimes(1)
+      expect(onBringAnswerToDraft).toHaveBeenCalledWith('  完整公开答复  ', 'client-9:th-9:run-9:42')
+
+      const stale = fakeController({ scope: 'scope-a', answer: 'A 公开答复' })
+      await screen.rerender(<ForegroundAsk controller={stale} draft="" plainText={false}
+        canBringAnswerToDraft onBringAnswerToDraft={onBringAnswerToDraft}/>)
+      const staleBring = bringButton(screen.host) as HTMLButtonElement
+      stale.scope = 'scope-b'
+      stale.answer = 'B 私有变化'
+      await click(staleBring)
+      expect(onBringAnswerToDraft).toHaveBeenCalledTimes(1)
+    } finally {
+      await screen.unmount()
+    }
+  })
+
+  it('hides bring-to-draft without both host props and never delivers when the host disables it', async () => {
+    const first = fakeClient()
+    const plain = await render(<Harness client={first.client} threadId="th-1"/>)
+    try {
+      await typeInto(askInput(plain.host), '默认不显示')
+      await click(submitButton(plain.host))
+      await resolve(first.pending[0]!, { isolated: true, threadId: 'th-1', text: '默认回答' })
+      expect(bringButton(plain.host)).toBeNull()
+    } finally {
+      await plain.unmount()
+    }
+
+    const onBringAnswerToDraft = vi.fn()
+    const disabled = await render(<Harness client={first.client} threadId="th-1" scopeKey="run-1:7"
+      canBringAnswerToDraft={false} onBringAnswerToDraft={onBringAnswerToDraft}/>)
+    try {
+      await typeInto(askInput(disabled.host), '禁用不投递')
+      await click(submitButton(disabled.host))
+      expect(first.pending).toHaveLength(2)
+      await resolve(first.pending[1]!, { isolated: true, threadId: 'th-1', text: '禁用回答' })
+      const bring = bringButton(disabled.host)
+      expect(bring).not.toBeNull()
+      expect(bring?.disabled).toBe(true)
+      await click(bring as HTMLButtonElement)
+      expect(onBringAnswerToDraft).not.toHaveBeenCalled()
+      await act(async () => {
+        bring?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+      })
+      expect(onBringAnswerToDraft).not.toHaveBeenCalled()
+    } finally {
+      await disabled.unmount()
+    }
+
+    const callbackOnly = await render(<Harness client={first.client} threadId="th-1" scopeKey="run-1:7"
+      onBringAnswerToDraft={onBringAnswerToDraft}/>)
+    try {
+      await typeInto(askInput(callbackOnly.host), '缺开关')
+      await click(submitButton(callbackOnly.host))
+      expect(first.pending).toHaveLength(3)
+      await resolve(first.pending[2]!, { isolated: true, threadId: 'th-1', text: '缺开关回答' })
+      expect(bringButton(callbackOnly.host)).toBeNull()
+    } finally {
+      await callbackOnly.unmount()
+    }
+  })
+
+  it('never offers or delivers while pending, failed, expired or after a late answer', async () => {
+    const { client, pending } = fakeClient()
+    const onBringAnswerToDraft = vi.fn()
+    const screen = await render(<Harness client={client} threadId="th-1" timeoutMs={10}
+      canBringAnswerToDraft onBringAnswerToDraft={onBringAnswerToDraft}/>)
+    try {
+      await typeInto(askInput(screen.host), '会过期')
+      await click(submitButton(screen.host))
+      expect(bringButton(screen.host)).toBeNull()
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 60)) })
+      expect(screen.host.textContent).toContain('这次问答已过期，请重新提问。')
+      expect(bringButton(screen.host)).toBeNull()
+      await resolve(pending[0]!, { isolated: true, threadId: 'th-1', text: '迟到回答' })
+      expect(answerOf(screen.host)).toBeNull()
+      expect(bringButton(screen.host)).toBeNull()
+      expect(onBringAnswerToDraft).not.toHaveBeenCalled()
+    } finally {
+      await screen.unmount()
+    }
+
+    const failedClient = fakeClient()
+    const failed = await render(<Harness client={failedClient.client} threadId="th-1"
+      canBringAnswerToDraft onBringAnswerToDraft={onBringAnswerToDraft}/>)
+    try {
+      await typeInto(askInput(failed.host), '失败问题')
+      await click(submitButton(failed.host))
+      expect(bringButton(failed.host)).toBeNull()
+      await reject(failedClient.pending[0]!, new Error('失败'))
+      expect(bringButton(failed.host)).toBeNull()
+      expect(onBringAnswerToDraft).not.toHaveBeenCalled()
+    } finally {
+      await failed.unmount()
+    }
+
+    const pendingController = fakeController({ status: 'answered', pending: true })
+    const pendingScreen = await render(<ForegroundAsk controller={pendingController} draft="" plainText={false}
+      canBringAnswerToDraft onBringAnswerToDraft={onBringAnswerToDraft}/>)
+    try {
+      expect(bringButton(pendingScreen.host)).toBeNull()
+    } finally {
+      await pendingScreen.unmount()
+    }
+  })
+
+  it('never delivers an old-scope answer and arms only the new scope after switching', async () => {
+    const first = fakeClient()
+    const onBringAnswerToDraft = vi.fn()
+    const screen = await render(<Harness client={first.client} threadId="th-1" scopeKey="run-1:7"
+      canBringAnswerToDraft onBringAnswerToDraft={onBringAnswerToDraft}/>)
+    try {
+      await typeInto(askInput(screen.host), '旧作用域问题')
+      await click(submitButton(screen.host))
+      await resolve(first.pending[0]!, { isolated: true, threadId: 'th-1', text: '旧作用域回答' })
+      expect(bringButton(screen.host)).not.toBeNull()
+
+      await typeInto(askInput(screen.host), '旧作用域迟到问题')
+      await click(submitButton(screen.host))
+      expect(first.pending).toHaveLength(2)
+      await screen.rerender(<Harness client={first.client} threadId="th-1" scopeKey="run-1:8"
+        canBringAnswerToDraft onBringAnswerToDraft={onBringAnswerToDraft}/>)
+      expect(answerOf(screen.host)).toBeNull()
+      expect(bringButton(screen.host)).toBeNull()
+      await resolve(first.pending[1]!, { isolated: true, threadId: 'th-1', text: '旧作用域迟到回答' })
+      expect(answerOf(screen.host)).toBeNull()
+      expect(bringButton(screen.host)).toBeNull()
+      expect(onBringAnswerToDraft).not.toHaveBeenCalled()
+
+      await typeInto(askInput(screen.host), '新作用域问题')
+      await click(submitButton(screen.host))
+      expect(first.pending).toHaveLength(3)
+      await resolve(first.pending[2]!, { isolated: true, threadId: 'th-1', text: '新作用域回答' })
+      const bring = bringButton(screen.host)
+      expect(bring).not.toBeNull()
+      await click(bring as HTMLButtonElement)
+      expect(onBringAnswerToDraft).toHaveBeenCalledTimes(1)
+      expect(onBringAnswerToDraft).toHaveBeenCalledWith('新作用域回答', expect.stringMatching(/:th-1:run-1:8$/))
+    } finally {
+      await screen.unmount()
+    }
+  })
+
+  it('delivers once for repeated rapid clicks and re-arms only for a new answered result', async () => {
+    const { client, pending } = fakeClient()
+    const onBringAnswerToDraft = vi.fn()
+    const screen = await render(<Harness client={client} threadId="th-1" scopeKey="run-1:7"
+      canBringAnswerToDraft onBringAnswerToDraft={onBringAnswerToDraft}/>)
+    try {
+      await typeInto(askInput(screen.host), '第一次问')
+      await click(submitButton(screen.host))
+      await resolve(pending[0]!, { isolated: true, threadId: 'th-1', text: '同一答复' })
+      const bring = bringButton(screen.host) as HTMLButtonElement
+      expect(bring).not.toBeNull()
+      await act(async () => { bring.click(); bring.click(); bring.click() })
+      expect(onBringAnswerToDraft).toHaveBeenCalledTimes(1)
+      await click(bring)
+      expect(onBringAnswerToDraft).toHaveBeenCalledTimes(1)
+
+      await typeInto(askInput(screen.host), '第二次问')
+      await click(submitButton(screen.host))
+      expect(bringButton(screen.host)).toBeNull()
+      await resolve(pending[1]!, { isolated: true, threadId: 'th-1', text: '同一答复' })
+      const nextBring = bringButton(screen.host) as HTMLButtonElement
+      expect(nextBring).not.toBeNull()
+      expect(nextBring.disabled).toBe(false)
+      await click(nextBring)
+      expect(onBringAnswerToDraft).toHaveBeenCalledTimes(2)
+    } finally {
+      await screen.unmount()
+    }
+  })
+
+  it('re-enables the bring action when the host flips canBringAnswerToDraft to true without changing the answer', async () => {
+    const { client, pending } = fakeClient()
+    const onBringAnswerToDraft = vi.fn()
+    const props = (canBringAnswerToDraft: boolean) => ({ client, threadId: 'th-1', scopeKey: 'run-1:7',
+      canBringAnswerToDraft, onBringAnswerToDraft })
+    const screen = await render(<Harness {...props(false)}/>)
+    try {
+      await typeInto(askInput(screen.host), '开关问题')
+      await click(submitButton(screen.host))
+      await resolve(pending[0]!, { isolated: true, threadId: 'th-1', text: '开关回答' })
+      expect(bringButton(screen.host)?.disabled).toBe(true)
+      await screen.rerender(<Harness {...props(true)}/>)
+      const bring = bringButton(screen.host)
+      expect(bring?.disabled).toBe(false)
+      await click(bring as HTMLButtonElement)
+      expect(onBringAnswerToDraft).toHaveBeenCalledTimes(1)
+      expect(onBringAnswerToDraft).toHaveBeenCalledWith('开关回答', expect.stringMatching(/:th-1:run-1:7$/))
+    } finally {
+      await screen.unmount()
+    }
+  })
+
+  it('hides the bring action while supplement or new-task route is active and keeps the answer on returning to quick ask', async () => {
+    const { client, request, pending } = fakeClient()
+    const onBringAnswerToDraft = vi.fn()
+    const onSupplement = vi.fn(), onStartNewTask = vi.fn()
+    const screen = await render(<Harness client={client} threadId="th-1" scopeKey="run-1:7"
+      draft="补充：只看桌面" plainText canSupplement onSupplement={onSupplement} supplementKey="run-1:7"
+      canStartNewTask onStartNewTask={onStartNewTask} canBringAnswerToDraft onBringAnswerToDraft={onBringAnswerToDraft}/>)
+    try {
+      await typeInto(askInput(screen.host), '快问问题')
+      await click(submitButton(screen.host))
+      await resolve(pending[0]!, { isolated: true, threadId: 'th-1', text: '快问回答' })
+      expect(bringButton(screen.host)).not.toBeNull()
+
+      await click(screen.host.querySelector<HTMLButtonElement>('[data-testid="foreground-mode-new-task"]') as HTMLButtonElement)
+      expect(screen.host.querySelector('[data-testid="foreground-route-confirm"]')).not.toBeNull()
+      expect(bringButton(screen.host)).toBeNull()
+      await click(screen.host.querySelector<HTMLButtonElement>('[data-testid="foreground-mode-supplement"]') as HTMLButtonElement)
+      expect(bringButton(screen.host)).toBeNull()
+      await click(screen.host.querySelector<HTMLButtonElement>('[data-testid="foreground-mode-ask"]') as HTMLButtonElement)
+      expect(answerOf(screen.host)?.textContent).toBe('快问回答')
+      expect(bringButton(screen.host)).not.toBeNull()
+      expect(onBringAnswerToDraft).not.toHaveBeenCalled()
+      expect(onSupplement).not.toHaveBeenCalled()
+      expect(onStartNewTask).not.toHaveBeenCalled()
+      expect(request).toHaveBeenCalledTimes(1)
+      expect(askInput(screen.host).value).toBe('快问问题')
+    } finally {
+      await screen.unmount()
+    }
+  })
+
+  it('rejects bring-to-draft during IME composition without consuming the latch, then delivers after compositionend', async () => {
+    const { client, pending } = fakeClient()
+    const onBringAnswerToDraft = vi.fn()
+    const screen = await render(<Harness client={client} threadId="th-1" scopeKey="run-1:7"
+      canBringAnswerToDraft onBringAnswerToDraft={onBringAnswerToDraft}/>)
+    try {
+      await typeInto(askInput(screen.host), '输入法问题')
+      await click(submitButton(screen.host))
+      await resolve(pending[0]!, { isolated: true, threadId: 'th-1', text: '输入法答复' })
+      const bring = bringButton(screen.host) as HTMLButtonElement
+      expect(bring).not.toBeNull()
+      await act(async () => { askInput(screen.host).dispatchEvent(new Event('compositionstart', { bubbles: true })) })
+      await click(bring)
+      expect(onBringAnswerToDraft).not.toHaveBeenCalled()
+      await click(bring)
+      expect(onBringAnswerToDraft).not.toHaveBeenCalled()
+      await act(async () => { askInput(screen.host).dispatchEvent(new Event('compositionend', { bubbles: true })) })
+      await click(bring)
+      expect(onBringAnswerToDraft).toHaveBeenCalledTimes(1)
+      expect(onBringAnswerToDraft).toHaveBeenCalledWith('输入法答复', expect.stringMatching(/:th-1:run-1:7$/))
+      await click(bring)
+      expect(onBringAnswerToDraft).toHaveBeenCalledTimes(1)
+    } finally {
+      await screen.unmount()
+    }
+  })
+
+  it('does not offer or deliver a blank scope or blank answer', async () => {
+    const onBringAnswerToDraft = vi.fn()
+    const cases = [
+      { scope: 'scope-a', answer: '' },
+      { scope: 'scope-a', answer: '   \n\t ' },
+      { scope: '', answer: '公开答复' },
+      { scope: '   ', answer: '公开答复' }
+    ]
+    for (const overrides of cases) {
+      const screen = await render(<ForegroundAsk controller={fakeController(overrides)} draft="" plainText={false}
+        canBringAnswerToDraft onBringAnswerToDraft={onBringAnswerToDraft}/>)
+      try {
+        expect(bringButton(screen.host)).toBeNull()
+      } finally {
+        await screen.unmount()
+      }
+    }
+    expect(onBringAnswerToDraft).not.toHaveBeenCalled()
+  })
+
+  it('never revives a stale event handler after disable, unmount or scope A→B→A', async () => {
+    const onBringAnswerToDraft = vi.fn()
+    const renderWith = (controller: ForegroundAskController, canBringAnswerToDraft = true) =>
+      <ForegroundAsk controller={controller} draft="" plainText={false}
+        canBringAnswerToDraft={canBringAnswerToDraft} onBringAnswerToDraft={onBringAnswerToDraft}/>
+
+    const disabledController = fakeController({ scope: 'scope-d', answer: '禁用前答复' })
+    const disabledScreen = await render(renderWith(disabledController))
+    try {
+      const oldDisabledHandler = reactOnClick(bringButton(disabledScreen.host) as HTMLElement)
+      expect(oldDisabledHandler).not.toBeNull()
+      await disabledScreen.rerender(renderWith(disabledController, false))
+      await act(async () => { oldDisabledHandler!() })
+      expect(onBringAnswerToDraft).not.toHaveBeenCalled()
+      await disabledScreen.rerender(renderWith(disabledController, true))
+      await act(async () => { oldDisabledHandler!() })
+      expect(onBringAnswerToDraft).not.toHaveBeenCalled()
+      await click(bringButton(disabledScreen.host) as HTMLButtonElement)
+      expect(onBringAnswerToDraft).toHaveBeenCalledTimes(1)
+    } finally {
+      await disabledScreen.unmount()
+    }
+
+    onBringAnswerToDraft.mockClear()
+    const unmountController = fakeController({ scope: 'scope-u', answer: '卸载答复' })
+    const unmountScreen = await render(renderWith(unmountController))
+    const unmountHandler = reactOnClick(bringButton(unmountScreen.host) as HTMLElement)
+    expect(unmountHandler).not.toBeNull()
+    await unmountScreen.unmount()
+    await act(async () => { unmountHandler!() })
+    expect(onBringAnswerToDraft).not.toHaveBeenCalled()
+
+    const controllerA1 = fakeController({ scope: 'scope-a', answer: 'A 答复' })
+    const screen = await render(renderWith(controllerA1))
+    try {
+      const oldAHandler = reactOnClick(bringButton(screen.host) as HTMLElement)
+      expect(oldAHandler).not.toBeNull()
+      await screen.rerender(renderWith(fakeController({ scope: 'scope-b', answer: 'B 答复' })))
+      await screen.rerender(renderWith(fakeController({ scope: 'scope-a', answer: 'A 答复' })))
+      await act(async () => { oldAHandler!() })
+      expect(onBringAnswerToDraft).not.toHaveBeenCalled()
+      await click(bringButton(screen.host) as HTMLButtonElement)
+      expect(onBringAnswerToDraft).toHaveBeenCalledTimes(1)
+      expect(onBringAnswerToDraft).toHaveBeenCalledWith('A 答复', 'scope-a')
     } finally {
       await screen.unmount()
     }

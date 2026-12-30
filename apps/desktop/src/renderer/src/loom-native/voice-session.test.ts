@@ -101,6 +101,7 @@ function makeEvents() {
     end: vi.fn(),
     error: vi.fn(),
     speaking: vi.fn(),
+    speakEnd: vi.fn(),
     speakError: vi.fn()
   }
   const handlers: VoiceSessionEvents = {
@@ -109,6 +110,7 @@ function makeEvents() {
     onDictationEnd: calls.end,
     onDictationError: calls.error,
     onSpeakingChange: calls.speaking,
+    onSpeakEnd: calls.speakEnd,
     onSpeakError: calls.speakError
   }
   return { calls, handlers }
@@ -417,6 +419,57 @@ describe('VoiceSession manual reply playback', () => {
     expect(withLocal.synth.cancel).toHaveBeenCalledTimes(1)
     expect(localSession.speakReply('   ', 'zh-CN')).toBe('error')
     expect(withLocal.synth.cancel).toHaveBeenCalledTimes(1)
+  })
+
+  it('emits onSpeakEnd only for the normal end of the current utterance', () => {
+    const { host, utterances, synth } = makeHost({ voices: [{ name: 'local', lang: 'zh-CN', localService: true }] })
+    const { calls, handlers } = makeEvents()
+    const session = new VoiceSession(host, handlers)
+
+    expect(session.speakReply('正常读完', 'zh-CN')).toBe('started')
+    const naturalEnd = utterances[0]!.onend
+    utterances[0]!.onend?.()
+    expect(calls.speakEnd).toHaveBeenCalledTimes(1)
+    expect(calls.speakEnd).toHaveBeenLastCalledWith('正常读完')
+    expect(calls.speaking).toHaveBeenLastCalledWith(false)
+    expect(session.isSpeaking).toBe(false)
+    expect(synth.cancel).not.toHaveBeenCalled()
+
+    naturalEnd?.()
+    expect(calls.speakEnd).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not emit onSpeakEnd on stop, error, replacement or dispose', () => {
+    const { host, utterances } = makeHost({ voices: [{ name: 'local', lang: 'zh-CN', localService: true }] })
+    const { calls, handlers } = makeEvents()
+    const session = new VoiceSession(host, handlers)
+
+    expect(session.speakReply('被停止', 'zh-CN')).toBe('started')
+    const stoppedEnd = utterances[0]!.onend
+    session.stopSpeaking()
+    stoppedEnd?.()
+    expect(calls.speakEnd).not.toHaveBeenCalled()
+
+    expect(session.speakReply('出错', 'zh-CN')).toBe('started')
+    const erroredEnd = utterances[1]!.onend
+    utterances[1]!.onerror?.()
+    erroredEnd?.()
+    expect(calls.speakEnd).not.toHaveBeenCalled()
+
+    expect(session.speakReply('旧答复', 'zh-CN')).toBe('started')
+    const replacedEnd = utterances[2]!.onend
+    expect(session.speakReply('新答复', 'zh-CN')).toBe('started')
+    replacedEnd?.()
+    expect(calls.speakEnd).not.toHaveBeenCalled()
+    utterances[3]!.onend?.()
+    expect(calls.speakEnd).toHaveBeenCalledTimes(1)
+    expect(calls.speakEnd).toHaveBeenLastCalledWith('新答复')
+
+    expect(session.speakReply('卸载', 'zh-CN')).toBe('started')
+    const disposedEnd = utterances[4]!.onend
+    session.dispose()
+    disposedEnd?.()
+    expect(calls.speakEnd).toHaveBeenCalledTimes(1)
   })
 
   it('dispose stops both resources and rejects later work', () => {

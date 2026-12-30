@@ -163,6 +163,21 @@ async function settleLazy(): Promise<void> {
   }
 }
 
+async function adoptRevisionOnTwoSteps(onClose = vi.fn()): Promise<{ board: CanvasBoard; stepOne: ReturnType<typeof createNoteCard>; stepTwo: ReturnType<typeof createNoteCard> }> {
+  const stepOne = createNoteCard({ x: 0, y: 0, title: '第一步', text: '原始说明' })
+  const stepTwo = createNoteCard({ x: 200, y: 0, title: '第二步', text: '第二步说明' })
+  const board: CanvasBoard = { ...createBoard('复练板'), cards: [stepOne, stepTwo], arrows: [] }
+  await mountTeaching(board, [`card:${stepOne.id}`, `card:${stepTwo.id}`], onClose)
+  await click(buttonByLabel('第 1 步标记通过', teachingDialog()))
+  await click(buttonByLabel('第 2 步标记失败', teachingDialog()))
+  await typeInto(teachingDialog().querySelector<HTMLTextAreaElement>('textarea[aria-label="第 2 步失败说明"]')!, '按钮没反应')
+  const revision = teachingDialog().querySelector<HTMLElement>('[data-testid="canvas-teach-revision"]')!
+  await click(revision.querySelector('[data-teach-revision-step]'))
+  await click(buttonByLabel('预览试跑修订建议', teachingDialog()))
+  await click(buttonByLabel('采纳修订建议', teachingDialog()))
+  return { board, stepOne, stepTwo }
+}
+
 describe('CanvasTeaching', () => {
   it('prefills only the explicitly selected canvas item and ignores a selected image card', async () => {
     const { board, a, image } = makeBoard()
@@ -465,6 +480,117 @@ describe('CanvasTeaching', () => {
     await click(buttonByLabel('重做编辑', teachingDialog()))
     expect(stepDetails()[1]).toContain('先确认开关已打开')
     expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('shows revised steps after adoption and enters explicit step-by-step re-practice without faking passes', async () => {
+    const fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+    const { blobs } = stubDownloadCapture()
+    const { stepTwo } = await adoptRevisionOnTwoSteps()
+    const stepTwoStepId = `step:card:${stepTwo.id}`
+    const repractice = (): HTMLElement => teachingDialog().querySelector<HTMLElement>('[data-testid="canvas-teach-repractice"]')!
+    expect(repractice()).not.toBeNull()
+    expect(repractice().textContent).toContain('本次修订复练')
+    const targets = Array.from(repractice().querySelectorAll<HTMLElement>('[data-repractice-target-step]'))
+    expect(targets.map(element => element.getAttribute('data-repractice-target-step'))).toEqual([stepTwoStepId])
+    expect(targets[0].textContent).toContain('第 2 步：第二步')
+    expect(targets[0].getAttribute('data-repractice-target-status')).toBe('pending')
+    expect(repractice().querySelector('[data-repractice-step]')).toBeNull()
+    expect(teachingDialog().textContent).toContain('已确认 0 / 2 步')
+    // The full trial remains available after adoption.
+    expect(buttonByLabel('第 1 步标记通过', teachingDialog()).disabled).toBe(false)
+
+    await click(buttonByLabel('复练修改步骤', teachingDialog()))
+    const repracticeSteps = Array.from(repractice().querySelectorAll<HTMLElement>('[data-repractice-step]'))
+    expect(repracticeSteps).toHaveLength(1)
+    expect(repracticeSteps[0].getAttribute('data-repractice-step')).toBe(stepTwoStepId)
+    expect(repracticeSteps[0].getAttribute('data-repractice-status')).toBe('pending')
+    expect(repractice().textContent).toContain('待确认')
+    expect(repractice().textContent).toContain('已确认 0 / 1 步')
+    expect(teachingDialog().querySelector('[data-trial-status="passed"]')).toBeNull()
+
+    await click(buttonByLabel('复练第 2 步标记通过', teachingDialog()))
+    expect(repractice().querySelector('[data-repractice-step]')?.getAttribute('data-repractice-status')).toBe('passed')
+    expect(repractice().textContent).toContain('已确认 1 / 1 步')
+    // Re-practice writes the same real trial records; the untouched step stays pending.
+    expect(teachingDialog().textContent).toContain('已确认 1 / 2 步')
+    expect(teachingDialog().querySelectorAll('[data-trial-status="passed"]')).toHaveLength(1)
+    expect(teachingDialog().querySelectorAll('[data-trial-status="pending"]')).toHaveLength(1)
+
+    await click(buttonByLabel('导出 SKILL.md 草稿', teachingDialog()))
+    await click(buttonByText('确认导出', document.querySelector('.ln-confirm-dialog')!))
+    const markdown = await readBlob(blobs[0])
+    expect(markdown).toContain('第 1 步 **第一步**：未确认')
+    expect(markdown).toContain('第 2 步 **第二步**：通过（手动确认）')
+    expect(markdown).not.toContain('第 1 步 **第一步**：通过')
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('lets a failed re-practice step re-enter the existing revision flow', async () => {
+    const { stepTwo } = await adoptRevisionOnTwoSteps()
+    const stepTwoStepId = `step:card:${stepTwo.id}`
+    const repractice = (): HTMLElement => teachingDialog().querySelector<HTMLElement>('[data-testid="canvas-teach-repractice"]')!
+    const stepDetails = (): string[] => Array.from(teachingDialog().querySelectorAll<HTMLTextAreaElement>('[data-teach-step] textarea')).map(element => element.value)
+    await click(buttonByLabel('复练修改步骤', teachingDialog()))
+    await click(buttonByLabel('复练第 2 步标记失败', teachingDialog()))
+    await typeInto(teachingDialog().querySelector<HTMLTextAreaElement>('textarea[aria-label="复练第 2 步失败说明"]')!, '还是没反应')
+    expect(repractice().querySelector('[data-repractice-step]')?.getAttribute('data-repractice-status')).toBe('failed')
+    expect(teachingDialog().textContent).toContain('已确认 1 / 2 步')
+
+    const revision = teachingDialog().querySelector<HTMLElement>('[data-testid="canvas-teach-revision"]')!
+    const failedStepButton = revision.querySelector('[data-teach-revision-step]')
+    expect(failedStepButton?.getAttribute('data-teach-revision-step')).toBe(stepTwoStepId)
+    await click(failedStepButton)
+    await click(buttonByLabel('预览试跑修订建议', teachingDialog()))
+    expect(revision.querySelector('[data-testid="canvas-teach-revision-preview"]')).not.toBeNull()
+    await click(buttonByLabel('采纳修订建议', teachingDialog()))
+
+    // The second adoption invalidates the trial and replaces the target, requiring explicit re-entry.
+    expect(teachingDialog().textContent).toContain('已确认 0 / 2 步')
+    expect(teachingDialog().querySelector('[data-repractice-step]')).toBeNull()
+    const targets = Array.from(teachingDialog().querySelectorAll<HTMLElement>('[data-repractice-target-step]'))
+    expect(targets.map(element => element.getAttribute('data-repractice-target-step'))).toEqual([stepTwoStepId])
+    expect(targets[0].getAttribute('data-repractice-target-status')).toBe('pending')
+    expect(stepDetails()[1]).toContain('还是没反应')
+  })
+
+  it('invalidates the re-practice target when the draft is edited', async () => {
+    await adoptRevisionOnTwoSteps()
+    expect(teachingDialog().querySelector('[data-testid="canvas-teach-repractice"]')).not.toBeNull()
+    await typeInto(teachingDialog().querySelector<HTMLInputElement>('input[aria-label="技能名称"]')!, '改稿')
+    expect(teachingDialog().querySelector('[data-testid="canvas-teach-repractice"]')).toBeNull()
+  })
+
+  it('invalidates the re-practice target on undo and does not resurrect it on redo', async () => {
+    await adoptRevisionOnTwoSteps()
+    const stepDetails = (): string[] => Array.from(teachingDialog().querySelectorAll<HTMLTextAreaElement>('[data-teach-step] textarea')).map(element => element.value)
+    expect(teachingDialog().querySelector('[data-testid="canvas-teach-repractice"]')).not.toBeNull()
+    await click(buttonByLabel('撤销编辑', teachingDialog()))
+    expect(teachingDialog().querySelector('[data-testid="canvas-teach-repractice"]')).toBeNull()
+    expect(stepDetails()[1]).toBe('第二步说明')
+    await click(buttonByLabel('重做编辑', teachingDialog()))
+    expect(stepDetails()[1]).toContain('按钮没反应')
+    expect(teachingDialog().querySelector('[data-testid="canvas-teach-repractice"]')).toBeNull()
+  })
+
+  it('invalidates the re-practice target when the board switches', async () => {
+    await adoptRevisionOnTwoSteps()
+    expect(teachingDialog().querySelector('[data-testid="canvas-teach-repractice"]')).not.toBeNull()
+    const other = createBoard('新画板')
+    const otherNote = createNoteCard({ x: 0, y: 0, title: '新画板步骤', text: '新的内容' })
+    other.cards.push(otherNote)
+    await rerenderTeaching(other)
+    expect(teachingDialog().querySelector('[data-testid="canvas-teach-repractice"]')).toBeNull()
+    expect(teachingDialog().querySelector(`[data-teach-candidate="card:${otherNote.id}"]`)).not.toBeNull()
+  })
+
+  it('invalidates the re-practice target when closed', async () => {
+    const onClose = vi.fn()
+    await adoptRevisionOnTwoSteps(onClose)
+    expect(teachingDialog().querySelector('[data-testid="canvas-teach-repractice"]')).not.toBeNull()
+    await click(buttonByText('关闭', teachingDialog()))
+    expect(onClose).toHaveBeenCalledTimes(1)
+    expect(teachingDialog().querySelector('[data-testid="canvas-teach-repractice"]')).toBeNull()
   })
 
   it('opens from the canvas dock and isolates the draft when switching boards', async () => {

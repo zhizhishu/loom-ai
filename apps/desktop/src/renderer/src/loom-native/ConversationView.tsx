@@ -1,7 +1,8 @@
 import { ApprovalDockBar } from './ApprovalDockBar'
 import { ChatFileDeliveryCard } from './ChatFileDeliveryCard'
 import { loadThreadWorkspaceFiles, deliveredFilesByMessage, type ChatDeliveredFile } from './chat-file-delivery'
-import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { composerDocumentFromText, validateComposerDocument } from '../composer-document'
 import { uiAttribute } from '../interface-language'
 import { writeClipboardText } from '../clipboard'
 import type { ActionApprovalView, AgentRunExecutionBlock, AgentRunView, DomainEventView, HostPlatformKey, ThreadMessageView } from '@contracts'
@@ -855,6 +856,35 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
     if (!foregroundAskEligible || activeSegment !== 'chat') setAskMode(false)
   }, [foregroundAskEligible, activeSegment])
   const plainDraft = !isGroup && !files.length && !quote && !/[@＠]/u.test(draft)
+  const { answer, scope: answerScope } = foregroundAsk
+  const [answerBrought, setAnswerBrought] = useState(false)
+  useEffect(() => { setAnswerBrought(false) }, [answerScope, answer])
+  // `asking` already binds a healthy single chat to its client, thread and active root set.
+  // Bringing text back is not a steer: it needs a valid epoch, not a send target.
+  const canAppendAnswer = asking && !ordinarySendInFlight && plainDraft && !imeComposing && !answerBrought
+    && foregroundAsk.status === 'answered' && !foregroundAsk.pending && Boolean(answerScope.trim())
+    && activeRootRuns.every(run => run.id?.trim() && Number.isSafeInteger(run.executionEpoch) && run.executionEpoch > 0
+      && (!('threadId' in run) || run.threadId === deliveryThreadId))
+  const answerDraft = useMemo(() => {
+    if (!canAppendAnswer || !answer?.trim()) return null
+    const separator = draft && !draft.endsWith('\n') && !answer.startsWith('\n') ? '\n' : ''
+    const text = draft + separator + answer
+    return { text, fits: validateComposerDocument(composerDocumentFromText(text)) }
+  }, [canAppendAnswer, draft, answer])
+  // Only the committed editor may accept a click, even if A → B → A restores identical text and scope.
+  const currentBring = useRef<((value: string, scope: string) => void) | null>(null)
+  const bringAnswerToDraft = (value: string, scope: string) => {
+    if (currentBring.current !== bringAnswerToDraft || composing.current || !answerDraft?.fits
+      || scope !== answerScope || value !== answer) return
+    currentBring.current = null
+    setAnswerBrought(true)
+    onDraft(answerDraft.text)
+    closeAsk()
+  }
+  useLayoutEffect(() => {
+    currentBring.current = bringAnswerToDraft
+    return () => { currentBring.current = null }
+  })
   // Explicit switcher actions only: default composer Enter/send remains untouched.
   const canSupplementFromForeground = Boolean(midturnEligible && exactSteer && plainDraft && draft.trim())
   const supplementScopeKey = canSupplementFromForeground && activeRun && target
@@ -1293,11 +1323,16 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
           controller={foregroundAsk}
           draft={ordinarySendInFlight ? '' : draft}
           plainText={!ordinarySendInFlight && plainDraft}
+          canBringAnswerToDraft={Boolean(answerDraft?.fits)}
+          onBringAnswerToDraft={bringAnswerToDraft}
           canSupplement={canSupplementFromForeground}
           onSupplement={supplementFromForeground}
           supplementKey={supplementScopeKey}
           canStartNewTask={canStartNewTaskFromForeground}
           onStartNewTask={startNewTaskFromForeground}/>}
+      {answerDraft && !answerDraft.fits && <p className="ln-composer-hint" role="status">
+        {t('追加后将超过草稿上限，原草稿未更改。')}
+      </p>}
       {activeSegment === 'chat' && !asking && <form className="ln-composer"
         onKeyDown={event => {
           if (!parallel || event.key !== 'Escape' || event.defaultPrevented || composing.current || event.nativeEvent.isComposing || event.keyCode === 229) return
