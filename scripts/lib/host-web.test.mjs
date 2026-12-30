@@ -694,8 +694,8 @@ test('Desktop and Web share one Core while listener failure, revocation and stop
     const aheadOpened = await sseReader(ahead.reader)(frames => frames.length >= 1)
     assert.match(aheadOpened[0], /^event: resync$/m, 'a sequence ahead of the log is not a continuation')
     ahead.controller.abort()
-    // Sequential closed-tab recoveries, not simultaneous logins. Two other
-    // Sessions retain actual SSE readers throughout; their drafts must survive.
+    // Sequential closed-tab recoveries must keep both idle and streaming Sessions.
+    const sessionsBeforeForks = (await host.request('host.web.status')).sessions
     let candidate = first
     for (let index = 0; index < 64; index++) {
       const response = await authorized(candidate, 'session', { method: 'POST', body: JSON.stringify({ fork: true }) })
@@ -704,8 +704,9 @@ test('Desktop and Web share one Core while listener failure, revocation and stop
       assert.notEqual(child.clientId, candidate.clientId)
       assert.equal(child.expiresAt, first.expiresAt)
       candidate = child
-      assert.ok((await host.request('host.web.status')).sessions <= 32)
+      assert.equal((await host.request('host.web.status')).sessions, sessionsBeforeForks + index + 1)
     }
+    assert.equal((await authorized(scanSession, 'capabilities')).status, 200, 'the idle QR session still works')
     assert.equal((await authorized(first, 'capabilities')).status, 200)
     assert.equal((await authorized(second, 'capabilities')).status, 200)
     await rename(`${workspace}-moved`, workspace)

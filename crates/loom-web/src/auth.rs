@@ -19,7 +19,6 @@ use tokio::sync::{Semaphore, oneshot, watch};
 pub const SESSION_LIFETIME: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 pub const RENEWAL_WINDOW: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 pub const LOGIN_TICKET_LIFETIME: Duration = Duration::from_secs(120);
-const MAX_SESSIONS: usize = 32;
 const EVENT_STREAMS_PER_SESSION: usize = 4;
 /// Concurrent login tickets. A ticket is one-time, short-lived and bound to one
 /// exact cloud identity, so several can be outstanding at once: the desktop Owner
@@ -27,10 +26,6 @@ const EVENT_STREAMS_PER_SESSION: usize = 4;
 /// identity store. Aging is explicit (expired rows first, then the oldest), so a
 /// burst of logins can never lock the boundary out.
 const MAX_LOGIN_TICKETS: usize = 32;
-/// Login-device registry bound for the private v2 document. Aging is explicit:
-/// revoked rows are eviction candidates before live-capable rows, so repeated
-/// revocation cannot permanently consume every login slot.
-const MAX_DEVICES: usize = 16;
 const DEVICE_LABEL_MAX: usize = 60;
 const DEFAULT_DEVICE_LABEL: &str = "Web 设备";
 const LOGIN_ATTEMPTS: usize = 12;
@@ -724,14 +719,12 @@ fn read_store(path: &Path) -> Result<Option<StoredAuth>> {
     ensure!(
         matches!(stored.version, 1 | 2)
             && valid_token(&stored.administrator_token)
-            && stored.sessions.len() <= MAX_SESSIONS
             && stored.sessions.iter().all(|session| {
                 valid_token(&session.client_id)
                     && session.expires_at > 0
                     && valid_cloud_user_id(&session.cloud_user_id)
                     && (session.device_id.is_empty() || valid_token(&session.device_id))
             })
-            && stored.devices.len() <= MAX_DEVICES
             && stored.devices.iter().all(|device| {
                 valid_token(&device.id)
                     && normalize_device_label(&device.label).is_some()
@@ -810,8 +803,9 @@ pub fn stored_administrator_token(data_dir: &Path) -> Result<Option<String>> {
 
 /// Explicit v2→v1 store rewrite used by the Host/Server rollback commands.
 /// Device rows and per-session device ids are v2-only and are dropped; the
-/// administrator token and stored sessions survive so the old binary can reopen
-/// the document. Owner-created member accounts and their id reservations are also
+/// administrator token and all stored sessions survive. An older reader may
+/// still reject a document with more sessions than it supports.
+/// Owner-created member accounts and their id reservations are also
 /// v2-only: an old binary cannot authenticate them at all, so they are dropped and
 /// must be re-created (by configuration or after the upgrade) once LOOM is
 /// forward again. Returns false when no store exists.
@@ -1043,10 +1037,10 @@ impl Sessions {
 
     /// One explicit v2→v1 rewrite for binary rollback. The caller must stop
     /// this process before any later write, or the next persist upgrades to v2
-    /// again. Device rows and Session device ids are dropped; every stored
-    /// Session (and thus login ability) survives for the old reader. Owner-created
-    /// member accounts are v2-only too: the old reader cannot resolve their
-    /// Tokens, so they are dropped and must be re-created after the upgrade.
+    /// again. Device rows and Session device ids are dropped; Sessions are not
+    /// trimmed to fit an older reader's count limit. Owner-created member
+    /// accounts are v2-only too: the old reader cannot resolve their Tokens,
+    /// so they are dropped and must be re-created after the upgrade.
     pub fn downgrade(&self) -> Result<()> {
         let state = self.state.lock().expect("session registry poisoned");
         let Some(path) = &self.path else {
@@ -1167,8 +1161,8 @@ impl Sessions {
             ticket.expires_at > now && (!rotate_subject || ticket.cloud_user_id != user_id)
         });
         if state.tickets.len() >= MAX_LOGIN_TICKETS {
-            // Like the device registry: age out the oldest row instead of refusing
-            // forever. A dropped ticket is only a failed login attempt - the
+            // Age out the oldest ticket instead of refusing forever.
+            // A dropped ticket is only a failed login attempt - the
             // secret is never guessable - so this cannot widen access.
             let oldest = state
                 .tickets
@@ -1338,7 +1332,7 @@ impl Sessions {
             return Err(DeviceLoginFailure::Login(LoginFailure::Unauthorized));
         }
         let now = self.now();
-        let (device_id, devices) = self.device_slot(state, &cloud_user_id, claim, now)?;
+        let (device_id, devices) = Self::device_slot(state, &cloud_user_id, claim, now)?;
         self.insert(
             state,
             client_id,
@@ -1351,7 +1345,6 @@ impl Sessions {
     /// Select or create the device row without mutating the locked state. The
     /// returned row list is committed by the following insert/replace_all.
     fn device_slot(
-        &self,
         state: &SessionState,
         cloud_user_id: &str,
         claim: DeviceClaim,
@@ -1373,14 +1366,13 @@ impl Sessions {
                     return Ok((id, devices));
                 }
                 // Never adopt a live id owned by another identity.
-                return self.new_device(state, cloud_user_id, None, label, now);
+                return Self::new_device(state, cloud_user_id, None, label, now);
             }
-            return self.new_device(state, cloud_user_id, Some(id), label, now);
+            return Self::new_device(state, cloud_user_id, Some(id), label, now);
         }
-        self.new_device(state, cloud_user_id, None, label, now)
+        Self::new_device(state, cloud_user_id, None, label, now)
     }
     fn new_device(
-        &self,
         state: &SessionState,
         cloud_user_id: &str,
         requested_id: Option<String>,
@@ -1392,42 +1384,6 @@ impl Sessions {
             .and_then(normalize_device_label)
             .unwrap_or_else(|| DEFAULT_DEVICE_LABEL.to_owned());
         let mut devices = state.devices.clone();
-        if devices.len() >= MAX_DEVICES {
-            // A revoked row has no live Session by construction. Age those rows
-            // first; only when none exists may an inactive, non-revoked row go.
-            // This preserves the visible revocation fence while repeated
-            // revoke/re-login cycles cannot exhaust every slot forever.
-            let mut candidate = devices
-                .iter()
-                .enumerate()
-                .filter(|(_, device)| device.revoked_at.is_some())
-                .min_by_key(|(index, device)| {
-                    (
-                        device.revoked_at.unwrap_or(0),
-                        device.last_used_at,
-                        device.paired_at,
-                        *index,
-                    )
-                })
-                .map(|(index, _)| index);
-            if candidate.is_none() {
-                candidate = devices
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, device)| {
-                        device.revoked_at.is_none()
-                            && !state.sessions.values().any(|session| {
-                                session.device_id == device.id && self.live_at(state, session, now)
-                            })
-                    })
-                    .min_by_key(|(index, device)| (device.last_used_at, device.paired_at, *index))
-                    .map(|(index, _)| index);
-            }
-            let Some(candidate) = candidate else {
-                return Err(DeviceLoginFailure::Login(LoginFailure::Capacity));
-            };
-            devices.remove(candidate);
-        }
         let id = match requested_id {
             Some(id) => id,
             None => loop {
@@ -1458,28 +1414,8 @@ impl Sessions {
         expiry: u64,
     ) -> std::result::Result<(String, Arc<Session>), DeviceLoginFailure> {
         let now = self.now();
-        // Select before cloning the registry: a sole Arc belongs to the registry
-        // only. Authenticated requests and SSE streams retain their own Arc, so
-        // they (including the fork parent) cannot be evicted mid-use. Admission
-        // and authentication share this lock; no new reader can race selection.
-        let oldest_idle = state
-            .sessions
-            .iter()
-            .filter(|(_, session)| {
-                session.expiry() > now
-                    && session.client_id != client_id
-                    && Arc::strong_count(session) == 1
-            })
-            .min_by_key(|(key, session)| (session.last_used_at.load(Ordering::Relaxed), **key))
-            .map(|(key, _)| *key);
         let mut next = state.sessions.clone();
         next.retain(|_, session| session.expiry() > now && session.client_id != client_id);
-        if next.len() >= MAX_SESSIONS {
-            let Some(oldest_idle) = oldest_idle else {
-                return Err(DeviceLoginFailure::Login(LoginFailure::Capacity));
-            };
-            next.remove(&oldest_idle);
-        }
         let token = new_token().map_err(|_| DeviceLoginFailure::Login(LoginFailure::Capacity))?;
         let session = Session::new(client_id, cloud_user_id, device_id, expiry, now);
         next.insert(digest(b"loom-session-v1\0", &token), session.clone());
@@ -2340,6 +2276,7 @@ mod tests {
             .send_replace(0);
         assert!(sessions.authenticate(&expired_token).is_none());
         let (live_token, live) = sessions.login(&replacement).ok().unwrap();
+        assert!(!sessions.state.lock().unwrap().sessions.contains_key(&key));
         let generation = sessions.authorize_login(&replacement).ok().unwrap();
         sessions.rotate(&administrator).unwrap();
         assert!(matches!(
@@ -2407,15 +2344,18 @@ mod tests {
         let expiry = registry.renew(&session).ok().unwrap()["expiresAt"]
             .as_u64()
             .unwrap();
-        let (first_closed, _) = registry.fork(&session, new_token().unwrap()).ok().unwrap();
-        let mut candidate = first_closed.clone();
-        for _ in 0..MAX_SESSIONS * 2 {
+        // Closed tabs release their Session handles, not their Bearers. Keep
+        // more than 32 idle forks and check every credential after reopening.
+        let mut bearers = vec![bearer.clone()];
+        for _ in 0..40 {
             now.fetch_add(1, Ordering::SeqCst);
-            let parent = registry.authenticate(&candidate).unwrap();
-            let (next, _) = registry.fork(&parent, new_token().unwrap()).ok().unwrap();
-            candidate = next;
+            let parent = registry.authenticate(bearers.last().unwrap()).unwrap();
+            let (next, child) = registry.fork(&parent, new_token().unwrap()).unwrap();
+            assert_ne!(child.client_id, parent.client_id);
+            assert_eq!(child.expiry(), parent.expiry());
+            bearers.push(next);
         }
-        assert!(registry.authenticate(&first_closed).is_none());
+        assert_eq!(registry.count(), bearers.len());
         registry.suspend();
         drop(registry);
         // The previous persisted format has no activity timestamp. Upgrading
@@ -2438,9 +2378,10 @@ mod tests {
         let restored = registry.authenticate(&bearer).unwrap();
         assert_eq!(restored.client_id, session.client_id);
         assert_eq!(restored.expiry(), expiry);
-        assert_eq!(registry.count(), MAX_SESSIONS);
-        assert!(registry.authenticate(&first_closed).is_none());
-        assert!(registry.authenticate(&candidate).is_some());
+        assert_eq!(registry.count(), bearers.len());
+        for token in &bearers {
+            assert!(registry.authenticate(token).is_some());
+        }
         assert!(registry.authorize_ticket(&ticket).is_err());
         let bytes = std::fs::read_to_string(root.join(STORE_FILE)).unwrap();
         assert!(!bytes.contains(&bearer));
@@ -2462,9 +2403,10 @@ mod tests {
             registry.issue(0, new_token().unwrap()),
             Err(LoginFailure::Storage(_))
         ));
-        assert_eq!(registry.count(), MAX_SESSIONS);
-        assert!(registry.authenticate(&candidate).is_some());
-        assert!(registry.authenticate(&bearer).is_some());
+        assert_eq!(registry.count(), bearers.len());
+        for token in &bearers {
+            assert!(registry.authenticate(token).is_some());
+        }
         std::fs::remove_dir(&path).unwrap();
         std::fs::rename(backup, &path).unwrap();
         // Both lock orders are legal: renew can commit before logout, but no
@@ -2535,7 +2477,7 @@ mod tests {
     }
 
     #[test]
-    fn login_admission_bounds_attempts_sessions_and_malformed_credentials() {
+    fn login_admission_throttles_attempts_and_rejects_malformed_credentials() {
         let administrator = new_token().unwrap();
         for invalid in ["", "x", &"g".repeat(64), &"a".repeat(63)] {
             assert!(Sessions::new(invalid).is_err());
@@ -2551,76 +2493,33 @@ mod tests {
             sessions.login(&administrator),
             Err(LoginFailure::Throttled)
         ));
-        sessions.state.lock().unwrap().attempts.clear();
-        // A closed tab releases its request/SSE Arc, but its persisted Bearer
-        // must still reopen. Repeating beyond the cap owns the accumulation bug.
-        let mut reopened = Sessions::new(&administrator).unwrap();
-        let now = Arc::new(AtomicU64::new(1_800_000_000_000));
-        reopened.clock = {
-            let now = now.clone();
-            Arc::new(move || now.load(Ordering::SeqCst))
-        };
-        let pinned = reopened.login(&administrator).ok().unwrap();
-        let (mut candidate, _) = reopened.login(&administrator).ok().unwrap();
-        let oldest_closed = candidate.clone();
-        for index in 0..MAX_SESSIONS * 3 {
-            now.fetch_add(1, Ordering::SeqCst);
-            let parent = reopened.authenticate(&candidate).unwrap();
-            let child = reopened.fork(&parent, new_token().unwrap());
-            assert!(
-                child.is_ok(),
-                "closed tab reopen {index} exhausted Sessions"
-            );
-            let (token, session) = child.ok().unwrap();
-            assert_ne!(session.client_id, parent.client_id);
-            assert_eq!(session.expiry(), parent.expiry());
-            candidate = token;
-            assert!(reopened.count() <= MAX_SESSIONS);
-            assert!(reopened.authenticate(&pinned.0).is_some());
-            assert!(!*pinned.1.revoked.borrow());
-        }
-        assert_eq!(reopened.count(), MAX_SESSIONS);
-        assert!(reopened.authenticate(&oldest_closed).is_none());
-        assert!(
-            reopened.login(&administrator).is_ok(),
-            "correct long Token can also reclaim an idle slot"
-        );
-        assert!(reopened.authenticate(&pinned.0).is_some());
-        // Cardinality is the property being tested; avoid waiting for rate windows.
-        let shared = DeviceClaim {
-            id: Some(new_token().unwrap()),
-            label: Some("capacity".to_owned()),
-        };
+    }
+
+    #[test]
+    fn new_logins_keep_active_sessions_and_replace_only_the_same_client() {
+        let administrator = new_token().unwrap();
+        let sessions = Sessions::new(&administrator).unwrap();
+        let (first_token, first) = sessions.login(&administrator).unwrap();
+        // Hold every handle so there is no idle Session to reclaim.
         let mut active = Vec::new();
-        for _ in 0..MAX_SESSIONS {
-            sessions.state.lock().unwrap().attempts.clear();
-            active.push(
-                login_with_device(&sessions, &administrator, shared.clone())
-                    .ok()
-                    .unwrap(),
-            );
+        for _ in 0..40 {
+            active.push(sessions.fork(&first, new_token().unwrap()).unwrap());
         }
-        assert!(matches!(
-            login_with_device(&sessions, &administrator, shared),
-            Err(DeviceLoginFailure::Login(LoginFailure::Capacity))
-        ));
-        // A verified editor reauthenticates by replacing its own Session, even
-        // when other tabs occupy every remaining slot.
-        let first = sessions
-            .state
-            .lock()
-            .unwrap()
-            .sessions
-            .values()
-            .next()
-            .unwrap()
-            .clone();
+        active.push(sessions.login(&administrator).unwrap());
+        assert_eq!(sessions.count(), active.len() + 1);
+
+        let generation = sessions.authorize_login(&administrator).unwrap();
         let (replacement_token, replacement) =
-            sessions.issue(0, first.client_id.clone()).ok().unwrap();
+            sessions.issue(generation, first.client_id.clone()).unwrap();
         assert!(*first.revoked.borrow());
-        assert_eq!(sessions.count(), MAX_SESSIONS);
+        assert!(sessions.authenticate(&first_token).is_none());
+        assert_eq!(sessions.count(), active.len() + 1);
         assert_eq!(replacement.client_id, first.client_id);
         assert!(sessions.authenticate(&replacement_token).is_some());
+        for (token, session) in active {
+            assert!(sessions.authenticate(&token).is_some());
+            assert!(!*session.revoked.borrow());
+        }
     }
 
     // Owns the fixed cloud roster admission: only bounded, distinct member rows
@@ -3206,91 +3105,77 @@ mod tests {
         );
     }
 
-    // Owns the device bound: 16 rows maximum. New devices first evict the
-    // oldest revoked row, then the oldest inactive non-revoked row; a full set
-    // of live non-revoked devices remains a real capacity refusal.
     #[test]
-    fn device_registry_is_bounded_and_revoked_rows_age_out_first() {
-        let administrator = new_token().unwrap();
-        let registry = Sessions::new(&administrator).unwrap();
-        let mut issued = Vec::new();
-        for index in 0..MAX_DEVICES {
-            let (token, session) = registry
-                .issue_with_device(
-                    0,
-                    new_token().unwrap(),
-                    DeviceClaim {
-                        id: Some(new_token().unwrap()),
-                        label: Some(format!("device-{index}")),
-                    },
-                )
-                .ok()
-                .unwrap();
-            issued.push((token, session));
+    fn new_logins_preserve_active_inactive_and_revoked_devices_across_reopen() {
+        let parent = std::fs::canonicalize(std::env::temp_dir()).unwrap();
+        let root = parent.join(format!("loom-auth-devices-{}", new_token().unwrap()));
+        loom_core::platform::prepare_private_directory(&root).unwrap();
+        let clock = Arc::new(|| 1_800_000_000_000_u64);
+        let open = || Sessions::open_with_clock(&root, None, clock.clone()).unwrap();
+        let registry = open();
+        let administrator = registry.administrator_token();
+        // Cross both former limits without changing or exhausting the login throttle.
+        let generation = registry.authorize_login(&administrator).unwrap();
+        let mut live = Vec::new();
+        for _ in 0..36 {
+            live.push(registry.issue(generation, new_token().unwrap()).unwrap());
         }
-        assert_eq!(registry.devices(&issued[0].1).len(), MAX_DEVICES);
+        assert_eq!(registry.count(), live.len());
+        assert_eq!(registry.devices(&live[0].1).len(), live.len());
+
+        let (inactive_token, inactive) = live.pop().unwrap();
+        let (revoked_token, revoked) = live.pop().unwrap();
+        registry.revoke(&inactive).unwrap();
+        let receipt = registry
+            .revoke_device(&live[0].1, &revoked.device_id)
+            .unwrap();
+        live.push(registry.login(&administrator).unwrap());
+        let listed = registry.devices(&live[0].1);
+        assert_eq!(listed.len(), live.len() + 2);
+        assert!(listed.iter().any(|row| {
+            row.id == inactive.device_id && !row.online && row.revoked_at.is_none()
+        }));
+        assert!(listed.iter().any(|row| {
+            row.id == revoked.device_id && !row.online && row.revoked_at == Some(receipt.revoked_at)
+        }));
+        drop(registry);
+
+        let reopened = open();
+        let actor = reopened.authenticate(&live[0].0).unwrap();
+        assert_eq!(reopened.devices(&actor), listed);
+        assert_eq!(reopened.count(), live.len());
+        for (token, session) in live {
+            let restored = reopened.authenticate(&token).unwrap();
+            assert_eq!(restored.device_id, session.device_id);
+        }
+        assert!(reopened.authenticate(&inactive_token).is_none());
+        assert!(reopened.authenticate(&revoked_token).is_none());
+        let claim = DeviceClaim {
+            id: Some(revoked.device_id.clone()),
+            label: None,
+        };
         assert!(matches!(
-            registry.issue_with_device(0, new_token().unwrap(), DeviceClaim::default()),
-            Err(DeviceLoginFailure::Login(LoginFailure::Capacity))
+            login_with_device(&reopened, &administrator, claim),
+            Err(DeviceLoginFailure::Revoked)
         ));
-        assert_eq!(registry.devices(&issued[0].1).len(), MAX_DEVICES);
-        assert_eq!(registry.count(), MAX_DEVICES);
 
-        let first = issued[0].1.device_id.clone();
-        registry.revoke(&issued[0].1).unwrap();
-        let (_, replacement) = registry
-            .issue_with_device(0, new_token().unwrap(), DeviceClaim::default())
-            .ok()
+        // A fresh login keeps the history even when every old device is revoked.
+        reopened
+            .revoke_all_sessions_for_password_reset(CLOUD_OWNER_ID)
             .unwrap();
-        assert_eq!(registry.devices(&replacement).len(), MAX_DEVICES);
-        assert!(
-            !registry
-                .devices(&replacement)
-                .iter()
-                .any(|device| device.id == first)
+        let (_, fresh) = reopened.login(&administrator).unwrap();
+        let rows = reopened.devices(&fresh);
+        assert_eq!(rows.len(), listed.len() + 1);
+        assert_eq!(
+            rows.iter().filter(|row| row.revoked_at.is_some()).count(),
+            listed.len()
         );
-
-        let second = issued[1].1.device_id.clone();
-        let third = issued[2].1.device_id.clone();
-        registry.revoke_device(&replacement, &second).unwrap();
-        assert!(registry.authenticate(&issued[1].0).is_none());
-        registry.revoke(&issued[2].1).unwrap();
-        let (_, latest) = registry
-            .issue_with_device(0, new_token().unwrap(), DeviceClaim::default())
-            .ok()
-            .unwrap();
-        let listed = registry.devices(&latest);
-        assert_eq!(listed.len(), MAX_DEVICES);
-        // The revoked row is older than the merely logged-out row, so it is the
-        // first one aged out; the non-revoked inactive row stays visible.
-        assert!(!listed.iter().any(|device| device.id == second));
-        assert!(
-            listed
-                .iter()
-                .find(|device| device.id == third)
-                .is_some_and(|device| device.revoked_at.is_none())
-        );
-        assert!(listed.iter().any(|device| device.id == latest.device_id));
-
-        // Even if every remaining row is revoked, a new login always has an
-        // eviction candidate and cannot be permanently locked out.
-        let remaining = registry
-            .devices(&latest)
-            .into_iter()
-            .map(|device| device.id)
-            .collect::<Vec<_>>();
-        for device in remaining {
-            let _ = registry.revoke_device(&latest, &device);
-        }
-        assert!(
-            registry
-                .issue_with_device(0, new_token().unwrap(), DeviceClaim::default())
-                .is_ok()
-        );
+        drop(reopened);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     // Owns v2 content admission: bad versions, labels, revoke timestamps,
-    // dangling Session device ids, duplicate rows and over-cap lists fail closed.
+    // dangling Session device ids and duplicate rows fail closed.
     #[test]
     fn v2_schema_rejects_malformed_devices_and_dangling_session_bindings() {
         let parent = std::fs::canonicalize(std::env::temp_dir()).unwrap();
@@ -3341,18 +3226,9 @@ mod tests {
         let mut document = baseline.clone();
         document["sessions"][0]["deviceId"] = serde_json::json!(new_token().unwrap());
         invalid.push(document);
-        let mut document = baseline.clone();
+        let mut document = baseline;
         let duplicate = document["devices"][0].clone();
         document["devices"].as_array_mut().unwrap().push(duplicate);
-        invalid.push(document);
-        let mut document = baseline.clone();
-        let copied = document["devices"][0].clone();
-        for index in 0..MAX_DEVICES {
-            let mut row = copied.clone();
-            row["id"] = serde_json::json!(new_token().unwrap());
-            row["label"] = serde_json::json!(format!("device-{index}"));
-            document["devices"].as_array_mut().unwrap().push(row);
-        }
         invalid.push(document);
         for document in invalid {
             write_store_file(&path, &serde_json::to_vec(&document).unwrap()).unwrap();

@@ -282,7 +282,7 @@ struct Transfer {
     task: JoinHandle<()>,
     lease: Arc<Lease>,
     progress: Arc<Progress>,
-    // Retain the active Session against idle eviction; the body rechecks revocation.
+    // The body rechecks this Session for revocation and expiry between chunks.
     session: Arc<Session>,
 }
 impl Transfer {

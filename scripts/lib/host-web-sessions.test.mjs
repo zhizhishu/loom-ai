@@ -9,9 +9,8 @@ import { coreDataDirectoryArguments, removeEphemeralRuntimeCampFilesRoot } from 
 
 const repository = resolve(import.meta.dirname, '../..')
 const chrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
-// Owns actual tab close/reopen + durable browser auth + Host capacity. Lower
-// layers cannot prove that production pages release their SSE/request ownership.
-test('closing and reopening more than 32 browser tabs preserves online sessions and separate drafts', { timeout: 180_000 }, async t => {
+// A real tab close releases its streams, not its Session or another tab's draft.
+test('closing and reopening more than 32 browser tabs preserves all sessions and separate drafts', { timeout: 180_000 }, async t => {
   if (process.platform !== 'darwin' || !await access(chrome).then(() => true, () => false)) { t.skip('Requires macOS Chrome'); return }
   const fixture = await realpath(await mkdtemp(join(tmpdir(), 'loom-session-tabs-')))
   const data = join(fixture, 'core'), profile = join(fixture, 'chrome')
@@ -33,7 +32,7 @@ test('closing and reopening more than 32 browser tabs preserves online sessions 
   try {
     await within(host.ready)
     const [member] = await host.request('members.list')
-    await host.request('camps.create', { commandId: crypto.randomUUID(), name: 'Session capacity', workspace: null, memberAgentIds: [member.agentId], defaultLeadAgentId: member.agentId, collaborationMode: 'peer' })
+    await host.request('camps.create', { commandId: crypto.randomUUID(), name: 'Session retention', workspace: null, memberAgentIds: [member.agentId], defaultLeadAgentId: member.agentId, collaborationMode: 'peer' })
     const web = await host.request('host.web.start', { listen: '127.0.0.1:0', uiDirectory: process.env.LOOM_WEB_UI ?? join(repository, 'out/web') })
     browser = await launch()
     await browser.send('Page.navigate', { url: web.origin })
@@ -66,7 +65,7 @@ test('closing and reopening more than 32 browser tabs preserves online sessions 
         const id = await page.evaluate(identity)
         assert.equal(seen.has(id), false, `reopen ${index}: fresh editor`); seen.add(id)
         assert.equal(await page.evaluate(`${composer}.textContent`), '', `reopen ${index}: no inherited draft`)
-        assert.ok((await host.request('host.web.status')).sessions <= 32)
+        assert.equal((await host.request('host.web.status')).sessions, seen.size)
       } finally { await page.close() }
     }
     for (const [page, id, draft] of [[browser, firstId, '常驻标签 A 的草稿'], [second, secondId, '常驻标签 B 的草稿']]) {
@@ -81,8 +80,10 @@ test('closing and reopening more than 32 browser tabs preserves online sessions 
     await browser.wait(ready); await openCamp(browser)
     assert.equal(await browser.evaluate(`${composer}.textContent`), '')
     assert.equal(browser.responses.some(response => response.path === '/api/v1/login'), false)
+    const reopenedId = await browser.evaluate(identity)
+    assert.equal(seen.has(reopenedId), false, 'browser restart gets a fresh editor')
     const count = (await host.request('host.web.status')).sessions
-    assert.equal(count, 32)
+    assert.equal(count, seen.size + 1)
     assert.deepEqual(browser.errors, [])
     await writeFile(join(output, 'validation.json'), JSON.stringify({ passed: true, sequentialTabClosesAndReopens: 40, persistentBrowserReopen: true, activeTabsRetainSessionsAndDrafts: 2, freshEditorsWithoutInheritedDrafts: true, finalSessionCount: count, runtime: false, platform: 'macOS Chrome', fixture }, null, 2) + '\n')
   } finally {
