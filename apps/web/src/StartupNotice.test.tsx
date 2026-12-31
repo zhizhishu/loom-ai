@@ -43,3 +43,11 @@ it('ships a retry link inside the unmounted root even when no module can run', (
   expect(html).toMatch(/<div id="root">[\s\S]*页面未能启动[\s\S]*<a href="">重新加载<\/a>[\s\S]*<\/div>/)
   expect(html).not.toMatch(/\bon(?:click|error)=/i)
 })
+
+it('reloads the page when retrying a failed share chunk', () => {
+  const entry = readFileSync(resolve(import.meta.dirname, 'main.tsx'), 'utf8')
+  const retry = entry.match(/function RetryShare\(\) \{[\s\S]*?\n  \}/)?.[0]
+  expect(retry).toBeTruthy()
+  expect(retry).toContain('onClick={() => window.location.reload()}')
+  expect(retry).not.toContain('renderShare(')
+})
