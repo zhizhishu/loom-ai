@@ -261,8 +261,8 @@ const CREDENTIAL_REDACTIONS: ReadonlyArray<[RegExp, string]> = [
   [/\b(authorization)\s*([:=])\s*(?:(?:Bearer|Basic)\s+)?(?:"[^"\n]*"|'[^'\n]*'|[^\s,;}]+)/gi, `$1$2 ${REDACTED}`],
   [/\b(api[-_ ]?key|access[-_ ]?token|refresh[-_ ]?token|cookie|credential|password|secret|token)\s*([:=])\s*("[^"\n]*"|'[^'\n]*'|[^\s,;}]+)/gi, `$1$2 ${REDACTED}`],
   [/\b(Bearer|Basic)\s+[^\s,;]+/gi, `$1 ${REDACTED}`],
-  [/(?<![A-Za-z0-9])(?:gh[pousr]_[A-Za-z0-9_.-]{16,}|github_pat_[A-Za-z0-9_]{20,})/g, REDACTED],
-  [/(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]*)?/g, REDACTED],
+  [/(^|[^A-Za-z0-9])(?:gh[pousr]_[A-Za-z0-9_.-]{16,}|github_pat_[A-Za-z0-9_]{20,})/g, `$1${REDACTED}`],
+  [/(^|[^A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]*)?/g, `$1${REDACTED}`],
   [/\b(?:sk|pk|rk|ghp|gho|ghu|ghs|ghr|github_pat|xox[baprs])[-_][A-Za-z0-9_.-]{8,}/gi, REDACTED]
 ]
 

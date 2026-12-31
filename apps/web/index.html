@@ -1,2 +1,12 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" /><meta name="referrer" content="no-referrer" /><meta name="loom-host-kind" content="__LOOM_HOST_KIND__" /><link rel="icon" type="image/png" href="./loom-favicon-9bd461c1.png" /><link rel="manifest" href="./manifest.webmanifest" /><link rel="apple-touch-icon" href="./loom-icon-192.png" /><meta name="theme-color" content="#f6f8fb" /><meta name="apple-mobile-web-app-capable" content="yes" /><meta name="apple-mobile-web-app-title" content="LOOM" /><meta name="apple-mobile-web-app-status-bar-style" content="default" /><title>LOOM</title></head><body><div id="root"></div><script type="module" src="/src/main.tsx"></script></body></html>
+<html lang="zh-CN"><head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" /><meta name="referrer" content="no-referrer" /><meta name="loom-host-kind" content="__LOOM_HOST_KIND__" /><link rel="icon" type="image/png" href="./loom-favicon-9bd461c1.png" /><link rel="manifest" href="./manifest.webmanifest" /><link rel="apple-touch-icon" href="./loom-icon-192.png" /><meta name="theme-color" content="#f6f8fb" /><meta name="apple-mobile-web-app-capable" content="yes" /><meta name="apple-mobile-web-app-title" content="LOOM" /><meta name="apple-mobile-web-app-status-bar-style" content="default" /><title>LOOM</title>
+<style>
+  #loom-start { position:fixed; inset:0; display:grid; place-content:center; text-align:center; padding:24px; font:16px/1.6 system-ui,sans-serif; color:#333; background:#fff }
+  #loom-start p { animation:loom-start-delay 12s step-end }
+  @keyframes loom-start-delay { from { visibility:hidden } to { visibility:visible } }
+</style></head><body>
+<div id="root">
+  <!-- React replaces this on first commit. Keep retry usable even if no script executes. -->
+  <main id="loom-start" role="status">正在加载 LOOM…<p>页面未能启动？请检查网络后 <a href="">重新加载</a>。</p></main>
+</div>
+<script type="module" src="/src/main.tsx"></script></body></html>

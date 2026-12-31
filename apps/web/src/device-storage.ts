@@ -1,3 +1,5 @@
+import { accessStore, openDatabase } from './browser-storage.ts'
+
 /** One browser's durable device identity. The Host remains the authority for
  * whether this id is still registered; this document only lets the same browser
  * present its earlier pairing on the next login. No Bearer, editor proof, draft
@@ -44,12 +46,8 @@ const DATABASE = 'loom-web-device-v1'
 const STORE = 'devices'
 
 let database: Promise<IDBDatabase> | undefined
-const openBrowserDatabase = () => database ??= new Promise<IDBDatabase>((resolve, reject) => {
-  const request = indexedDB.open(DATABASE, 1)
-  request.onupgradeneeded = () => request.result.createObjectStore(STORE)
-  request.onsuccess = () => resolve(request.result)
-  request.onerror = () => { database = undefined; reject(new Error('无法打开浏览器设备存储。')) }
-})
+const openBrowserDatabase = () => database ??= openDatabase(DATABASE, STORE, '无法打开浏览器设备存储。')
+  .catch(error => { database = undefined; throw error })
 
 function readBrowserDevice(value: unknown, origin: string): BrowserDevice | null {
   if (!value || typeof value !== 'object') return null
@@ -64,14 +62,10 @@ function readBrowserDevice(value: unknown, origin: string): BrowserDevice | null
 export function browserDeviceStorage(origin: string): DeviceStorage {
   const access = async (update?: (value: BrowserDevice | null, store: IDBObjectStore) => void): Promise<BrowserDevice | null> => {
     const db = await openBrowserDatabase()
-    return new Promise((resolve, reject) => {
-      const transaction = db.transaction(STORE, update ? 'readwrite' : 'readonly')
-      const store = transaction.objectStore(STORE)
-      const request = store.get(origin)
-      let value: BrowserDevice | null = null
-      request.onsuccess = () => { value = readBrowserDevice(request.result, origin); update?.(value, store) }
-      transaction.oncomplete = () => resolve(value)
-      transaction.onerror = transaction.onabort = () => reject(new Error('浏览器设备状态未能保存，请检查浏览器存储后重试。'))
+    return accessStore(db, STORE, update ? 'readwrite' : 'readonly', origin, '浏览器设备状态未能保存，请检查浏览器存储后重试。', (row, store) => {
+      const value = readBrowserDevice(row, origin)
+      update?.(value, store)
+      return value
     })
   }
   return {

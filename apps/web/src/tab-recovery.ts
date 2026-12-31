@@ -1,3 +1,5 @@
+import { accessStore, openDatabase } from './browser-storage.ts'
+
 /** Non-secret document leases serialize tab ownership, including copied
  * sessionStorage. IndexedDB transactions work on HTTP LAN origins as well as
  * HTTPS. This lease contains no credentials or editing content; it owns only
@@ -7,58 +9,93 @@ const LIFETIME = 30_000
 export const RECOVERY_KEY = 'loom.web.session.v1'
 export interface RecoveryStorage { getItem(key: string): string | null; setItem(key: string, value: string): void; removeItem(key: string): void }
 
-export async function acquireTabRecovery(storage: RecoveryStorage = sessionStorage) {
+export type TabStatus = 'checking' | 'owned' | 'blocked'
+
+export async function acquireTabRecovery(storage: RecoveryStorage = sessionStorage, onStatus?: (status: TabStatus) => void) {
   const documentId = randomId()
   const oldTabId = storage.getItem('loom.web.tab.v1')
   let tabId = oldTabId ?? randomId()
-  const database = await new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open(DATABASE, 1)
-    request.onupgradeneeded = () => request.result.createObjectStore('leases')
-    request.onerror = () => reject(new Error('无法准备当前标签页的编辑恢复存储。'))
-    request.onsuccess = () => resolve(request.result)
+  const database = await openDatabase(DATABASE, 'leases', '无法准备当前标签页的编辑恢复存储。')
+  let claimed = false
+  const lease = (release = false) => accessStore(database, 'leases', 'readwrite', tabId, '无法核对当前标签页的编辑归属。', (row, store) => {
+    const current = row as { documentId: string; until: number } | undefined
+    if (release) { if (current?.documentId === documentId) store.delete(tabId); return 0 }
+    const released = localStorage.getItem(`loom.web.released:${tabId}`)
+    if (current && (!current.documentId || !Number.isFinite(current.until))) throw new Error('无法核对当前标签页的编辑归属。')
+    if (current && current.documentId !== documentId && current.documentId !== released && current.until > Date.now()) return 0
+    // On BFCache return the old release marker must not authorize another copy.
+    if (released === documentId) localStorage.removeItem(`loom.web.released:${tabId}`)
+    const until = Date.now() + LIFETIME
+    store.put({ documentId, until }, tabId)
+    claimed = true
+    return until
   })
-  let active = true
-  const lease = (release = false): Promise<boolean> => new Promise((resolve, reject) => {
-    const transaction = database.transaction('leases', 'readwrite')
-    const store = transaction.objectStore('leases')
-    const request = store.get(tabId)
-    let accepted = false
-    request.onsuccess = () => {
-      const current = request.result as { documentId: string; until: number } | undefined
-      if (release) { if (current?.documentId === documentId) store.delete(tabId); return }
-      const released = localStorage.getItem(`loom.web.released:${tabId}`)
-      if (!current || current.documentId === documentId || current.documentId === released || current.until <= Date.now()) {
-        accepted = true; store.put({ documentId, until: Date.now() + LIFETIME }, tabId)
-      }
-    }
-    transaction.oncomplete = () => resolve(accepted)
-    transaction.onerror = () => reject(new Error('无法核对当前标签页的编辑归属。'))
-    transaction.onabort = transaction.onerror
-  })
-  let owned = await lease()
-  // pagehide releases asynchronously. Give that queued transaction time to finish
-  // before classifying a same-tab reload as a copied, still-live tab.
-  if (!owned) { await new Promise(resolve => setTimeout(resolve, 150)); owned = await lease() }
-  const fork = !owned
-  if (fork) { tabId = randomId(); if (!await lease()) throw new Error('无法建立独立标签页。') }
-  storage.setItem('loom.web.tab.v1', tabId)
-  const assert = async () => {
-    if (!active || !await lease()) throw new Error('此页面的编辑归属已改变，请刷新后恢复。')
+  let fork: boolean, expiresAt: number
+  try {
+    expiresAt = await lease()
+    // Only two committed conflicts prove a copy. A timeout is never a reason to fork.
+    if (expiresAt === 0) { await new Promise(resolve => setTimeout(resolve, 150)); expiresAt = await lease() }
+    fork = expiresAt === 0
+    if (fork) { tabId = randomId(); expiresAt = await lease() }
+    if (expiresAt <= Date.now()) throw new Error('无法确认当前标签页的编辑归属。')
+    storage.setItem('loom.web.tab.v1', tabId)
+  } catch (error) {
+    database.close()
+    // A commit already in progress may be too late to abort. Release only our own id.
+    if (claimed) localStorage.setItem(`loom.web.released:${tabId}`, documentId)
+    throw error
   }
-  const heartbeat = setInterval(() => { if (active) void lease().then(ok => { if (!ok) active = false }).catch(() => { active = false }) }, 5000)
+  let active = true
+  let epoch = 0
+  const assert = async () => {
+    const checking = epoch
+    try {
+      const next = active ? await lease() : 0
+      if (!active || checking !== epoch || next <= Date.now()) throw new Error('此页面的编辑归属已改变，请刷新后恢复。')
+      expiresAt = next
+    } catch (error) {
+      if (checking === epoch && active) { active = false; onStatus?.('blocked') }
+      throw error
+    }
+  }
   const hide = () => {
+    epoch++
     active = false
+    onStatus?.('checking')
     // Async IDB writes may be abandoned when a document unloads. This synchronous,
     // non-secret release marker lets the next document claim that exact lease.
     localStorage.setItem(`loom.web.released:${tabId}`, documentId)
-    void lease(true)
+    void lease(true).catch(() => undefined)
   }
-  const show = () => { void lease().then(ok => { active = ok }) }
+  const show = () => {
+    if (active && expiresAt > Date.now()) return
+    active = false
+    const checking = ++epoch
+    onStatus?.('checking')
+    void lease().catch(() => 0).then(next => {
+      if (checking !== epoch) return
+      expiresAt = next
+      active = next > Date.now()
+      onStatus?.(active ? 'owned' : 'blocked')
+    })
+  }
+  // iOS can suspend timers without pagehide. Recheck an expired lease before editing.
+  const visible = () => { if (active && document.visibilityState === 'visible') show() }
+  const heartbeat = setInterval(() => {
+    if (!active) return
+    if (expiresAt <= Date.now()) show()
+    else void assert().catch(() => undefined)
+  }, 5000)
+  document.addEventListener('visibilitychange', visible)
   window.addEventListener('pagehide', hide)
   window.addEventListener('pageshow', show)
   return {
     fork, assert,
-    close() { clearInterval(heartbeat); window.removeEventListener('pagehide', hide); window.removeEventListener('pageshow', show); hide() }
+    close() {
+      clearInterval(heartbeat)
+      document.removeEventListener('visibilitychange', visible)
+      window.removeEventListener('pagehide', hide); window.removeEventListener('pageshow', show); hide()
+    }
   }
 }
 

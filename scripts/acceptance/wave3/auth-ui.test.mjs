@@ -120,6 +120,7 @@ test('reset keeps token on connection failure, clears token and fields on succes
 
 function client(fetcher, authStorage) {
   const { ConsoleClient } = load('client.ts', {
+    './abort': load('abort.ts'),
     './auth-storage': { TAB_AUTH_KEY: 'tab-auth' }, './tab-recovery': { RECOVERY_KEY: 'recovery' },
     './device-storage': { validDeviceId: value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value) },
   })
@@ -264,10 +265,14 @@ test('WebEntry reaches all mail surfaces signed in or out, keeps tokens through 
       '../../desktop/src/renderer/src/interface-language': { useUiText: () => s => s, observeInterfaceLanguage: (_, ready) => { ready(); return () => {} } },
       '../../desktop/src/renderer/src/WorkspaceProjectTree': { registerWorkspaceTreeLoader() {}, registerWorkspaceFileReader() {} },
       './camp-adapter': { browserPlatform: () => 'web', createThreadAdapter: () => { workspaceCalls++; throw new Error('must not open workspace') } },
-      'react-dom/client': { createRoot: () => ({ render: tree => { entry = tree.props.children.type } }) },
+      './StartupNotice': { WebErrorBoundary: 'WebErrorBoundary' },
+      'react-dom/client': { createRoot: () => ({ render: tree => {
+        assert.equal(tree.props.children.type, 'WebErrorBoundary')
+        entry = tree.props.children.props.children.type
+      } }) },
     }, {
       window: { location, history: { state: null, replaceState(_, __, url) { location.hash = new URL(url, location.origin).hash } }, addEventListener: (n, f) => { const listeners = events.get(n) ?? new Set(); listeners.add(f); events.set(n, listeners) }, removeEventListener: (n, f) => events.get(n)?.delete(f) },
-      document: { querySelector: () => null, documentElement: { dataset: {}, style: {} }, getElementById() {}, addEventListener() {}, removeEventListener() {}, visibilityState: 'hidden' },
+      document: { querySelector: () => null, documentElement: { dataset: {}, style: { setProperty() {} } }, getElementById() {}, addEventListener() {}, removeEventListener() {}, visibilityState: 'hidden' },
       matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }), sessionStorage: {}, setInterval: () => 0,
     })
     h.begin(); entry(); h.flush(); h.replay(); await settle()

@@ -10,6 +10,7 @@ import { TAB_AUTH_KEY, type AuthStorage, type BrowserSession } from './auth-stor
 import { browserDeviceLabel, browserDeviceStorage, validDeviceId, validDeviceLabel, type DeviceStorage } from './device-storage'
 import { browserEditingRecovery } from './editing-recovery'
 import { RECOVERY_KEY, type RecoveryStorage } from './tab-recovery'
+import { anySignal, throwIfAborted, timeoutSignal, withAbort } from './abort'
 import { fileDigest } from './file-digest'
 import { liveRetryDelay, retryableLiveStatus, retryAfterMs } from './live-retry'
 import { uploadRequest } from './upload-request'
@@ -860,10 +861,15 @@ export class ConsoleClient {
     this.#notifyUploads()
   }
   canRetryUpload(id: string): boolean { const entry = this.#pendingUploads.get(id); return Boolean(entry?.data && !entry.cancelled) }
+  #finishUploadSignal(id: string): void {
+    this.#uploadControllers.get(id)?.abort()
+    this.#uploadControllers.delete(id)
+  }
   #resetUploadSignal(id: string, entry: PendingUpload): void {
+    this.#finishUploadSignal(id)
     const controller = new AbortController()
     this.#uploadControllers.set(id, controller)
-    entry.signal = AbortSignal.any([controller.signal, this.#lifetime.signal])
+    entry.signal = anySignal([controller.signal, this.#lifetime.signal])
   }
   async retryUpload(id: string): Promise<void> {
     await this.reconcilePending()
@@ -956,7 +962,8 @@ export class ConsoleClient {
       // was never saved; only the existing ordinary Bearer can be recovered.
       authentication = { version: 1, origin: this.origin, token: saved.token, ownerId: saved.ownerId, expiresAt: null }
     } else if (!saved && authenticate) {
-      authentication = await this.#authStorage?.read() ?? null
+      try { authentication = await this.#authStorage?.read() ?? null }
+      catch (error) { this.#restored = false; throw error }
     }
     if (authentication && (authentication.version !== 1 || authentication.origin !== this.origin || !identity(authentication.token) || typeof authentication.ownerId !== 'string'
       || (authentication.expiresAt !== null && (!Number.isSafeInteger(authentication.expiresAt) || authentication.expiresAt <= 0)))) throw new Error('登录恢复材料无效。')
@@ -1072,15 +1079,17 @@ export class ConsoleClient {
     const generation = this.#generation
     let resumeEditor = this.#editor
     let retriedRevokedDevice = false
+    const signal = anySignal([this.#lifetime.signal, timeoutSignal(20_000)])
     let response: Response
     for (;;) {
-      response = await this.#fetch(`${this.origin}/api/v1/${path}`, {
+      throwIfAborted(signal)
+      response = await withAbort(this.#fetch(`${this.origin}/api/v1/${path}`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ protocolVersion: HOST_WEB_PROTOCOL_VERSION, ...credential, ...(this.#deviceId ? { deviceId: this.#deviceId } : {}), ...(this.#deviceLabel ? { deviceLabel: this.#deviceLabel } : {}), ...(resumeEditor ? { editor: resumeEditor } : {}) }), credentials: 'omit', redirect: 'error', cache: 'no-store',
-        signal: this.#lifetime.signal
-      })
+        signal
+      }), signal)
       if (!response.ok) {
-        const body = await response.json().catch(() => ({}))
+        const body = await withAbort(response.json().catch(() => ({})), signal)
         if (response.status === 401 && body?.error?.code === 'editor_resume_denied' && resumeEditor) {
           resumeEditor = null
           this.#editor = null
@@ -1105,7 +1114,7 @@ export class ConsoleClient {
       }
       break
     }
-    const session = await response.json() as SessionResponse
+    const session = await withAbort(response.json(), signal) as SessionResponse
     if (generation !== this.#generation) throw new SessionRequired()
     try {
       this.#acceptSession(session)
@@ -1383,12 +1392,16 @@ export class ConsoleClient {
     const scope = this.editingScope
     let commandId = newCommandId()
     const controller = new AbortController()
-    const signal = AbortSignal.any([controller.signal, this.#lifetime.signal])
+    const signal = anySignal([controller.signal, this.#lifetime.signal])
     this.#uploadControllers.set(commandId, controller)
     this.#uploadProgress.set(commandId, { id: commandId, name: file.name, phase: 'hashing', percent: 0, cancelled: false }); this.#notifyUploads()
     let digest: string
     try { digest = await fileDigest(file, signal); this.#assertConnected() }
-    catch (error) { this.#uploadControllers.delete(commandId); this.dismissUpload(commandId); throw controller.signal.aborted ? new Error('已取消上传。') : error }
+    catch (error) {
+      const cancelled = controller.signal.aborted
+      this.#finishUploadSignal(commandId); this.dismissUpload(commandId)
+      throw cancelled ? new Error('已取消上传。') : error
+    }
     const matchesFile = (intent: unknown): boolean => {
       const previous = intent as UploadIntent
       return previous.threadId === threadId && previous.sha256 === digest && previous.displayName === file.name && previous.byteSize === file.size
@@ -1403,8 +1416,8 @@ export class ConsoleClient {
       try {
         if (pendingUpload[1].data) throw new Error('同一文件的原上传仍待核对，请先核对原结果。')
         await this.#reconcileUpload(pendingUpload[0], pendingUpload[1], signal)
-        signal.throwIfAborted()
-      } catch (error) { this.#uploadControllers.delete(commandId); this.dismissUpload(commandId); throw error }
+        throwIfAborted(signal)
+      } catch (error) { this.#finishUploadSignal(commandId); this.dismissUpload(commandId); throw error }
     }
     // Re-selecting a file after a confirmed cancelled/recovered upload reuses
     // its original receipt. No second byte upload or source is created.
@@ -1412,14 +1425,14 @@ export class ConsoleClient {
       if (!matchesFile(original)) continue
       try {
         const confirmed = await this.#json<{ draft?: T }>('uploads/reconcile', { method: 'POST', body: JSON.stringify(original), signal })
-        signal.throwIfAborted()
+        throwIfAborted(signal)
         if (!confirmed.draft) throw new Error('原上传结果仍待核对，请稍后重试。')
         this.#receivedUploads.delete(id); this.dismissUpload(id); this.#persistRecovery()
         return confirmed.draft
-      } finally { this.#uploadControllers.delete(commandId); this.dismissUpload(commandId) }
+      } finally { this.#finishUploadSignal(commandId); this.dismissUpload(commandId) }
     }
     const previousUpload = [...this.#pendingUploads.entries()].find(([, entry]) => matchesFile(entry.intent))
-    if (previousUpload?.[1].data) { this.#uploadControllers.delete(commandId); this.dismissUpload(commandId); throw new Error('同一文件的原上传仍待核对，请先核对原结果。') }
+    if (previousUpload?.[1].data) { this.#finishUploadSignal(commandId); this.dismissUpload(commandId); throw new Error('同一文件的原上传仍待核对，请先核对原结果。') }
     if (previousUpload) {
       // A cancelled request or a refreshed page has lost its File body. This
       // explicit re-selection supplies bytes for the original idempotent intent.
@@ -1435,7 +1448,7 @@ export class ConsoleClient {
       const entry: PendingUpload = { intent, data, signal, resolve: value => {
         // A successful binding or its canonical reconciliation is required before
         // retaining a payload for previews. Never persist local bytes or credentials.
-        this.#uploadControllers.delete(commandId)
+        this.#finishUploadSignal(commandId)
         if (entry.cancelled) { this.#receivedUploads.set(commandId, intent); this.#persistRecovery(); this.#uploadPhase(commandId, 'received'); this.#notifyRecovered(); return }
         this.dismissUpload(commandId)
         if (scope === this.editingScope && this.authenticated) this.#retainUpload(threadId, digest, file)
@@ -1474,7 +1487,7 @@ export class ConsoleClient {
       }).catch(async error => {
         if (error instanceof HttpRequestError && error.code === 'draft_changed'
           || !preserveUnknown && (error instanceof SessionRequired || error instanceof ConnectionUnavailable || (error instanceof HttpRequestError && [ 'invalid_upload', 'upload_too_large', 'upload_envelope_too_large', 'upload_changed_or_session_expired', 'upload_conflict', 'upload_capacity'].includes(error.code)))) {
-          if (this.#pendingUploads.get(commandId) === entry) { this.#pendingUploads.delete(commandId); this.#uploadControllers.delete(commandId); this.dismissUpload(commandId); this.#notifyPending(); entry.reject(error) }
+          if (this.#pendingUploads.get(commandId) === entry) { this.#pendingUploads.delete(commandId); this.#finishUploadSignal(commandId); this.dismissUpload(commandId); this.#notifyPending(); entry.reject(error) }
         } else {
           this.#uploadPhase(commandId, 'unknown')
           // An explicit cancellation keeps its uncertain receipt, but does not
@@ -1492,7 +1505,7 @@ export class ConsoleClient {
     await this.renewIfNeeded()
     await this.#assertTab?.()
     if (generation !== this.#generation) throw new DOMException('Connection replaced', 'AbortError')
-    const signal = entry.signal ? AbortSignal.any([entry.signal, this.#lifetime.signal]) : this.#lifetime.signal
+    const signal = entry.signal ? anySignal([entry.signal, this.#lifetime.signal]) : this.#lifetime.signal
     // Non-browser test transports retain Fetch; production uses native upload progress.
     if (typeof XMLHttpRequest === 'undefined') return this.#json('uploads', { method: 'POST', body: entry.data, signal, headers: { 'X-Loom-Upload-Command-Id': id } }, recovery)
     if (!recovery) this.#assertConnected(true)
@@ -1612,7 +1625,7 @@ export class ConsoleClient {
     if (result.draft) {
       this.#pendingUploads.delete(id); this.#notifyPending(); entry.resolve(result.draft)
     } else if (result.state === 'unbound') {
-      this.#pendingUploads.delete(id); this.#uploadControllers.delete(id); this.dismissUpload(id); this.#notifyPending()
+      this.#pendingUploads.delete(id); this.#finishUploadSignal(id); this.dismissUpload(id); this.#notifyPending()
       entry.reject(new Error('文件未完成上传，请重新选择后重试。'))
     }
   }
@@ -1657,7 +1670,7 @@ export class ConsoleClient {
         method: create ? 'POST' : remove ? 'DELETE' : 'GET', credentials: 'same-origin', redirect: 'error', cache: 'no-store',
         headers: { Authorization: `Bearer ${this.#token}`, ...(create ? { 'Content-Type': 'application/json' } : {}) },
         body: create ? JSON.stringify({ name: input.name }) : undefined,
-        signal: AbortSignal.any([this.#lifetime.signal, AbortSignal.timeout(10_000)])
+        signal: anySignal([this.#lifetime.signal, timeoutSignal(10_000)])
       })
       if (generation !== this.#generation) throw new SessionRequired()
       if (!response.ok) throw new HttpRequestError(response.status, 'mcp_token_denied', '未获准管理外部令牌')
@@ -1750,7 +1763,7 @@ export class ConsoleClient {
    *  这里不做失败回落——调用方拿到拒绝或未知时按“不能用本机”处理；一个挂住的答复也不会
    *  把页面卡在“正在加载”，到点算一次失败（不把整页判成离线）。 */
   async capabilities(): Promise<HostSessionCapabilities> {
-    return readHostSessionCapabilities(await this.#json<unknown>('capabilities', { method: 'GET', signal: AbortSignal.timeout(10_000) }))
+    return readHostSessionCapabilities(await this.#json<unknown>('capabilities', { method: 'GET', signal: timeoutSignal(10_000) }))
   }
 
   /** 成员目录（登录态、租户内部）：只有搜索词、页码与上限进查询串，`limit` 锁在 1..50。
@@ -1801,20 +1814,22 @@ export class ConsoleClient {
     // Device management is session metadata, not realtime collaboration input;
     // a reconnecting invalidation stream must not hold the settings list hostage.
     if (this.#localExpiry !== null && this.#localExpiry - this.#now() <= this.#renewalWindow) await this.renewIfNeeded()
+    const signal = method === 'GET' ? anySignal([this.#lifetime.signal, timeoutSignal(10_000)]) : this.#lifetime.signal
     let response: Response
     try {
-      response = await this.#fetch(`${this.origin}/api/v1/${path}`, {
+      response = await withAbort(this.#fetch(`${this.origin}/api/v1/${path}`, {
         method, credentials: 'omit', redirect: 'error', cache: 'no-store',
         headers: { Accept: 'application/json', ...(method === 'POST' ? { 'Content-Type': 'application/json' } : {}), Authorization: `Bearer ${this.#token}` },
-        signal: this.#lifetime.signal
-      })
+        signal
+      }), signal)
     } catch (error) {
-      if (error instanceof DOMException && error.name === 'AbortError') throw error
+      if (error instanceof DOMException && (error.name === 'AbortError' || error.name === 'TimeoutError')) throw error
       throw new HttpRequestError(0, 'devices_unavailable')
     }
-    const payload = await response.json().catch(() => ({})) as { error?: { code?: string; message?: string } }
+    const payload = await withAbort(response.json().catch(() => ({})), signal) as { error?: { code?: string; message?: string } }
     if (response.status === 401) {
       if (payload.error?.code === 'device_revoked') await this.#forgetDevice()
+      throwIfAborted(signal)
       await this.#forgetAuthentication(); throw new SessionRequired()
     }
     if (!response.ok) throw new HttpRequestError(response.status, payload.error?.code ?? 'devices_unavailable', payload.error?.message || sessionStorageMessage(payload))
@@ -1831,18 +1846,18 @@ export class ConsoleClient {
 
   /** 登录页的公开登录能力（无 Bearer）。读不全就抛错，不拿默认值冒充 Host 的答复。 */
   async authStatus(): Promise<WebAuthStatus> {
+    const signal = anySignal([this.#lifetime.signal, timeoutSignal(10_000)])
     let response: Response
     try {
-      response = await this.#fetch(`${this.origin}/api/v1/auth/status`, {
+      response = await withAbort(this.#fetch(`${this.origin}/api/v1/auth/status`, {
         method: 'GET', credentials: 'omit', redirect: 'error', cache: 'no-store',
-        headers: { Accept: 'application/json' },
-        signal: AbortSignal.any([this.#lifetime.signal, AbortSignal.timeout(10_000)])
-      })
+        headers: { Accept: 'application/json' }, signal
+      }), signal)
     } catch (error) {
       if (error instanceof DOMException && error.name === 'AbortError') throw error
       throw new HttpRequestError(0, 'auth_status_unavailable', '读取登录方式失败，请检查网络后重试。')
     }
-    const payload = await response.json().catch(() => ({})) as { error?: { code?: string; message?: string } }
+    const payload = await withAbort(response.json().catch(() => ({})), signal) as { error?: { code?: string; message?: string } }
     if (!response.ok) throw new HttpRequestError(response.status, payload.error?.code ?? 'auth_status_unavailable', payload.error?.message)
     const status = readAuthStatus(payload)
     if (!status) throw new HttpRequestError(0, 'auth_status_invalid', '登录方式响应无效，请确认服务版本。')
@@ -1856,7 +1871,7 @@ export class ConsoleClient {
       response = await this.#fetch(`${this.origin}/api/v1/${path}`, {
         method: 'POST', credentials: 'omit', redirect: 'error', cache: 'no-store',
         headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-        body: JSON.stringify(input), signal: AbortSignal.timeout(15_000)
+        body: JSON.stringify(input), signal: timeoutSignal(15_000)
       })
     } catch (error) {
       if (error instanceof DOMException) throw error
@@ -1934,7 +1949,7 @@ export class ConsoleClient {
       response = await this.#fetch(`${this.origin}/api/v1/auth/oauth/${provider}/start`, {
         method: 'POST', credentials: 'same-origin', redirect: 'error', cache: 'no-store', headers,
         body: JSON.stringify({ intent, ...(options.bootstrapCode ? { bootstrapCode: options.bootstrapCode } : {}), ...(options.inviteToken ? { inviteToken: options.inviteToken } : {}) }),
-        signal: AbortSignal.any([this.#lifetime.signal, AbortSignal.timeout(15_000)])
+        signal: anySignal([this.#lifetime.signal, timeoutSignal(15_000)])
       })
     } catch (error) {
       if (error instanceof DOMException && error.name === 'AbortError') throw error
@@ -1980,8 +1995,9 @@ export class ConsoleClient {
           ...(current !== null && device.deviceId === current ? { current: true } : {})
         }))
       } catch (error) {
-        // 老 Host 没有设备路由：不给设备块，而不是画一张空表。
-        if (!(error instanceof HttpRequestError && (error.status === 404 || error.status === 405))) throw error
+        // A missing or slow optional device list must not discard the verified /auth/me identity.
+        const unavailable = error instanceof HttpRequestError && (error.status === 404 || error.status === 405)
+        if (!unavailable && !(error instanceof DOMException && error.name === 'TimeoutError')) throw error
       }
     }
     const rawEmail = body.emailVerification
@@ -2129,14 +2145,14 @@ export class ConsoleClient {
     if (!this.#token) throw new SessionRequired()
     // 账号与管理台是会话元数据，不是实时协作输入：正在重连的失效流不该扣住它们。
     if (this.#localExpiry !== null && this.#localExpiry - this.#now() <= this.#renewalWindow) await this.renewIfNeeded()
+    const signal = anySignal([this.#lifetime.signal, timeoutSignal(timeout)])
     let response: Response
     try {
-      response = await this.#fetch(`${this.origin}/api/v1/${path}`, {
+      response = await withAbort(this.#fetch(`${this.origin}/api/v1/${path}`, {
         method, credentials: 'omit', redirect: 'error', cache: 'no-store',
         headers: { Accept: 'application/json', ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), Authorization: `Bearer ${this.#token}` },
-        body: body === undefined ? undefined : JSON.stringify(body),
-        signal: AbortSignal.any([this.#lifetime.signal, AbortSignal.timeout(timeout)])
-      })
+        body: body === undefined ? undefined : JSON.stringify(body), signal
+      }), signal)
     } catch (error) {
       if (error instanceof DOMException && error.name === 'AbortError') throw error
       throw new HttpRequestError(0, 'account_unavailable', '服务连接已中断，请恢复连接后重试。')
@@ -2168,18 +2184,18 @@ export class ConsoleClient {
 
   /** 登录/注册的票据通道：无 Bearer、无 Cookie，只收一张一次性 ticket。 */
   async #publicTicket(path: 'auth/login' | 'auth/invite/redeem', body: unknown): Promise<string> {
+    const signal = anySignal([this.#lifetime.signal, timeoutSignal(20_000)])
     let response: Response
     try {
-      response = await this.#fetch(`${this.origin}/api/v1/${path}`, {
+      response = await withAbort(this.#fetch(`${this.origin}/api/v1/${path}`, {
         method: 'POST', credentials: 'omit', redirect: 'error', cache: 'no-store',
-        headers: { Accept: 'application/json', 'Content-Type': 'application/json' }, body: JSON.stringify(body),
-        signal: AbortSignal.any([this.#lifetime.signal, AbortSignal.timeout(20_000)])
-      })
+        headers: { Accept: 'application/json', 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal
+      }), signal)
     } catch (error) {
       if (error instanceof DOMException && error.name === 'AbortError') throw error
       throw new HttpRequestError(0, 'login_unavailable', '暂时无法连接，请检查网络后重试。')
     }
-    const payload = await response.json().catch(() => ({})) as { ticket?: unknown; error?: { code?: string; message?: string } }
+    const payload = await withAbort(response.json().catch(() => ({})), signal) as { ticket?: unknown; error?: { code?: string; message?: string } }
     if (!response.ok) {
       const code = payload.error?.code ?? 'login_failed'
       const fallback = response.status === 429 ? '登录暂受限，请稍后再试。'
@@ -2304,15 +2320,15 @@ export class ConsoleClient {
     memberDirectory: input => this.memberDirectory(input),
     setNativeDiscoveryHome: root => this.#workbenchJson('native-discovery/home', { root }),
     builtinComputer: {
-      status: () => this.#json('computer/builtin/status', { method: 'GET', signal: AbortSignal.timeout(10_000) }),
-      start: () => this.#json('computer/builtin/start', { method: 'POST', signal: AbortSignal.timeout(45_000) }),
+      status: () => this.#json('computer/builtin/status', { method: 'GET', signal: timeoutSignal(10_000) }),
+      start: () => this.#json('computer/builtin/start', { method: 'POST', signal: timeoutSignal(45_000) }),
       stop: () => this.#workbenchJson('computer/builtin/stop', {}),
       connect: async signal => {
         if (window.location.origin !== this.origin) throw new Error('Screen requires the same origin')
         const receipt = await this.#json<{ ticket: string; wsPath: string }>('computer/builtin/ticket', {
-          method: 'POST', signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)])
+          method: 'POST', signal: anySignal([signal, timeoutSignal(10_000)])
         })
-        signal.throwIfAborted()
+        throwIfAborted(signal)
         const path = '/api/v1/computer/builtin/vnc'
         if (receipt?.wsPath !== path || !/^[a-f0-9]{64}$/i.test(receipt.ticket)) throw new Error('Invalid screen ticket')
         const url = new URL(path, this.origin)
@@ -2389,13 +2405,13 @@ export class ConsoleClient {
     // `…/agents/*` reads and writes the Core MCP configuration, so both the Owner and the
     // node-scoped Member family get the long deadline.
     const timeout = path.startsWith('computer/agents/') || path.includes('/agents/') ? 45_000 : path.startsWith('native-discovery') ? 25_000 : 10_000
-    return this.#json<T>(path, { method: 'POST', body: JSON.stringify(body), signal: AbortSignal.timeout(timeout) })
+    return this.#json<T>(path, { method: 'POST', body: JSON.stringify(body), signal: timeoutSignal(timeout) })
   }
 
   async #computerFrame(viewId: string, signal?: AbortSignal, path: WorkbenchPath = 'computer/frame'): Promise<ComputerFrame> {
     const generation = this.#generation
-    const timeout = AbortSignal.timeout(10_000)
-    const response = await this.#authorized(path, { method: 'POST', body: JSON.stringify({ viewId, consent: true }), signal: signal ? AbortSignal.any([signal, timeout]) : timeout })
+    const timeout = timeoutSignal(10_000)
+    const response = await this.#authorized(path, { method: 'POST', body: JSON.stringify({ viewId, consent: true }), signal: signal ? anySignal([signal, timeout]) : timeout })
     const size = Number(response.headers.get('Content-Length'))
     if (Number.isFinite(size) && size > 4 * 1024 * 1024) throw new Error('电脑画面超出允许大小。')
     if (!response.headers.get('Content-Type')?.startsWith('image/png')) throw new Error('主机返回的画面格式无效。')
@@ -2418,8 +2434,10 @@ export class ConsoleClient {
 
   async #json<T>(path: WorkbenchPath | MemberDirectoryPath | 'capabilities' | 'session' | 'session/renew' | 'channels' | 'updates' | 'workspaces' | 'uploads' | 'uploads/reconcile' | 'files' | 'downloads' | 'avatars', options: RequestInit = {}, recovery = false): Promise<T> {
     const generation = this.#generation
-    const response = await this.#authorized(path, options, recovery)
-    const result = await this.#readResponse(() => response.json(), generation, options.signal, path !== 'session/renew') as T
+    // Keep the same session deadline through body parsing, even if WebKit ignores abort.
+    const deadline = path === 'session' || path === 'session/renew' ? timeoutSignal(20_000) : undefined
+    const response = await this.#authorized(path, options, recovery, deadline)
+    const result = await this.#readResponse(() => deadline ? withAbort(response.json(), deadline) : response.json(), generation, options.signal, path !== 'session/renew') as T
     if (generation !== this.#generation) throw new DOMException('Connection replaced', 'AbortError')
     return result
   }
@@ -2438,7 +2456,7 @@ export class ConsoleClient {
     }
   }
 
-  async #authorized(path: WorkbenchPath | MemberDirectoryPath | 'capabilities' | 'session' | 'session/renew' | 'channels' | 'updates' | 'request' | 'events' | 'logout' | 'workspaces' | 'uploads' | 'uploads/reconcile' | 'files' | 'files/bytes' | 'attachments' | 'downloads' | 'avatars', options: RequestInit = {}, recovery = false): Promise<Response> {
+  async #authorized(path: WorkbenchPath | MemberDirectoryPath | 'capabilities' | 'session' | 'session/renew' | 'channels' | 'updates' | 'request' | 'events' | 'logout' | 'workspaces' | 'uploads' | 'uploads/reconcile' | 'files' | 'files/bytes' | 'attachments' | 'downloads' | 'avatars', options: RequestInit = {}, recovery = false, deadline?: AbortSignal): Promise<Response> {
     if (!this.#token) throw new SessionRequired()
     const internal = recovery || ['session', 'session/renew', 'events', 'logout', 'uploads/reconcile'].includes(path)
     // Pending domain submissions block new commands/uploads at their admission
@@ -2453,32 +2471,35 @@ export class ConsoleClient {
     const signals = [this.#lifetime.signal, ...(options.signal ? [options.signal] : [])]
     // Bound recovery, including reading the response body; leave ordinary long
     // Runtime operations and the streaming SSE body on their existing limits.
-    if (internal && path !== 'events') signals.push(AbortSignal.timeout(20_000))
+    if (internal && path !== 'events') signals.push(deadline ?? timeoutSignal(20_000))
+    const signal = anySignal(signals)
     let response: Response
     try {
-      response = await this.#fetch(`${this.origin}/api/v1/${path}`, {
+      const request = this.#fetch(`${this.origin}/api/v1/${path}`, {
         ...options, credentials: path === 'computer/builtin/ticket' ? 'same-origin' : 'omit', redirect: 'error', cache: 'no-store',
         headers: { ...Object.fromEntries(new Headers(options.headers)), ...(options.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }), Authorization: `Bearer ${this.#token}` },
-        signal: AbortSignal.any(signals)
+        signal
       })
+      response = internal && path !== 'events' ? await withAbort(request, signal) : await request
     } catch (error) {
       if (generation === this.#generation && !options.signal?.aborted && path !== 'session/renew') this.#setConnection('offline')
       throw error
     }
     if (generation !== this.#generation) throw new DOMException('Connection replaced', 'AbortError')
     if (response.status === 401) {
-      const body = await response.clone().json().catch(() => ({}))
+      const body = await withAbort(response.clone().json().catch(() => ({})), signal)
       if (path === 'session' && body?.error?.code === 'editor_resume_denied') throw new EditorResumeDenied()
       if (body?.error?.code === 'device_revoked') await this.#forgetDevice()
+      throwIfAborted(signal)
       await this.#forgetAuthentication(); throw new SessionRequired()
     }
     // A refused stream can still serve ordinary reads; its status and Retry-After belong to the subscriber.
     if (path === 'events') return response
     if (!response.ok) {
-      const error = await this.#readResponse(() => response.json().catch(error => {
+      const error = await this.#readResponse(() => withAbort(response.json().catch(error => {
         if (error instanceof SyntaxError) return {}
         throw error
-      }), generation, options.signal, path !== 'session/renew') as { error?: { code?: string; message?: string } }
+      }), signal), generation, options.signal, path !== 'session/renew') as { error?: { code?: string; message?: string } }
       if (generation !== this.#generation) throw new DOMException('Connection replaced', 'AbortError')
       const code = error.error?.code ?? 'connection_unavailable'
       if (['connection_unavailable', 'core_unavailable', 'result_unavailable', 'upload_binding_unknown'].includes(code)) this.#setConnection('offline')
@@ -2489,7 +2510,7 @@ export class ConsoleClient {
 
   subscribe(invalidate: (change: ThreadReadInvalidation) => void, status: (state: ConnectionState) => void): () => void {
     const controller = new AbortController()
-    const signal = AbortSignal.any([controller.signal, this.#lifetime.signal])
+    const signal = anySignal([controller.signal, this.#lifetime.signal])
     let streamState: ConnectionState = 'connecting'
     const report = (): void => status(this.connectionState === 'live' ? streamState : this.connectionState)
     const unsubscribe = this.onConnectionChanged(report)
@@ -2513,7 +2534,7 @@ export class ConsoleClient {
           // the successful login. Keep an existing offline gate until it opens.
           const lastEventId = this.#lastEventId
           const response = await this.#authorized('events', {
-            signal: AbortSignal.any([signal, attempt.signal]),
+            signal: anySignal([signal, attempt.signal]),
             // The host compares the cursor's epoch before its sequence, so the
             // cursor travels unchanged; no cursor means a full snapshot.
             ...(lastEventId ? { headers: { 'Last-Event-ID': lastEventId } } : {})
@@ -2561,6 +2582,8 @@ export class ConsoleClient {
           if (error instanceof SessionRequired) { this.#setConnection('expired'); return }
         } finally {
           if (this.#wakeReconnect === wakeActive) this.#wakeReconnect = null
+          // A clean EOF must also detach this attempt from the long-lived subscription.
+          attempt.abort()
           await reader?.cancel().catch(() => undefined)
           reader?.releaseLock()
         }
