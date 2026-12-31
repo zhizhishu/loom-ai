@@ -4,7 +4,7 @@ contract: input-snapshot-storage-v1
 authority: context-snapshot-storage-and-current-database-admission
 status: accepted
 version: 1
-last_updated: 2026-10-26
+last_updated: 2026-12-30
 ---
 
 # Input snapshot storage and database admission
@@ -73,17 +73,16 @@ failure degrades only the corresponding optional Runtime subsystem. Host-held
 
 ## Database opening and upgrade
 
-Migration 196 moves schema 145 to 146 transactionally. It relaxes the retired columns, retains
-all existing rows and Blob references, and retires the Usage status-update trigger. Current
-opening checks the contract/schema/classifier marker, the current migration completion record,
-required operational columns and command identity index. It does not compare CREATE SQL text
-or require every historical migration receipt. Historical source recognition stays inside the
-supported upgrade chain; missing required structures and future schemas are still rejected.
+Current builds [admit only the current baseline](../architecture/availability-first-runtime.md#database-authority-state-machine).
+An older or unknown contract is rejected without an in-place upgrade. Keep the original data
+and install into a new, empty directory. See [decision D2](../decisions/CURRENT.md#decided-products).
+
+Historical context: Migration 196 moved schema 145 to 146. It relaxed the retired columns,
+retained existing rows and Blob references, and retired the Usage status-update trigger.
 
 Usage and notification projections are excluded from whole-database admission; their diagnostics
 belong to those modules. Finalizing summary rows uses the existing Usage worker, so absent or invalid
 statistics structures cannot roll back a business Run status transition. No startup replacement
 of the database, data deletion, additional reconciliation worker or automatic repair is added.
 
-The old binary does not support schema 146. Keep matching Core/CLI versions when deploying;
-this migration is not a promise that old writers accept the new nullable fields.
+Keep Core and CLI versions matched. Writers predating schema 146 did not support its nullable fields.

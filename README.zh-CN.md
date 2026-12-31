@@ -111,25 +111,13 @@ Desktop 与独立 Server 复用 Host 实现，各自拥有数据和运行环境�
 
 | 你想做什么 | 对应入口 |
 | --- | --- |
-| 学习使用 LOOM | [中文文档](./docs/README.md) · [English documentation](./docs/README.md) |
-| 配置智能体与工具 | [智能体](./docs/development/runtime-integration-checklist.md) · [Skills](./docs/contracts/skills-rebuild-v1.md) · [MCP](./docs/architecture/builtin-tool-runtime.md) |
-| 从另一台设备访问 | [Desktop Web](./docs/guides/server-access.md) · [Server 安装](./docs/guides/installation.md) · [连接方式](./docs/guides/server-access.md) |
-| 从源码运行或参与开发 | [开发者指南](https://github.com/zhizhishu/loom-ai/blob/main/docs/development/README.md) · [系统架构](https://github.com/zhizhishu/loom-ai/blob/main/docs/architecture/README.md) · [兼容性实测](https://github.com/zhizhishu/loom-ai/blob/main/docs/runtime-compatibility.md) |
+| 开始使用 | [用户指南](./docs/guides/README.md) · [第一次任务](./docs/guides/operations.md#建议的第一次任务) |
+| 配置队员与工具 | [智能体与模型](./docs/guides/operations.md#2-选择-runtime-与模型) · [Skills](./docs/guides/operations.md#7-skill-支持) · [MCP](./docs/guides/operations.md#8-mcp-支持) |
+| 部署服务端 | [容器部署](./docker/README.md#run) · [Linux 安装与远程访问](./docs/guides/server-access.md) |
+| 从源码运行或参与开发 | [开发者指南](./docs/development/README.md) · [参与贡献](./CONTRIBUTING.md) · [私密上报安全问题](./SECURITY.md) |
+| 查规范或核对构建结果 | [文档索引](./docs/README.md) · [产品决定](./docs/decisions/CURRENT.md) · [验收标准](./docs/loom/LOOM-ACCEPTANCE.md) · [GitHub Actions](https://github.com/zhizhishu/loom-ai/actions) |
 
-**项目文档**
-
-| 文档 | 内容 |
-| --- | --- |
-| [PRODUCT.md](./PRODUCT.md) | 产品做什么、给谁用、不承诺什么 |
-| [DESIGN.md](./DESIGN.md) | 视觉系统与交互原则 |
-| [CONTEXT.md](./CONTEXT.md) | 领域术语表与稳定产品用词 |
-| [LOOM-IMPLEMENTATION.md](./LOOM-IMPLEMENTATION.md) | 实现进度、未通过项与验收证据 |
-| [docs/decisions/CURRENT.md](./docs/decisions/CURRENT.md) | 当前产品决定与权威归属 |
-| [docs/loom/LOOM-ARCHITECTURE.md](./docs/loom/LOOM-ARCHITECTURE.md) | 架构与各层复用来源 |
-| [SECURITY.md](./SECURITY.md) | 私密上报安全问题 |
-| [CONTRIBUTING.md](./CONTRIBUTING.md) | 参与贡献规则与文档地图 |
-
-先按开发者指南准备环境与隔离的开发数据，再运行：
+在专用开发机上按开发者指南准备好环境和隔离的开发数据，再运行：
 
 ```sh
 git clone https://github.com/zhizhishu/loom-ai.git

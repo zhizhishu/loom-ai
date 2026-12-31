@@ -1,7 +1,7 @@
 ---
 document_type: development-guide
 authority: desktop-ui-acceptance-infrastructure
-last_updated: 2026-11-30
+last_updated: 2026-12-30
 ---
 
 # 桌面 UI 验收与隔离数据
@@ -82,10 +82,9 @@ node scripts/capture-desktop.mjs "$LOOM_APP" "$FIXTURE_ROOT/compact"
 viewVersion，不产生 Core 命令或 pump；真实 execution console 和项目卡继续走原来的 Core 授权。预览在 App 退出后失效，
 不能把此入口的验收当作真实 Run 的 Core seal/admission/恢复证明。
 
-## Windows 验收入口（设计已接受、工具待实现）
+## Windows 验收入口
 
-当前 `package.json` 尚无可运行的 Windows package/accept 命令，下面是实现验收合同，不是可复制命令。脚本和
-NSIS 落地后，命令名必须以 `package.json#scripts` 为真源，并在同一改动更新本文。
+[打包与安装验收命令](packaging-windows.md#本机构建与验收命令)区分构建、产物校验和安装器测试。以下是界面与数据隔离要求。
 
 Windows lane 使用与生产 `%LOCALAPPDATA%\LOOM` 同构但完全隔离的绝对 data root，分别隔离 Core、Electron
 User Data、Session Data、Logs、CrashDumps 和 Skill Library；它必须拒绝日常目录、junction/symlink 别名、UNC、
@@ -103,19 +102,17 @@ network/removable/non-NTFS 目标。验收覆盖 unpacked App 与 installed App�
 
 固定 Windows Server runner 只提供 compile/package/automated evidence，不证明上述客户端 UI。完整边界见
 [Windows Interaction Delta](../ui/windows-interaction-delta.md)和
-[Windows x64 构建、打包与发布设计](packaging-windows.md)。
+[Windows x64 构建、打包与发布](packaging-windows.md)。
 
 ## E3 与页面级验收定位符
 
-页面级验收和 E3 不依赖易随文案、语言或样式变化的可见文本定位控件。需要稳定定位时在控件上加 `data-testid`；图标按钮可补 `data-icon`。这些属性只服务选择器，不能触发额外请求、状态切换或业务分支。
+控件定位见[界面双语与 E3 选择器规则](../ui/README.md#界面双语与-e3-选择器规则)。
 
 新增断言同时覆盖中文与英文时，应通过 fixture 明确设置界面语言，再核对可访问名称或用户可见文本；不要把为了英文区分而伪造的中文 key 当成产品文案变化。验收报告保留实际运行 ID（例如 L/W lane）、命令、隔离目录和失败首错。
 
 ## 独立 UI 验收
 
-`pnpm review:remote-connection` 构建可离线打开的设置交互稿；`pnpm test:remote-connection-review`
-使用独立 Chrome profile 对照生产设置页的几何与主题、检查状态和键盘交互，不启动 Core/Runtime。
-该命令验证设计稿，不替代实际 Web 接入验收。范围和复验说明见[远程连接设置稿](../ui/host-remote-connection.md)。
+[远程连接设置稿](../ui/host-remote-connection.md)记录旧版模拟交互，不替代实际 Web 接入验收。
 
 以下 package scripts 自行创建或要求隔离 fixture，不调用模型：
 
@@ -253,9 +250,7 @@ Built-in 去重后的命令与输出另由 `pnpm test:command-view` 挂载生产
 它创建同样的隔离 fixture、打开明确标注“模拟数据”的执行 Camp 并等待用户关闭 App；不调用真实模型，
 不执行自动交互矩阵，也不把人工预览报告记为自动验收通过。缺省每次使用新的临时 `userData` 和隔离 Skill Library。
 
-头像轨道的 8/12/20 位队员、176px 固定步长、键盘/滚轮、Tooltip、重复精确导航与滚动保留，
-另由 `pnpm test:execution-avatar-rail` 在真实 Electron 中挂载生产 CampWorkspace 验证；该 fixture
-使用隔离 `userData`、受控本机数据，不启动 Core 或真实 Runtime。
+旧版头像轨道夹具已退役。回查 8/12/20 位队员、176px 固定步长、键盘/滚轮、Tooltip、重复导航与滚动保留等历史覆盖，见[隔离回归记录](testing.md#electron-隔离世界回归)。
 
 受控夹具必须至少包含同一队员的多个历史/当前 AgentRun，并证明：
 

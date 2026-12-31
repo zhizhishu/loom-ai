@@ -4,14 +4,14 @@ authority: renderer-ui-routing
 status: accepted
 design_direction: loom-native-material
 target_version: cross-version
-last_updated: 2026-11-30
+last_updated: 2026-12-30
 ---
 
 # LOOM UI 规范与历史组件导航
 
 **当前默认界面**是 `apps/desktop/src/renderer/src/loom-native/` 独立组件树。Mikka/PiBot 方向已由用户选择；`native.css` + `product.css` 拥有新界面样式，根 `DESIGN.md` 拥有视觉原则。不得把以下历史页面/样式重新包进新工作台。
 
-当前用户级资料与能力、群聊、工作位置、权限及事实图接口见 [产品接口](../loom/archive/plans-2026-11-18/productization-interfaces-2026-11-13.md)，阶段验收见 [实施与交接](../../LOOM-IMPLEMENTATION.md)。底层数据、审批、冻结与原生运行语义仍遵循 Core 合同；旧 UI 文档保留其数据/交互参考，不代表新界面已覆盖所有旧页面。
+用户资料、群聊、工作位置与权限等接口以[现行合同](../contracts/README.md)为准。[早期产品接口](../loom/archive/plans-2026-11-18/productization-interfaces-2026-11-13.md)与[阶段实施记录](../../LOOM-IMPLEMENTATION.md)仅供历史回溯，不代表新界面已覆盖所有旧页面。
 
 ## 界面双语与 E3 选择器规则
 
@@ -75,7 +75,7 @@ Brief 只补充页面信息优先级、构图与局部约束。没有匹配 brie
 ## 权威边界
 
 - Architecture / Contract 拥有领域、权限、持久化、Runtime 与恢复语义；从[当前决定路由](../decisions/CURRENT.md)进入。
-- 版本范围、进度和实施证据的原版本索引已退役，只能从 Git 历史取得；当前入口见[当前决定导航](../decisions/CURRENT.md)。Version Decisions 保存决定理由。
+- 界面验收见[桌面 UI 验收](../development/ui-acceptance.md)，证据要求见[验收标准](../loom/LOOM-ACCEPTANCE.md)，旧版本背景见[历史追溯](../decisions/LEGACY-MAP.md)。
 - `DESIGN.md` 拥有全局设计；主题合同拥有完整 Token；组件合同拥有复杂交互；brief 拥有局部构图。
 - 代码与测试证明实现。发现文档—实现漂移时指出双方与本次修复范围；`accepted` 不代表已完成验收。
 
