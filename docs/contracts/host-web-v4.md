@@ -85,7 +85,8 @@ Thread 进入删除状态后归属即失效；Single Chat 的私有 Draft/Pendin
 
 - 信任基础是已选定且通过正常准入的 Core 数据目录。可读且有效的普通凭据文件接受正常继承、
   缺少 `SE_DACL_PROTECTED`、额外管理员 ACE 与非模板权限掩码；读取不修改 ACL、内容、Token 或会话，
-  不请求文件写入、`WRITE_DAC` 或目录写入权限。目录原有准入、路径/身份、普通文件、重解析点与 64 KiB 内容限制保留。
+  不请求文件写入、`WRITE_DAC` 或目录写入权限。目录原有准入、路径/身份、普通文件与重解析点检查保留。
+  读写共用 [Host Web v2](host-web-v2.md#session-admission) 规定的 1 MiB 文档上限。
   Core/Server 仍拥有数据目录的正常准入；凭据 I/O 在此之后重验目录路径、卷及稳定身份，
   不再次把目录的精确可写 DACL 模板施加到只读 Token 查询。
 - 保存只用同目录新建 sibling、写入、flush 和既有 Windows 原子替换。新建空 sibling 继承目录权限，
