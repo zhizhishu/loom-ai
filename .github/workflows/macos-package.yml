@@ -36,14 +36,17 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'push' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
 
 jobs:
   adhoc-package:
     name: macOS arm64 ad-hoc package
     if: github.ref == 'refs/heads/main'
     runs-on: macos-15
+    concurrency:
+      group: loom-mac15-${{ github.event_name == 'push' && github.sha || github.run_id }}
+      cancel-in-progress: false
     timeout-minutes: 120
     steps:
       - name: Check out repository

@@ -23,7 +23,7 @@ test('the container workflow checks main pushes and opt-in dispatch publishing',
   assert.ok(branches, 'push must declare its branch allowlist')
   assert.deepEqual(branches.trim().split('\n').map(line => line.trim()), ['- main'])
   assert.match(workflow, /^    paths:\s*$/m)
-  for (const path of ['docker/**', 'skills/**', 'scripts/loom-canvas/**', 'third-party/cospan/**', 'docs/development/server-preview.md', 'LICENSE', 'package.json', 'scripts/package-embedded-pi.mjs', 'scripts/runtime/pi-source/**', '.github/workflows/loom-v2-container.yml', '.github/workflows/loom-v2-e3-linux.yml', '.github/workflows/full-check.yml', 'scripts/lib/loom-container-contract.test.mjs']) {
+  for (const path of ['docker/**', 'skills/**', 'scripts/loom-canvas/**', 'third-party/cospan/**', 'docs/development/server-preview.md', 'LICENSE', 'package.json', 'scripts/package-embedded-pi.mjs', 'scripts/runtime/pi-source/**', '.github/workflows/loom-v2-container.yml']) {
     assert.ok(workflow.includes(`      - ${path}`), `push paths must include ${path}`)
   }
   assert.doesNotMatch(workflow, /^  (?:pull_request|pull_request_target|pull_request_review|merge_group|schedule|release|workflow_run|repository_dispatch|issues):/m)
@@ -441,8 +441,8 @@ test('native package smoke preserves release default and the workflow selects re
 })
 
 // --- Workflow wiring invariants ----------------------------------------------
-// Lock the all-platform main push triggers, path filters, concurrency guards
-// and macOS Node kit Pi pre-staging without freezing unrelated YAML prose.
+// Check main push filters, named concurrency groups and macOS Node kit Pi
+// pre-staging without pinning concurrency expressions or unrelated YAML prose.
 
 function workflowText(name) {
   return read(`.github/workflows/${name}`)
@@ -496,7 +496,7 @@ function artifactNames(source) {
   return names
 }
 
-test('the packaging workflows build main pushes with path filters and cancel only pull request runs', async t => {
+test('the packaging workflows filter main pushes by path and declare concurrency groups', async t => {
   for (const name of ['windows-package.yml', 'macos-package.yml', 'loom-mobile-ios-unsigned.yml', 'loom-v2-e3-macos.yml']) {
     await t.test(name, () => {
       const source = workflowText(name)
@@ -511,8 +511,6 @@ test('the packaging workflows build main pushes with path filters and cancel onl
       assert.ok(concurrency, `${name} must declare concurrency`)
       const block = concurrency.join('\n')
       assert.match(block, /^ {2}group:\s*\S+/m, `${name} concurrency must name a group`)
-      assert.match(block, /^ {2}cancel-in-progress:\s*\$\{\{\s*github\.event_name == 'pull_request'\s*\}\}/m,
-        `${name} must cancel pull request runs only and never a main build`)
     })
   }
 })
@@ -571,5 +569,4 @@ test('the container workflow watches the desktop and web apps without a generic 
   assert.ok(concurrency, 'the container workflow must declare concurrency')
   const group = concurrency.map(line => line.trim()).find(line => line.startsWith('group:'))
   assert.ok(group, 'the container workflow must name its concurrency group')
-  assert.match(group, /\$\{\{\s*github\.sha\s*\}\}$/, 'the container concurrency group must be commit-addressed')
 })

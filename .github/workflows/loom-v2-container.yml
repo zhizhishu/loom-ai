@@ -46,17 +46,13 @@ on:
       - scripts/smoke-linux-server.py
       - pnpm-lock.yaml
       - .github/workflows/loom-v2-container.yml
-      - .github/workflows/loom-v2-e3-linux.yml
-      - .github/workflows/full-check.yml
-      - scripts/lib/loom-container-contract.test.mjs
-      - scripts/lib/loom-container-healthcheck.test.mjs
 
 permissions:
   contents: read
 
 concurrency:
-  group: loom-container-candidate-${{ github.ref }}-${{ github.event_name }}-${{ inputs.publish && 'publish' || 'check' }}-${{ github.sha }}
-  cancel-in-progress: ${{ !(github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.publish)) }}
+  group: loom-container-${{ github.event_name }}-${{ github.ref }}-${{ github.event_name == 'push' && 'auto' || github.sha }}-${{ inputs.publish && 'publish' || 'check' }}
+  cancel-in-progress: ${{ github.event_name == 'push' || !inputs.publish }}
 
 env:
   LOOM_RUST_VERSION: 1.97.1

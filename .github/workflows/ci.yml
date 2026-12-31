@@ -10,7 +10,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.ref }}
+  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -153,10 +153,6 @@ jobs:
         run: |
           pnpm typecheck
           pnpm exec vitest run
-
-      - name: Run LOOM contract tests
-        if: steps.changes.outputs.node == 'true'
-        run: pnpm exec vitest run packages/contracts/src/loom.test.ts
 
       - name: Run diff-aware documentation governance
         if: steps.changes.outputs.docs == 'true'

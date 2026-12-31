@@ -2,6 +2,27 @@ name: UI geometry
 
 on:
   pull_request:
+    paths:
+      - 'apps/web/**'
+      - 'apps/desktop/src/renderer/**'
+      - 'apps/desktop/src/shared/**'
+      - 'apps/desktop/src/*'
+      - 'apps/desktop/package.json'
+      - 'packages/contracts/src/**'
+      - 'packages/html-preview/src/**'
+      - 'packages/ui/src/**'
+      - 'packages/*/package.json'
+      - 'scripts/ui-geometry/**'
+      - 'scripts/lib/host-web-browser.mjs'
+      - 'web.vite.config.ts'
+      - 'tsconfig.json'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+      - 'pnpm-workspace.yaml'
+      - 'patches/**'
+      - 'build/release-notes.md'
+      - 'build/release-metadata.json'
+      - '.github/workflows/ui-geometry.yml'
   workflow_dispatch:
     inputs:
       capture:
@@ -15,6 +36,10 @@ on:
 
 permissions:
   contents: read
+
+concurrency:
+  group: ui-geometry-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   geometry:
