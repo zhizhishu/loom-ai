@@ -7,7 +7,9 @@ last_updated: 2026-12-30
 # 测试与 Smoke Test
 
 [`package.json#scripts`](../../package.json)是 JavaScript 命令名和组合的真源。Rust 测试
-目标由 Cargo workspace 和测试代码决定。
+目标由 Cargo workspace 和测试代码决定。正式编测、打包与镜像构建走 GitHub Actions，执行环境见 [D5](../decisions/CURRENT.md#decided-products)。
+
+数据库验收按 [D2](../decisions/CURRENT.md#decided-products) 核对[准入状态机](../architecture/availability-first-runtime.md#database-authority-state-machine)：只接受现行基线数据契约，旧契约或未知契约应结构化拒绝启动且原数据不变。下文的历史 Migration 用例不代表支持旧库升级。
 
 ## 用户 Steer 的 Runtime 验收
 
@@ -191,8 +193,8 @@ Codex 原认证 fixture 同时拥有普通 Schema 有／无 Fast 字段时的进
 5. **重复执行必须证明额外性质**：确定性 replay、parser 或 database call 默认执行一次。循环、并发或
    多次重启只在测试明确拥有 race、顺序、幂等窗口或有界统计性质时使用，并在名称或邻近注释中说明
    次数为何影响合同。
-6. **名称描述当前合同**：使用行为与结果命名，不使用 `checkpoint_N` 等已结束里程碑。Migration fixture
-   可以保留受支持的 source contract / schema 版本，因为版本本身就是兼容入口。
+6. **名称描述当前合同**：使用行为与结果命名，不使用 `checkpoint_N` 等已结束里程碑。数据库准入负例可保留
+   原契约或 schema 版本，标明被拒绝的输入。
 
 永久禁用的测试代码不予准入：不得用 `#[cfg(any())]`、注释掉的 `#[test]` 或永远为假的 feature 条件
 保存未来可能有用的测试。仍有当前合同就修复并启用；合同已退出就删除，由 Git 历史保存。只有需要
@@ -211,13 +213,12 @@ owner 并保留全部有意义的 case；或约束已上移到类型系统、编
 
 以下类别不得仅因测试长、数量多、名称含旧版本或执行较慢而删除：
 
-- 当前支持来源的数据库 Migration 与业务数据保留 / clean-break 验证；
+- 现行基线的全新初始化与再次打开、旧契约或未知契约的拒绝启动及原数据保留验证；
 - unknown outcome、崩溃恢复、重启 reconciliation、generation / execution fencing；
 - 权限、symlink、path traversal、fail-closed 与 closed schema；
 - raw body、token、credential、Authorization 等泄密防护；
 - Unicode 边界、immutable manifest、幂等冲突与只读 replay lookup。
 
-Migration 测试只有在最低支持升级版本和 fresh-database baseline 已于同一改动中明确收口后才能退役。
 大测试若确实拥有多个独立失败原因，应按 owner 拆分；拆分后测试数增加是可接受结果，不能为了净减少
 数量而牺牲故障定位。
 
@@ -1628,13 +1629,13 @@ PR 默认层仍为 `cargo test --workspace`；Renderer 复用 `SingleChatPanel.t
 原始 requestId/digest 冲突由既有 `lease_rotates_fences_and_replays_exact_request` owner 验证；
 领域 commandId 仍沿用首次结果重放，不能将运输层的摘要比较强加到领域网关。
 通知 inbox/cursor owner 扩展任务关闭时的 SQL 分页、未读数、变化水位与重新开启断言。
-数据库当前准入和 Steer 升级 owner 更新到 schema 156，继续检查保留的输入唯一性与迁移回滚；
+当时的数据库准入和 Steer 升级 owner 更新到 schema 156，检查保留的输入唯一性与迁移回滚；
 固定 Task 通知边界继续扩展同一 inbox/cursor owner，验证同值保存不后移、重启保留与已安装 schema 155 升级。
 Task 升级 owner 同时验证 Migration 206 列与收据的原子回滚；没有新增 Rust owner。
 同一 inbox/cursor owner 还验证通知批次携带同事务能力快照、无新通知的切换顺序、空页/reset 快照、同值保存不递增及事务回滚。
 既有通知 Electron owner 覆盖设置 get pending、失败和迟到时普通提醒及精确 Task acknowledgement 各处理一次，
 旧 Task 不补弹、迟到开启批次不能覆盖较新关闭，以及 Host 保存/切换隔离；不新建等待队列或平行 fixture。
-历史夹具的降级只用于测试，生产迁移不修改旧输入字节。
+历史夹具的降级只用于测试，不是生产数据库的升级路径。
 Pending invitation owner 将旧 `execution.taskId` 从拒绝分支移到成功发送分支，验证未知旧 Task
 不会阻断首次发布/邀请，且不建立关联；无效回复、权限拒绝和事务回滚断言保留。
 `user_continuation_preserves_source_and_claims_independent_fifo_batches` 在原输入冻结后显式开启 Task，

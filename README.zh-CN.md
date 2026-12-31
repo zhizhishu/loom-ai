@@ -115,9 +115,9 @@ Desktop 与独立 Server 复用 Host 实现，各自拥有数据和运行环境�
 | 配置队员与工具 | [智能体与模型](./docs/guides/operations.md#2-选择-runtime-与模型) · [Skills](./docs/guides/operations.md#7-skill-支持) · [MCP](./docs/guides/operations.md#8-mcp-支持) |
 | 部署服务端 | [容器部署](./docker/README.md#run) · [Linux 安装与远程访问](./docs/guides/server-access.md) |
 | 从源码运行或参与开发 | [开发者指南](./docs/development/README.md) · [参与贡献](./CONTRIBUTING.md) · [私密上报安全问题](./SECURITY.md) |
-| 查规范或核对进度 | [文档索引](./docs/README.md) · [产品决定](./docs/decisions/CURRENT.md) · [实施与验收证据](./LOOM-IMPLEMENTATION.md) |
+| 查规范或核对构建结果 | [文档索引](./docs/README.md) · [产品决定](./docs/decisions/CURRENT.md) · [验收标准](./docs/loom/LOOM-ACCEPTANCE.md) · [GitHub Actions](https://github.com/zhizhishu/loom-ai/actions) |
 
-先按开发者指南准备环境与隔离的开发数据，再运行：
+在专用开发机上按开发者指南准备好环境和隔离的开发数据，再运行：
 
 ```sh
 git clone https://github.com/zhizhishu/loom-ai.git

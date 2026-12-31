@@ -6,9 +6,7 @@ last_updated: 2026-12-30
 
 # 本地开发与 App 隔离流程
 
-本文是人类开发者和 AI Agent 在本机构建、启动或验收 LOOM 时的执行合同。目标不是约定某台
-机器的绝对路径，而是保证正在日常使用的 App、开发进程、打包产物和测试夹具不会共享可变二进制
-或 `userData`。
+本文说明如何在隔离开发机上分开日常 App、开发进程、打包产物与测试夹具，避免共享可变二进制或 `userData`。按 [D5](../decisions/CURRENT.md#decided-products)，正式编测、打包与镜像构建走 GitHub Actions；用户本机不编译、不起服。
 
 ## 四个运行通道
 

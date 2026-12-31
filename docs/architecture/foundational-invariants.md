@@ -8,7 +8,7 @@ last_updated: 2026-12-30
 
 本文收敛跨多个组件、合同或版本存在的当前规范内核。它直接说明系统现在必须遵守的长期边界；字段、错误、状态机和 wire shape 继续由相应的[当前合同](../contracts/README.md)拥有，决定形成的背景与取舍从[当前决定导航](../decisions/CURRENT.md)进入。
 
-本文不证明代码已经实现这些规则。实现状态必须由代码、Migration、测试和当前版本验收共同证明。
+规范不代表功能已交付。当前行为与验收结果以目标提交的代码、测试、现行契约文档及 GitHub Actions 构建回执为准。
 
 ## Core 数据、命令与 Read Side
 
@@ -20,14 +20,14 @@ last_updated: 2026-12-30
   Camp、Member、Memory、Navigation 与其他业务读写只有 `authoritativeWorkspace` capability ready 后才能挂载。
   阻断期间不得创建替代数据库、查询未准入 authority 或用空集合冒充正常工作区。
   非权威页面框架不属于业务读写：本机恢复目标读取后挂载对应页面框架，从 Renderer 首帧起用不透明整窗品牌画布
-  遮住框架，正常启动、迁移与目标读取交接期间持续显示；可见层只显示完整品牌标记，辅助技术统一获得
+  遮住框架，在启动、数据库准入和目标读取期间持续显示；可见层只显示完整品牌标记，辅助技术统一获得
   “正在打开会话”，不暴露内部阶段。只有最终阻断或 crashed 才展示“暂时无法打开会话”的 Bootstrap 恢复面。
 - Core 必须先持有绑定 canonical data directory 与稳定对象身份的 OS 排他 lease，再观察或操作 SQLite。数据库
   准入只返回 `AdmittedExisting`、`Initializable` 或 `Blocked`；票据绑定 lease、不可复制、一次消费并在打开、
   清理或发布前复核相关对象。只使用 `loom.sqlite`，不创建第二个数据库或 authority。
 - 没有 main 但存在 WAL/journal 是不完整 authority，必须阻断；孤立 SHM 只有在票据消费时 exact identity 未变才能
   清理。全新 authority 只在数据根确认无 main/WAL/journal 后，通过 staging 与原子 no-replace 发布。
-- 只接受当前数据契约。分类前若需恢复 SQLite 日志，停止准入，不写源库、不手动删除日志。历史或未知契约不原地升级，详见[数据库准入状态机](availability-first-runtime.md#database-authority-state-machine)与[零迁移决定](../decisions/CURRENT.md#decided-products)。
+- 只接受现行基线数据契约。旧契约或未知契约一律结构化拒绝启动，保留原目录，不迁移数据。分类前若需恢复 SQLite 日志，停止准入，不写源库、不手动删除日志。详见[数据库准入状态机](availability-first-runtime.md#database-authority-state-machine)与[零迁移决定](../decisions/CURRENT.md#decided-products)。
 - 正式连接统一配置 WAL 与同步策略。Usage 派生结构错误由模块处理，不阻断业务数据库；输入持久化见[输入快照存储](../contracts/input-snapshot-storage-v1.md#input-storage)。
 - Full Core Supervisor 发布单调 generation/revision 的完整快照。旧 child 的 frame、event、response 或 exit 不能污染
   当前 generation；准入/打开的明确瞬时故障使用独立 250/750/1500ms startup retry，确定性错误不自动重试，均不

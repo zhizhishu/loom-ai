@@ -115,9 +115,9 @@ Desktop and standalone Server share the Host implementation. Each instance has i
 | Configure your team | [Agents and models](./docs/guides/operations.md#2-选择-runtime-与模型) · [Skills](./docs/guides/operations.md#7-skill-支持) · [MCP](./docs/guides/operations.md#8-mcp-支持) |
 | Run a server | [Container guide](./docker/README.md#run) · [Linux installation and remote access](./docs/guides/server-access.md) |
 | Build or contribute | [Developer guide](./docs/development/README.md) · [Contributing](./CONTRIBUTING.md) · [Report a vulnerability](./SECURITY.md) |
-| Find a specification or check progress | [Documentation index (中文)](./docs/README.md) · [Decisions](./docs/decisions/CURRENT.md) · [Implementation evidence](./LOOM-IMPLEMENTATION.md) |
+| Check specifications and build results | [Documentation index (中文)](./docs/README.md) · [Decisions](./docs/decisions/CURRENT.md) · [Acceptance criteria](./docs/loom/LOOM-ACCEPTANCE.md) · [GitHub Actions](https://github.com/zhizhishu/loom-ai/actions) |
 
-The engineering guides are primarily in Chinese. Start with the developer guide for environment setup and isolated development data, then:
+The engineering guides are primarily in Chinese. On a dedicated development machine, follow the developer guide to set up the environment and isolated data, then run:
 
 ```sh
 git clone https://github.com/zhizhishu/loom-ai.git

@@ -1,39 +1,29 @@
-# LOOM 验收标准（唯一现行版）
+# LOOM 验收标准
 
-> **现行文档。** 本页定义“什么算过”；“现在过了没有”只记在根 [LOOM-IMPLEMENTATION.md](../../LOOM-IMPLEMENTATION.md)。架构看 [LOOM-ARCHITECTURE.md](LOOM-ARCHITECTURE.md)，施工规则看 [LOOM-HANDOFF.md](LOOM-HANDOFF.md)。旧验收书与阶段回执在 [archive/plans-2026-11-18](archive/plans-2026-11-18/README.md)。
+> 本页定义验收标准，组件边界见 [LOOM-ARCHITECTURE.md](LOOM-ARCHITECTURE.md)。[LOOM-IMPLEMENTATION.md](../../LOOM-IMPLEMENTATION.md)、[LOOM-HANDOFF.md](LOOM-HANDOFF.md) 和[旧验收书](archive/plans-2026-11-18/README.md)仅供历史回溯。
 
 ## 1. 如何判断通过
 
-按下表核对原始回执，由 Root 独立复跑。CI 通过只说明对应检查成功；运行端响应不证明成果可用，截图不证明断线后能恢复。夹具、模拟 Provider、模拟 Owner Review、真实模型和用户签收分开记录，写明 `mockProvider`、`humanClickedUI` 等标记。
+当前行为与验收结果以目标提交的代码、测试、[现行契约文档](../contracts/README.md)及 GitHub Actions 构建回执为准。CI 通过只说明对应检查成功；运行端响应不证明成果可用，截图不证明断线后能恢复。夹具、模拟 Provider、模拟 Owner Review、真实模型和用户签收分开记录，写明 `mockProvider`、`humanClickedUI` 等标记。
 
 ## 2. 门禁 E0–E7
 
 | 门 | 含义 | 证据最低要求 |
 |---|---|---|
-| E0 | 设计 | 本页三件套对应条目 + 上游对照表 |
-| E1 | 代码 | 提交 SHA、改动文件、上游出处注释 |
+| E0 | 设计 | 对应的架构、契约条目与验收场景 |
+| E1 | 代码 | 提交 SHA、改动文件，涉及复用时注明上游出处 |
 | E2 | 单测 | 命令 + 退出码 + 通过/跳过/失败数 |
 | E3 | 集成 | 真进程/真 Core/隔离数据目录，原始日志 |
 | E4 | 真运行端 + 真模型 | 真 Provider、真 Prompt/工具调用回执、真成果 |
 | E5 | 真跨设备 | 先在隔离环境配对 Core 容器与独立 Node 容器，再用另一台物理设备验证；两次均保留回执 |
 | E6 | 故障恢复 | 真断线/重启/旧租约拒绝，未知副作用不重放 |
-| E7 | 发布 | 全新安装、旧数据契约拒绝且原数据不变、回滚演练与 Owner 亲自验收，见 [D2、D4](../decisions/CURRENT.md#decided-products) |
+| E7 | 发布 | 全新安装、遇到旧契约或未知契约时结构化拒绝启动且原数据不变、回滚演练与 Owner 亲自验收，见 [D2、D4](../decisions/CURRENT.md#decided-products) |
 
 只报告已签收的级别。
 
 ## 3. 复用验收
 
-每个阶段交付必须附**上游对照表**，Root 逐条核：
-
-| 检查项 | 不过的表现 |
-|---|---|
-| 写了 Mikka/PiBot/上游的 40 位 SHA 与文件路径 | 只写“参考了某项目思路” |
-| 复用方式是直接依赖 / 复制改写 / 原样运行之一 | “按其设计自行实现” |
-| 复制代码在 `third-party/` 或 `adapted/` 并更新 `THIRD_PARTY_NOTICES.md` | 代码散落、无出处 |
-| 新增代码只在架构 §3 “LOOM 只写”范围 | 新服务、新数据库、新调度、新协议 |
-| 上游原有测试能移植的已移植为负例 | 只写正例 |
-
-不满足任一项：退回，不进入 E1。
+涉及上游实现时，按[复用总表](LOOM-ARCHITECTURE.md#3-每一层直接用什么复用总表)核对来源版本、文件路径、复用方式和适配边界。复制的代码保留版权与出处，见 [第三方声明](../../THIRD_PARTY_NOTICES.md)。用正反例验证实际行为，不能仅凭依赖已安装判定功能生效。
 
 ## 4. 场景验收 T 系列
 
@@ -62,4 +52,4 @@
 
 ## 6. 回执落盘
 
-执行环境按 [D5](../decisions/CURRENT.md#decided-products) 选择。Windows 包由 GitHub Actions 构建，安装冒烟单独记录。每次注明提交或源文件 SHA、实际执行位置、命令、退出码、原始证据路径、模型真伪、验收级别和剩余阻塞。证据放 `_artifacts/<批次>/`，结论写进[实施记录](../../LOOM-IMPLEMENTATION.md)。
+按 [D5](../decisions/CURRENT.md#decided-products)，正式编测、打包与镜像构建走 GitHub Actions。构建回执与安装冒烟结果分开记录。回执注明提交或源文件 SHA、执行环境、命令、退出码、原始证据位置、是否使用真实模型、验收级别和剩余阻塞。

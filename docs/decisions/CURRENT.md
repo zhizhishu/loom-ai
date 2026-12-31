@@ -13,7 +13,7 @@ last_updated: 2026-12-30
 - 长期架构：[Architecture](../architecture/README.md)；跨版本不变量：[基础不变量](../architecture/foundational-invariants.md)。
 - 字段级合同：[Contracts](../contracts/README.md)；界面规范：[UI](../ui/README.md)；开发与运维：[Development](../development/README.md)。
 - 领域术语：[`CONTEXT.md`](../../CONTEXT.md)。
-- LOOM 现行三件套：[架构](../loom/LOOM-ARCHITECTURE.md)、[交接](../loom/LOOM-HANDOFF.md)、[验收](../loom/LOOM-ACCEPTANCE.md)；运行端兼容性证据：[兼容性清单](../runtime-compatibility.md)。
+- LOOM [架构总览](../loom/LOOM-ARCHITECTURE.md)与[验收标准](../loom/LOOM-ACCEPTANCE.md)；运行端兼容性证据：[兼容性清单](../runtime-compatibility.md)。
 
 <a id="decided-products"></a>
 
@@ -22,16 +22,18 @@ last_updated: 2026-12-30
 | ID | 决定键 | 已决定内容 | 当前权威 |
 | --- | --- | --- | --- |
 | D1 | `builtin-pi` | 主助手 = 内置 Pi + Pi Purge，开箱即用；Pi、DSH、Codex、Claude Code 四个运行端，Claude Code 与另外三个外接运行端一样**默认启用**，只按各平台准入规则与资格证据参与（`crates/loom-core/src/runtime_platform_admission.rs`）；只有显式关闭才回到禁用：`LOOM_CLAUDE_RUNTIME_DISABLED=1` 或 `LOOM_CLAUDE_RUNTIME_ENABLED=0`（两者同时命中时关闭优先），平台准入仍照旧生效。 | [LOOM 架构](../loom/LOOM-ARCHITECTURE.md)、[Runtime Catalog](../architecture/runtime-catalog-boundaries.md) |
-| D2 | `db-zero-migration` | 旧数据库零迁移：LOOM 只接受当前数据契约，检测到未知或历史数据契约即结构化拒绝启动。保留原目录，由用户在新空目录全新安装，不原地升级、迁移或自动清理。 | [Availability-first Runtime](../architecture/availability-first-runtime.md)、[Runtime 基础不变量](../architecture/foundational-invariants.md) |
+| D2 | `db-zero-migration` | 数据库零迁移：LOOM 只接受现行基线数据契约，遇到未知或旧契约即结构化拒绝启动。保留原目录，由用户在新空目录全新安装，不原地升级、迁移或自动清理。 | [Availability-first Runtime](../architecture/availability-first-runtime.md)、[Runtime 基础不变量](../architecture/foundational-invariants.md) |
 | D3 | `retire-docs-versions` | 旧 220 条历史 ADR 冻结体系正式退役，正文仅从 Git 历史追溯；同时退役 `docs/versions` 与版本内决策，只保留本页导航、当前主题覆盖与退役登记，并禁止复活目录、迁移清单或编号 ADR。 | [当前决策治理](README.md)、[当前主题覆盖](AUTHORITY-COVERAGE.md)、[退役登记](LEGACY-MAP.md) |
 | D4 | `loom-hard-cut` | 硬切改名已落地：不迁移旧包、旧浏览器状态与旧数据；旧安装按全新安装处理，历史格式只作 B0 冻结样本的负向验收输入。 | [LOOM 架构](../loom/LOOM-ARCHITECTURE.md)、[硬切外部样本](../../scripts/fixtures/hard-cut-e13/external/README.md) |
-| D5 | `multi-platform-validation` | 正式编测、打包与镜像优先走 GitHub Actions。Colab 是每次另行确认的备选。用户本机不编译、不起服、不调用本机 Claude CLI。容器仅在命中路径的 `main` 推送，或在 `main` 手动指定 `publish=true` 且检查通过后发布；生产部署另行确认。 | [CI](../../.github/workflows/ci.yml)、[完整检查](../../.github/workflows/full-check.yml)、[容器发布](../../.github/workflows/loom-v2-container.yml)、[LOOM 验收](../loom/LOOM-ACCEPTANCE.md) |
+| D5 | `multi-platform-validation` | 正式编测、打包与镜像构建走 GitHub Actions。DE-BERO 仅运行正式服务，用户本机不编译、不起服、不调用本机 Claude CLI。Colab 仅作为按需使用的备选隔离环境。容器仅在命中路径的 `main` 推送，或在 `main` 手动指定 `publish=true` 且检查通过后发布；生产部署另行确认。 | [CI](../../.github/workflows/ci.yml)、[完整检查](../../.github/workflows/full-check.yml)、[容器发布](../../.github/workflows/loom-v2-container.yml)、[LOOM 验收](../loom/LOOM-ACCEPTANCE.md) |
 
 <a id="governance-boundary"></a>
 
 ## 治理边界
 
-上表决定取代冲突的旧说法，具体行为由对应规范定义。`accepted` 不代表已实现；核对代码、测试和[验收证据](../../LOOM-IMPLEMENTATION.md)时，指出与规范不符之处及证据缺口。
+上表决定取代冲突的旧说法，具体行为由对应规范定义。`accepted` 不代表已实现。当前行为与验收结果以目标提交的代码、测试、现行契约文档及 GitHub Actions 构建回执为准。
+
+[实现记录](../../LOOM-IMPLEMENTATION.md)与[施工记录](../loom/LOOM-HANDOFF.md)仅供回溯 2026 年 11–12 月的工作。
 
 ## 当前规范主题导航
 
@@ -61,5 +63,5 @@ last_updated: 2026-12-30
 | Qualification 与 Benchmark | [Benchmark Protocol](../architecture/benchmark-protocol.md)、[Benchmark Protocol v3](../contracts/benchmark-protocol-v3.md)、[Semantic Judge Views v12](../contracts/semantic-judge-views-v12.md)、[Tool Interaction Measurement v2](../contracts/tool-interaction-measurement-v2.md) |
 | 产品与 Renderer | [UI 规范](../ui/README.md)、[Desktop Navigation Refresh](../architecture/desktop-navigation-refresh.md)、[Navigation Read v1](../contracts/navigation-read-v1.md)、[Desktop App Updates](../architecture/desktop-app-updates.md)、[App Update v7](../contracts/app-update-v7.md)、[Thread 会话工作区](../ui/components/conversation-workspace.md) |
 | 队伍与成员身份 | [Team 管理架构](../architecture/team-management.md)、[Team Templates v2](../contracts/team-templates-v2.md)、[Member Avatar v4](../contracts/member-avatar-v4.md)、[队员身份 UI](../ui/components/member-identity.md) |
-| LOOM 现行文档与验收 | [LOOM 文档导航](../loom/README.md)、[LOOM 架构](../loom/LOOM-ARCHITECTURE.md)、[LOOM 交接](../loom/LOOM-HANDOFF.md)、[LOOM 验收](../loom/LOOM-ACCEPTANCE.md)、[LOOM 实现状态](../../LOOM-IMPLEMENTATION.md) |
+| LOOM 现行文档与验收 | [LOOM 文档导航](../loom/README.md)、[LOOM 架构](../loom/LOOM-ARCHITECTURE.md)、[LOOM 验收标准](../loom/LOOM-ACCEPTANCE.md) |
 | Runtime 兼容性证据 | [Runtime 兼容性清单](../runtime-compatibility.md)、[Runtime 平台安全不变量](../architecture/foundational-invariants.md) |

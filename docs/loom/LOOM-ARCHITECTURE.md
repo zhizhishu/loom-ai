@@ -1,6 +1,6 @@
-# LOOM 架构计划书（唯一现行版）
+# LOOM 架构
 
-> **现行文档 · 2026-11-18 起生效（2026-12-05 现行架构对齐）。** LOOM 现行文档只认三份：本页（唯一架构权威）、[LOOM-HANDOFF.md](LOOM-HANDOFF.md)（交接与施工规则）、[LOOM-ACCEPTANCE.md](LOOM-ACCEPTANCE.md)（验收标准）。参考项目清单见 [LOOM-V2-REFERENCE-LOCK.md](LOOM-V2-REFERENCE-LOCK.md) 与 [reference/UPSTREAMS.md](../../reference/UPSTREAMS.md)；实际进度与验收结果只看根目录 [LOOM-IMPLEMENTATION.md](../../LOOM-IMPLEMENTATION.md)。历史计划书保留最小溯源锚点于 [archive/plans-2026-11-18](archive/plans-2026-11-18/README.md)，不再保留并行施工计划书。
+> 本页说明组件职责、数据流与复用边界。产品与治理决定见 [CURRENT](../decisions/CURRENT.md)，验收标准见 [LOOM-ACCEPTANCE.md](LOOM-ACCEPTANCE.md)。当前行为与验收结果以目标提交的代码、测试、现行契约文档及 GitHub Actions 构建回执为准。
 >
 > **架构总览**：
 > - **唯一大脑与仓库拓扑**：`crates/loom-core`（Rust Core + SQLite 唯一事实与权限中心）+ `crates/loom-web`（Web API 与公开分享 `/s/<token>`）+ `crates/loom-node`（跨平台设备节点）+ `crates/loom-protocol`；前端为 `apps/desktop`（`loom-native` 三栏工作台）、`apps/web`（复用 `loom-native`）与独立试编的 `apps/mobile`（iOS）。参考项目按[复用总表](#3-每一层直接用什么复用总表)查找。
@@ -13,7 +13,7 @@
 
 骨架照 **Mikka（怎么协作）＋ PiBot（怎么落到每台设备）** 来做；**内置 Pi ＋ Pi Purge 是主助手**；UI 就是现在的 `loom-native`，不重做。其余参考项目只取零件。
 
-## 1. 已拍板（工兵不得改）
+## 1. 已拍板的架构选择
 
 | # | 决定 | 含义 |
 |---|---|---|
@@ -26,10 +26,10 @@
 | 7 | **四能力一处勾选** | Skill / MCP / Rule / Hook；记忆是独立第五层。勾选 ≠ 加载 ≠ 真调用，后两步要运行端回执。 |
 | 8 | **电脑和大脑分开** | B/C 可以只装 LOOM Node（文件/终端/浏览器/屏幕），不强制装任何 Agent；重活再选装本地 Runner。 |
 | 9 | **人格不扩权** | 换人格、换大脑都不改变 Bot 身份与授权；Pi Purge Strict 只在隔离实验用。 |
-| 10 | **开源直接用，可以整段照抄** | 参考快照许可已统一为 MIT。Mikka、PiBot 等上游代码可以整段照抄/移植/原样运行，保留版权与出处即可；LOOM 只写最薄适配层（规则见交接书 §2）。 |
-| 11 | **隔离编测与验收** | 执行环境按 [D5](../decisions/CURRENT.md#decided-products) 选择，不碰用户电脑上的服务、数据和全局配置。 |
+| 10 | **复用上游实现** | Mikka、PiBot 等 MIT 参考快照可直接移植或原样运行，保留版权与出处。各层适配范围见[复用总表](#3-每一层直接用什么复用总表)。 |
+| 11 | **隔离编测与验收** | 正式编测、打包与镜像构建走 GitHub Actions，环境分工见 [D5](../decisions/CURRENT.md#decided-products)。 |
 | 13 | **运行端派活直接用 cospan** | 主助手/Factory 把活交给 Codex、DSH 时，设备上的执行层直接用 cospan（MIT）的 job 协议与驱动：send / wait / observe（≤8 KiB）/ continue / result / cancel，后台独立 worker，原生 CLI 无头调用，运行前后 git 差异作为改动证据。事实仍只记在 Core；cospan 自己的 `~/.cospan` 状态只是设备本地缓存。它的 claude、agy 驱动不启用。 |
-| 12 | **最终跑在云上** | 终态是云端：Linux Core + Web 登录 + 各设备 LOOM Node 连上来。DE-BERO 上的部署就是云端形态的第一版，所以 Core 不得依赖 Windows 本机路径或桌面进程。 |
+| 12 | **最终跑在云上** | 终态是云端：Linux Core + Web 登录 + 各设备 LOOM Node 连上来。DE-BERO 仅运行正式服务。Core 不依赖 Windows 本机路径或桌面进程。 |
 
 ## 2. 架构图
 
@@ -101,9 +101,9 @@ flowchart TB
 
 ## 3. 每一层直接用什么（复用总表）
 
-路径相对各参考仓库根；13 个归位本仓 `reference/` 的 MIT 参考镜像当前 HEAD 见 [reference/UPSTREAMS.md](../../reference/UPSTREAMS.md)，历史参考版本与外部参考仓（`pi-agent`、`pibot`、`accp`、`rovai-ai`）的固定 SHA 溯源见 [参考锁](LOOM-V2-REFERENCE-LOCK.md)。仓内 crate 已统一命名：`crates/rovai-core/*` → `crates/loom-core/*`，`crates/rovai-web/*` → `crates/loom-web/*`（下表保留原对照行按此映射读取）。“LOOM 只写”是允许新增的全部范围，超出就是造轮子。
+> **原表说明（2026 年 11–12 月，供溯源）**：路径相对各参考仓库根；13 个归位本仓 `reference/` 的 MIT 参考镜像当前 HEAD 见 [reference/UPSTREAMS.md](../../reference/UPSTREAMS.md)，历史参考版本与外部参考仓（`pi-agent`、`pibot`、`accp`、`rovai-ai`）的固定 SHA 溯源见 [参考锁](LOOM-V2-REFERENCE-LOCK.md)。仓内 crate 已统一命名：`crates/rovai-core/*` → `crates/loom-core/*`，`crates/rovai-web/*` → `crates/loom-web/*`（下表保留原对照行按此映射读取）。“LOOM 只写”是允许新增的全部范围，超出就是造轮子。
 
-| 层 | 主体来源（直接复用） | 参考零件 | LOOM 已有、要对齐的 | LOOM 只写 |
+| 层 | 主体来源（直接复用） | 参考零件 | LOOM 已有实现 | LOOM 适配范围 |
 |---|---|---|---|---|
 | **Bot / 群聊 / 唤醒** | Mikka `lib/coordinator/group-routing.ts`、`group-turns.ts`、`group-factory.ts`、`route-group.ts`、`wake-after-commit.ts`、`wake.ts`、`wake-recovery.ts`、`lease.ts`；术语 `docs/design/glossary.md`、`orchestration.md` | PiBot `host-core/group-chat-orchestrator.js`、`group-chat.js`（跨设备 Room） | `crates/loom-core/src/teams.rs`、`collaboration.rs`、`crates/loom-protocol/src/v2_coordinator*.rs` | 把 Mikka 的路由/唤醒算法移植进 Rust Core 并接现有 Team/Thread 数据；不搬 Postgres DDL |
 | **派工 / 认领 / 恢复** | Mikka `lib/factory/automatic-dispatch.ts`、`dispatch.ts`、`claim.ts`、`reconcile.ts`、`dispatch-recovery.ts`、`watchdog.ts`；`lib/computer/worker-lease.ts` | ACCP 的 claim/lease/fencing 不变量（`internal/controlplane/tasks_execution.go`） | `crates/loom-core/src/loom.rs` 的 `claim_acquire*`、`scripts/loom-v2-runtime-file-guard.ts` | 写入前必须持有 claim + fence；把 guard 接到 Core 已有 claim，不另造 Rust 版 ACCP 服务 |
@@ -150,13 +150,13 @@ flowchart TB
 
 ## 6. 阶段路线
 
-沿用原 P0–P14 编号，按“Mikka + PiBot 主体”重新标注先后。状态一律看 [LOOM-IMPLEMENTATION.md](../../LOOM-IMPLEMENTATION.md)。
+下表沿用 P0–P14 编号说明架构分工，不表示验收进度。[LOOM-IMPLEMENTATION.md](../../LOOM-IMPLEMENTATION.md)、[LOOM-HANDOFF.md](LOOM-HANDOFF.md) 和[归档计划](archive/plans-2026-11-18/README.md)仅供历史回溯。
 
 | 阶段 | 内容 | 主体来源 |
 |---|---|---|
 | P0 参考锁 | 固定 SHA/许可/路径 | 参考锁 |
 | P1 合同冻结 | Bot/Goal/Step/Assignment/Run/Device/Grant/Attention/Evidence/Capability 词典与 Schema | Mikka glossary + 现有 Schema |
-| P2 领域对象 | 按当前数据契约初始化，旧契约拒绝启动，不做原地迁移 | [D2](../decisions/CURRENT.md#decided-products) |
+| P2 领域对象 | 只接受现行基线数据契约；遇到旧契约或未知契约，结构化拒绝启动，不迁移数据 | [D2](../decisions/CURRENT.md#decided-products) |
 | P3 RuntimePort | 四 Adapter；主助手 Pi + Purge 真激活 | Pi / DSH 官方 |
 | P4 运行端对比 | 同任务同权限同模型实测 | — |
 | P5–P7 设备协议与三平台 | 配对、心跳、Grant、回执；Windows → macOS/Linux | loom-node + PiBot Host / Mikka daemon |
@@ -170,7 +170,7 @@ flowchart TB
 
 ## 7. 每个参考项目借什么
 
-原则：能直接导入、原样运行或整段照抄的就直接用（MIT，保留出处）；“借鉴”只用于和 LOOM 唯一 Core 冲突、无法整块搬的部分。
+优先复用可直接集成的 MIT 上游实现并保留出处。表中的“数据迁移”仅是早期方案；现行数据库准入遵循 [D2 零迁移](../decisions/CURRENT.md#decided-products)。
 
 | 参考 | 定位 | 直接用 | 借鉴（不整块搬） | 不要 |
 |---|---|---|---|---|

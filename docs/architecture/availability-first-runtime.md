@@ -74,7 +74,7 @@ Skill/MCP/adapter 对象先无 I/O 构造。ready 后独立初始化其存储与
 preflight 分层拥有；其中任何结果都不反向污染 optional subsystem health。Adapter 私有存储真实初始化失败仍可只降级
 对应 Runtime，并由原进程内重试修复。
 
-退役两阶段取消协议的持久中间态在数据库 open/migration 后先按精确 cancel intent 与未完成关联状态查询，并复用统一
+数据库准入并打开后，先按精确 cancel intent 与未完成关联状态查询退役两阶段取消协议的持久中间态，并复用统一
 settlement；它先于通用 execution/input/delivery recovery，避免旧取消工作被重新准入。重复启动不再次结算，失败与其他
 执行安全恢复一样通过结构化 refusal 阻断 ready。既有 compaction 启动协调保留 best-effort 语义与
 replay-before-fence 顺序，在新 Runtime 启动前运行一次；它不进入可重试 cleanup 集合。controlled-shutdown、
@@ -116,7 +116,7 @@ authority artifacts；SHM 是可丢弃协调缓存，但只能在 main 不存在
 每个 spawn 获得单调 generation 和不可复用 child token。所有 pending request、stdout line、event、process error 与
 exit 都绑定二者；旧 child 的迟到消息被丢弃。Snapshot 每次发布完整状态并推进 revision，Renderer 只接受更新 revision。
 
-确定性 authority refusal 不属于 crash，也不触发自动重试。仅 admission/open/migration 的明确 busy/locked、短暂文件占用
+确定性 authority refusal 不属于 crash，也不触发自动重试。仅在数据库准入或打开时遇到的明确 busy/locked、短暂文件占用
 与已分类瞬时 I/O 使用独立 250/750/1500ms startup retry；必须等原 child 退出，期间保持 starting 和 capability gate。
 预算耗尽再展示“暂时无法打开会话”；显式用户重试和 ready 重置 startup budget。领域恢复的可重试标志不自动进入该路径。
 一旦在本 Desktop 生命周期见过 authority，后续自动/手动/崩溃重启附带 `--require-existing-authority`，原库消失就拒绝

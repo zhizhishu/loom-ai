@@ -4,13 +4,14 @@ contract: desktop-runtime-availability-v3
 authority: desktop-bootstrap-supervisor-authority-admission-and-request-transport
 status: accepted
 version: 3
-last_updated: 2026-10-12
+last_updated: 2026-12-31
 ---
 
 # Desktop Runtime Availability v3 Contract
 
-本合同继承 [v2](desktop-runtime-availability-v2.md)，仅替代其第 1、9 节关于启动反馈等待 400ms 的呈现规则。
-Supervisor schema、generation/capability、SQLite 权威准入与迁移、启动重试、错误传输及可选子系统门禁均保持不变。
+v3 替代了 [v2](desktop-runtime-availability-v2.md) 第 1、9 节关于启动反馈等待 400ms 的呈现规则。Supervisor schema、generation/capability、启动重试、错误传输及可选子系统门禁沿用 v2。
+
+数据库准入以 [D2](../decisions/CURRENT.md#decided-products) 和[启动状态机](../architecture/availability-first-runtime.md#database-authority-state-machine)为准。Core 只接受现行基线数据契约，遇到未知或旧契约即结构化拒绝启动，保留原目录，不再使用 v2 的迁移票据和升级流程。
 
 ## 首帧启动反馈
 

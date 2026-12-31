@@ -8,7 +8,7 @@ last_updated: 2026-12-30
 
 ## 文档模型
 
-[CURRENT](CURRENT.md) 记录已拍板的取舍并按主题导航。[主题覆盖表](AUTHORITY-COVERAGE.md)指向负责定义行为的具体章节。核对实现和验收结果时，看代码、测试与[实施记录](../../LOOM-IMPLEMENTATION.md)。
+[CURRENT](CURRENT.md) 记录已拍板的取舍并按主题导航。[主题覆盖表](AUTHORITY-COVERAGE.md)指向负责定义行为的具体章节。核对实现与验收结果所需的证据见[治理边界](CURRENT.md#governance-boundary)。
 
 ## 决定准入
 

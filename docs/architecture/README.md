@@ -8,9 +8,9 @@ last_updated: 2026-12-30
 
 公开会话名称为 Thread；接口别名、存储不迁移与旧 Session 恢复边界见 [Thread Naming v1](../contracts/thread-naming-v1.md)。
 
-[基础不变量](foundational-invariants.md)说明跨组件的边界，下表按功能介绍组件职责与协作。字段查[接口合同](../contracts/README.md)，取舍查[当前决定](../decisions/CURRENT.md)，交付结果查[实施记录](../../LOOM-IMPLEMENTATION.md)。
+[基础不变量](foundational-invariants.md)说明跨组件的边界，下表按功能介绍组件职责与协作。字段查[接口合同](../contracts/README.md)，取舍查[当前决定](../decisions/CURRENT.md)。当前行为与验收结果以目标提交的代码、测试、现行契约文档及 GitHub Actions 构建回执为准。
 
-数据库准入见[启动状态机](availability-first-runtime.md#database-authority-state-machine)，输入持久化见[快照存储](../contracts/input-snapshot-storage-v1.md#input-storage)。
+按 [D2](../decisions/CURRENT.md#decided-products)，数据库只接受现行基线数据契约。遇到未知或旧契约，Core 结构化拒绝启动，保留原目录，不迁移数据。准入流程见[启动状态机](availability-first-runtime.md#database-authority-state-machine)，输入持久化见[快照存储](../contracts/input-snapshot-storage-v1.md#input-storage)。
 
 <!-- architecture-index:begin -->
 | 架构 | 内容 |
@@ -26,7 +26,7 @@ last_updated: 2026-12-30
 | [Diagnostics Center](diagnostics-center.md) | Core 严格只读诊断组装、Skill/MCP 审计、Runtime 缓存事实、Renderer 单项修复复检、Electron v5 导出与 Startup Recovery 边界 |
 | [Desktop App Updates](desktop-app-updates.md) | Main 单一更新快照、完成后递归调度、检查来源合并、提醒代次、显式下载/安装、Renderer 深链与 updater-first 受控退出边界 |
 | [Desktop Navigation Refresh](desktop-navigation-refresh.md) | Core 提交后失效提示、Renderer 全局 generation drain、Main-owned Sidecar Project 首次冻结/成员同步、失败退避、可见性与低频安全刷新边界 |
-| [Availability-first Runtime](availability-first-runtime.md) | Desktop bootstrap/full-core 分层、data-dir lease、SQLite 准入票据、copy migration、Supervisor generation/revision 与请求 fencing |
+| [Availability-first Runtime](availability-first-runtime.md) | Desktop bootstrap/full-core 分层、data-dir lease、SQLite 准入票据与零迁移、Supervisor generation/revision 与请求 fencing |
 | [AgentRun Recovery](agent-run-recovery.md) | AgentRun、Input Delivery、Native Turn 与 execution isolation 分离，未接受运输恢复、accepted/unknown 自动失败、cleanup 门禁与精确 Run Stop |
 | [Built-in Tool Runtime](builtin-tool-runtime.md) | 无 Gather 的当前 operation catalog、Mission 全局 read seam、完整结果运输、Core Router、Runtime Fleet、Dynamic Context、ContextManifest/ACK 与外部 MCP 的关系 |
 | [Single Chat](single-chat.md) | 复用 Conversation/CampTurn/AgentRun 的私有会话模式、专用 Context、封闭 Built-in policy、公共 Source Refs、Conversation-local FIFO、exact-ID 结束、串行面板刷新与迟到隔离 |
@@ -66,4 +66,5 @@ last_updated: 2026-12-30
 | 文档 | 说明 |
 | --- | --- |
 | [LOOM 架构总览](../loom/LOOM-ARCHITECTURE.md) | 统一 Rust Core + SQLite 唯一大脑、Mikka / PiBot / DSH / RokBot / cospan 复用边界、四端运行端与设备隔离拓扑 |
-| [LOOM 实现与验收总账](../../LOOM-IMPLEMENTATION.md) | 唯一真实进度、验收证据包与交付提交追踪入口 |
+| [LOOM 验收标准](../loom/LOOM-ACCEPTANCE.md) | 分级验收、场景与证据要求 |
+| [实现记录](../../LOOM-IMPLEMENTATION.md)与[施工记录](../loom/LOOM-HANDOFF.md) | 仅供回溯 2026 年 11–12 月的工作 |

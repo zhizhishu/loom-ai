@@ -8,13 +8,13 @@ last_updated: 2026-12-30
 
 User 的主称呼、结构化提及及冻结恢复见 [User Naming v1](user-naming-v1.md)。
 
-公开命名见 [Thread Naming v1](thread-naming-v1.md)。按[当前规范主题导航](../decisions/CURRENT.md#当前规范主题导航)找对应合同；下文保留各版字段、继承关系和历史变更。组件职责见[架构](../architecture/README.md)，交付结果见[实施记录](../../LOOM-IMPLEMENTATION.md)。
+公开命名见 [Thread Naming v1](thread-naming-v1.md)。按[当前规范主题导航](../decisions/CURRENT.md#当前规范主题导航)找对应合同；下文保留各版字段、继承关系和历史变更。组件职责见[架构](../architecture/README.md)，交付证据要求见[验收标准](../loom/LOOM-ACCEPTANCE.md)。
 
 ## 跨主机执行
 
 - [Workspace RPC v1](workspace-rpc-v1.md)：真实 AgentRun 权威、已准备工作区、幂等与 unknown、逐工具流和 Core 实际字节归档。
 - [Built-in Tool Transport v46](builtin-tool-transport-v46.md)：受管 learned Skill suggestion、Workspace 命令及当前 CLI/IPC/schema/输出准入。
-- 组件关系见[跨主机架构](../architecture/cross-host-execution.md)；R1 持续管道的当前实施/证据见[process pipe](../loom/archive/legacy-plans-2026-11-15/process-pipe-v1-implementation-2026-11-04.md)，不把实施记录当作整体已验收。
+- 组件关系见[跨主机架构](../architecture/cross-host-execution.md)；[R1 持续管道实施记录](../loom/archive/legacy-plans-2026-11-15/process-pipe-v1-implementation-2026-11-04.md)仅供历史回溯。
 
 ## Hermes Runtime
 
@@ -241,7 +241,7 @@ User 的主称呼、结构化提及及冻结恢复见 [User Naming v1](user-nami
 | [Pending Camp Input v2（历史）](pending-camp-input-v2.md) | v1 FIFO/edit token 不变；原生保存 source refs，working refs 支持添加/删除/排序与附件-only，发布失败精确 needs-repair；content wire 由 v3 替代 |
 | [Pending Camp Input v1（历史）](pending-camp-input-v1.md) | 私有下一轮输入、FIFO、编辑 token、暂停、原子发布与无附件边界 |
 | [Camp Identity v1（当前）](camp-identity-v1.md) | 唯一 `loomcamp_` UUIDv7/Crockford 主键、strict boundary、SQLite/JSON/path 使用与 Native Session identity 分离 |
-| [Desktop Runtime Availability v3（当前）](desktop-runtime-availability-v3.md) | 继承 v2 的权威与恢复边界；冷启动首帧即显示整窗加载画布，删除启动反馈 400ms 延迟 |
+| [Desktop Runtime Availability v3（当前）](desktop-runtime-availability-v3.md) | 冷启动首帧即显示整窗加载画布；数据库准入遵循 [D2 零迁移](../decisions/CURRENT.md#decided-products) |
 | [Desktop Runtime Availability v2（历史）](desktop-runtime-availability-v2.md) | 严格 lease/ticket 后原位逐版本事务、receipt 续跑、旧 manifest 恢复及独立瞬时重试；启动呈现延迟由 v3 替代 |
 | [Desktop Runtime Availability v1（历史）](desktop-runtime-availability-v1.md) | Bootstrap/Full Core、SQLite 准入、copy/switch 与结构化 failure；旧 manifest 恢复仍保留，普通升级执行策略由 v2 替代 |
 | [First-run Onboarding v7（当前）](first-run-onboarding-v7.md) | schema 4；创建检查点固定具体资料语言，迁移保留已有进度与 Runtime 复制计划 |
@@ -455,7 +455,7 @@ User 的主称呼、结构化提及及冻结恢复见 [User Naming v1](user-nami
 | [Built-in Tool Transport v39（历史）](builtin-tool-transport-v39.md) | 职责 10,000 scalar，member list 四字段、get 全文；初始 Agent Output 11，后由 History v13 升为 12 |
 | [Built-in Tool Transport v38（历史）](builtin-tool-transport-v38.md) | 删除工具结果和目录摘要，静态目录复用；IPC 3、Envelope 2 |
 | [Domain Command Result v2（当前）](domain-command-result-v2.md) | 取消请求摘要；同命令身份与归属返回首次结果，保留查询 |
-| [Input Snapshot Storage v1（当前）](input-snapshot-storage-v1.md) | 最终输入与必要材料、当前结构准入、Migration 196/schema 146 |
+| [Input Snapshot Storage v1（当前）](input-snapshot-storage-v1.md) | 最终输入与必要材料、现行基线准入；Migration 196/schema 146 仅作历史说明 |
 | [Built-in Tool Transport v37（历史）](builtin-tool-transport-v37.md) | Send 正文文件、严格旧请求识别、输入冲突诊断及冻结 Session 兼容；其他操作输入和 Core Send 合同不变 |
 | [Built-in Tool Transport v36（历史）](builtin-tool-transport-v36.md) | 封闭 member list/get/update、Core PATCH、复合图片与现有请求幂等；无 Runtime 或成员关系扩权 |
 | [Built-in Tool Transport v35（历史）](builtin-tool-transport-v35.md) | thread.runs、read addressing、Agent Output 8；旧 Session 和 Bootstrap 保持 |
