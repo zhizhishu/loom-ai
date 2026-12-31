@@ -550,7 +550,7 @@ const root = createRoot(document.getElementById('root')!)
 function renderShare(token: string): void {
   function RetryShare() {
     const t = useUiText()
-    return <main role="alert">{t('加载失败')} <button type="button" onClick={() => renderShare(token)}>{t('重试')}</button></main>
+    return <main role="alert">{t('加载失败')} <button type="button" onClick={() => window.location.reload()}>{t('重试')}</button></main>
   }
   const SharePage = lazy<typeof import('./SharePage').default>(() => withAbort(import('./SharePage'), timeoutSignal(25_000)).catch(() => ({ default: RetryShare })))
   root.render(<StrictMode><WebErrorBoundary><Suspense fallback={<StartupProgress message="正在加载…" />}>
