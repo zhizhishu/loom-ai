@@ -459,7 +459,7 @@ export function RunChatActivity({ threadId, run, live, liveRevision, onLiveFace 
     </button>
     <div className="ln-chat-tools-body" id={bodyId} hidden={!expanded} data-open={expanded ? 'true' : 'false'}>
       <div className="ln-collapse-inner">
-        {bodyMounted && <RunChatTools threadId={threadId} run={run} live={live} visible={visible} reading={reading}/>}
+        {bodyMounted && <RunChatTools threadId={threadId} run={run} live={watchTail} visible={visible} reading={reading}/>}
       </div>
     </div>
   </section>
