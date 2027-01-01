@@ -4,14 +4,16 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { BusinessEnvironment } from '../business-environment'
 import type { AgentProfile, ConversationItem, ThreadSnapshot } from './types'
-import { QuickAsk } from './QuickAsk'
+import { QuickAsk, type QuickAskProps } from './QuickAsk'
 import { writeQuickAskDraft, type QuickAskDrafts } from './quick-ask'
 import { LoomApp } from './LoomApp'
 
 ;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 const serviceMock = vi.hoisted(() => ({ createThreadForAgent: vi.fn(), readThreadSnapshot: vi.fn() }))
-const conversationMock = vi.hoisted(() => ({ onStartNewTask: null as ((text: string) => void) | null }))
+type ConversationProps = Parameters<typeof import('./ConversationView').ConversationView>[0]
+type SidebarProps = Parameters<typeof import('./Sidebar').Sidebar>[0]
+const conversationMock = vi.hoisted(() => ({ props: null as ConversationProps | null, sidebar: null as SidebarProps | null }))
 const captureMock = vi.hoisted(() => ({ props: null as null | { file: File | null; disabled?: boolean; scope?: unknown; onFile(file: File | null): void } }))
 vi.mock('./service', async importOriginal => {
   const actual = await importOriginal<typeof import('./service')>()
@@ -38,13 +40,12 @@ vi.mock('./QuickCapture', () => ({
 }))
 vi.mock('./BotBoard', () => ({ BotBoard: () => null }))
 vi.mock('./PendingInbox', () => ({ PendingInbox: () => null }))
-vi.mock('./Sidebar', () => ({ Sidebar: () => null }))
+vi.mock('./Sidebar', () => ({ Sidebar: (props: SidebarProps) => { conversationMock.sidebar = props; return null } }))
 vi.mock('./ConversationView', () => ({
-  ConversationView: (props: { onStartNewTask?: (text: string) => void }) => {
-    conversationMock.onStartNewTask = props.onStartNewTask ?? null
-    return null
-  }
+  ConversationView: (props: ConversationProps) => { conversationMock.props = props; return null }
 }))
+vi.mock('./SettingsPage', async () => ({ SettingsPage: (await import('./SettingsPersonal')).ShortcutsSection }))
+vi.mock('../ShortcutSettings', () => ({ ShortcutSettings: () => null }))
 vi.mock('./Inspector', () => ({ Inspector: () => null, attentionFactsFromWork: () => [], flattenWork: () => [] }))
 vi.mock('./ProfileMenu', () => ({ ProfileMenu: () => null }))
 vi.mock('./RunStatusDialog', () => ({ RunStatusDialog: () => null }))
@@ -96,8 +97,13 @@ beforeEach(() => {
   root = createRoot(host)
   serviceMock.createThreadForAgent.mockReset()
   serviceMock.readThreadSnapshot.mockReset()
-  conversationMock.onStartNewTask = null
+  conversationMock.props = null
+  conversationMock.sidebar = null
   captureMock.props = null
+  shellData.conversations = [currentThread]
+  shellData.selectedId = currentThread.id
+  shellData.setHidden.mockReset()
+  shellData.deleteThread.mockReset()
   shellData.snapshot = null
   shellData.openConversation.mockReset()
   shellData.openConversation.mockImplementation(async () => {})
@@ -132,7 +138,7 @@ async function press(target: EventTarget, key: string, init: KeyboardEventInit &
 }
 
 function Harness(props: {
-  onSubmit?: (input: { agentId: string; text: string; files?: File[] }) => void
+  onSubmit?: QuickAskProps['onSubmit']
   onClose?: () => void
   busy?: boolean
   error?: string | null
@@ -151,6 +157,7 @@ function Harness(props: {
 const dialog = () => document.querySelector<HTMLElement>('[data-testid="quick-ask-dialog"]')
 const textarea = () => document.querySelector<HTMLTextAreaElement>('[data-testid="quick-ask-dialog"] textarea')!
 const selector = () => document.querySelector<HTMLButtonElement>('[data-testid="quick-ask-agent-select"]')!
+const sendNow = () => document.querySelector<HTMLButtonElement>('[data-testid="quick-ask-send-now"]')!
 
 describe('QuickAsk', () => {
   it('focuses the question input, isolates drafts per assistant, and leaves Shift+Tab as a normal exit', async () => {
@@ -281,7 +288,10 @@ describe('QuickAsk', () => {
     const onSubmit = vi.fn()
     await act(async () => { root.render(<Harness onClose={onClose} onSubmit={onSubmit}/>) })
     const input = textarea()
+    await type(input, 'composing question')
     await act(async () => { input.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true })) })
+    await act(async () => { sendNow().click() })
+    expect(onSubmit).not.toHaveBeenCalled()
 
     const tabDuring = await press(input, 'Tab')
     expect(tabDuring.defaultPrevented).toBe(false)
@@ -410,17 +420,25 @@ describe('QuickAsk', () => {
     await act(async () => { root.render(<Harness onSubmit={onSubmit} error="creation failed"/>) })
     const submit = () => document.querySelector<HTMLButtonElement>('[data-testid="quick-ask-submit"]')!
     expect(submit().disabled).toBe(true)
+    expect(sendNow().disabled).toBe(true)
     expect(document.querySelector('[role="alert"]')?.textContent).toContain('creation failed')
 
     await type(textarea(), 'hello')
     expect(submit().disabled).toBe(false)
-    expect(submit().textContent).toBe('交给 Alpha')
+    expect(submit().textContent).toContain('带到新对话')
+    expect(submit().textContent).toContain('Alpha')
+    expect(sendNow().textContent).toBe('立即发送')
+    expect(sendNow().disabled).toBe(false)
     await act(async () => { submit().click() })
     expect(onSubmit).toHaveBeenCalledExactlyOnceWith({ agentId: 'a1', text: 'hello' })
+    onSubmit.mockClear()
+    await act(async () => { sendNow().click(); sendNow().click(); submit().click() })
+    expect(onSubmit).toHaveBeenCalledExactlyOnceWith({ agentId: 'a1', text: 'hello', sendNow: true })
 
     await act(async () => { root.render(<Harness onSubmit={onSubmit} busy/>) })
     expect(submit().disabled).toBe(true)
     expect(submit().textContent).toBe('正在新建…')
+    expect(sendNow().disabled).toBe(true)
     expect(textarea().disabled).toBe(true)
     expect(selector().disabled).toBe(true)
     expect(captureMock.props?.disabled).toBe(true)
@@ -428,6 +446,78 @@ describe('QuickAsk', () => {
 })
 
 describe('LoomApp quick ask wiring', () => {
+  it('hides a thread directly, but still requires confirmation and the correct version to delete', async () => {
+    const client = { request: vi.fn(async () => { throw new Error('unused') }) }
+    serviceMock.readThreadSnapshot.mockResolvedValue({ thread: { ...currentThread, version: 9 } })
+    await act(async () => { root.render(<LoomApp environment={{ client } as unknown as BusinessEnvironment}/>) })
+    await act(async () => { conversationMock.sidebar!.onHideConversation!(currentThread) })
+    expect(shellData.setHidden).toHaveBeenCalledExactlyOnceWith(currentThread.id, true)
+    expect(serviceMock.readThreadSnapshot).not.toHaveBeenCalled()
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull()
+    await act(async () => { conversationMock.sidebar!.onDeleteConversation!(currentThread) })
+    const confirm = document.querySelector('[role="alertdialog"]')!
+    expect(confirm.textContent).toContain('删除对话？')
+    expect(shellData.deleteThread).not.toHaveBeenCalled()
+    await act(async () => { confirm.querySelector<HTMLButtonElement>('.is-danger')!.click() })
+    expect(shellData.deleteThread).toHaveBeenCalledExactlyOnceWith(currentThread.id, 9)
+  })
+
+  it('sends once to the selected assistant’s new thread before navigation renders, preserving the original composer', async () => {
+    const original = new File(['original'], 'old.txt')
+    const image = new File(['png'], 'new.png', { type: 'image/png' })
+    const client = { request: vi.fn(async () => { throw new Error('unused') }) }
+    serviceMock.createThreadForAgent.mockResolvedValue('thread-now')
+    shellData.send.mockResolvedValue({ threadId: 'thread-now', threadMessageId: 'message-now' })
+    await act(async () => { root.render(<LoomApp environment={{ client } as unknown as BusinessEnvironment}/>) })
+    await act(async () => {
+      conversationMock.props!.onDraft('original draft')
+      conversationMock.props!.onFiles([original])
+      document.querySelector<HTMLButtonElement>('[data-testid="quick-ask-trigger"]')!.click()
+    })
+    await press(textarea(), 'Tab')
+    await type(textarea(), '  ask Beta  ')
+    await act(async () => { captureMock.props!.onFile(image) })
+    expect(dialog()?.textContent).toContain('选择「立即发送」会一并发送这张截图。')
+    const button = sendNow()
+    await act(async () => { button.click(); button.click() })
+    expect(serviceMock.createThreadForAgent).toHaveBeenCalledExactlyOnceWith(client, 'a2')
+    expect(shellData.openConversation).toHaveBeenCalledExactlyOnceWith('thread-now')
+    expect(shellData.send).toHaveBeenCalledExactlyOnceWith('  ask Beta  ', [image], undefined, expect.any(Function),
+      expect.objectContaining({ itemId: 'thread-now', threadId: 'thread-now', agentId: 'a2', freshDraft: true, distinctAttempt: true }))
+    expect(dialog()).toBeNull()
+    expect(conversationMock.props!.draft).toBe('original draft')
+    expect(conversationMock.props!.files[0]).toBe(original)
+    expect(sessionStorage.getItem('loom.native.compose:thread-1')).toBe('original draft')
+    expect(sessionStorage.getItem('loom.native.compose:thread-now')).toBe('')
+  })
+
+  it('parks a failed immediate send with its exact text and capture for retry in the new thread only', async () => {
+    const client = { request: vi.fn(async () => { throw new Error('unused') }) }
+    const environment = { client } as unknown as BusinessEnvironment
+    const image = new File(['png'], 'keep.png', { type: 'image/png' })
+    serviceMock.createThreadForAgent.mockResolvedValue('thread-retry')
+    shellData.send.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({ threadId: 'thread-retry', threadMessageId: 'sent' })
+    await act(async () => { root.render(<LoomApp environment={environment}/>) })
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-testid="quick-ask-trigger"]')!.click() })
+    await type(textarea(), 'keep my question')
+    await act(async () => { captureMock.props!.onFile(image) })
+    await act(async () => { sendNow().click() })
+    expect(dialog()).toBeNull()
+    expect(shellData.send).toHaveBeenCalledTimes(1)
+    expect(conversationMock.props!.errorRecovery).toBeNull()
+    shellData.selectedId = 'thread-retry'
+    shellData.conversations = [...shellData.conversations, { ...currentThread, id: 'thread-retry', threadId: 'thread-retry' }]
+    await act(async () => { root.render(<LoomApp environment={environment}/>) })
+    expect(conversationMock.props!.errorRecovery?.text).toBe('keep my question')
+    expect(conversationMock.props!.errorRecovery?.files[0]).toBe(image)
+    await act(async () => { conversationMock.props!.onRetryFailed!() })
+    expect(shellData.send).toHaveBeenCalledTimes(2)
+    expect(shellData.send).toHaveBeenLastCalledWith('keep my question', [image], undefined, expect.any(Function),
+      expect.objectContaining({ threadId: 'thread-retry', distinctAttempt: false }))
+    expect(serviceMock.createThreadForAgent).toHaveBeenCalledTimes(1)
+    expect(conversationMock.props!.errorRecovery).toBeNull()
+  })
+
   it('hands a confirmed capture through the real composer draft and never sends it', async () => {
     const image = new File(['png'], 'picked.png', { type: 'image/png' })
     serviceMock.createThreadForAgent.mockResolvedValue('thread-image')
@@ -498,7 +588,7 @@ describe('LoomApp quick ask wiring', () => {
     await act(async () => { document.querySelector<HTMLButtonElement>('[data-testid="quick-ask-close"]')!.click() })
     expect(dialog()).toBeNull()
 
-    await act(async () => { conversationMock.onStartNewTask?.('另起一个任务：查天气') })
+    await act(async () => { conversationMock.props!.onStartNewTask?.('另起一个任务：查天气') })
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
     expect(serviceMock.createThreadForAgent).toHaveBeenCalledTimes(1)
     expect(serviceMock.createThreadForAgent).toHaveBeenCalledWith(client, 'a1')
@@ -520,8 +610,8 @@ describe('LoomApp quick ask wiring', () => {
     await act(async () => {
       root.render(<LoomApp environment={{ client } as unknown as BusinessEnvironment}/>)
     })
-    expect(conversationMock.onStartNewTask).not.toBeNull()
-    await act(async () => { conversationMock.onStartNewTask?.('另起一个任务：查天气') })
+    expect(conversationMock.props!.onStartNewTask).toBeDefined()
+    await act(async () => { conversationMock.props!.onStartNewTask?.('另起一个任务：查天气') })
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
     expect(serviceMock.createThreadForAgent).not.toHaveBeenCalled()
     expect(shellData.openConversation).not.toHaveBeenCalled()
@@ -535,7 +625,7 @@ describe('LoomApp quick ask wiring', () => {
       root.render(<LoomApp environment={{ client } as unknown as BusinessEnvironment}/>)
     })
     expect(dialog()).toBeNull()
-    await act(async () => { conversationMock.onStartNewTask?.('另起一个任务：查天气') })
+    await act(async () => { conversationMock.props!.onStartNewTask?.('另起一个任务：查天气') })
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
     expect(shellData.openConversation).not.toHaveBeenCalled()
     expect(shellData.send).not.toHaveBeenCalled()
@@ -699,12 +789,65 @@ describe('LoomApp quick ask wiring', () => {
     expect(shellData.send).not.toHaveBeenCalled()
   })
 
+  it('shares preference switches with desktop wake and refreshes the actual bridge values on open', async () => {
+    let wake!: () => void
+    let enabled = false, floating = false, conflict = true
+    const accelerator = 'CommandOrControl+Alt+Shift+J'
+    const shortcut = {
+      get: vi.fn(async () => ({ supported: true, enabled, accelerator })),
+      setEnabled: vi.fn(async (next: boolean) => {
+        if (conflict) return { supported: true, enabled, accelerator, reason: 'conflict' as const }
+        enabled = next
+        return { supported: true, enabled, accelerator }
+      }),
+      onRequested: (listener: () => void) => { wake = listener; return () => {} }
+    }
+    const float = {
+      get: vi.fn(async () => ({ supported: true, enabled: floating })),
+      setEnabled: vi.fn(async (next: boolean) => {
+        floating = next
+        return { supported: true, enabled: floating }
+      }).mockRejectedValueOnce(new Error('denied'))
+    }
+    const client = { request: vi.fn(async () => { throw new Error('unused') }) }
+    const environment = { client, desktop: { quickAskShortcut: shortcut, quickAskFloat: float } } as unknown as BusinessEnvironment
+    await act(async () => { root.render(<LoomApp environment={environment} initialSettingsSection="preferences"/>) })
+    await act(async () => { await vi.dynamicImportSettled() })
+    const block = document.querySelector('section[aria-labelledby="settings-quick-ask"]')!
+    expect(block.textContent).toContain('Ctrl/Cmd+Shift+K')
+    expect(block.textContent).toContain('Ctrl/Cmd+Alt+Shift+J')
+    const toggle = (label: string) => block.querySelector<HTMLButtonElement>(`[role="switch"][aria-label="${label}"]`)!
+    const hotkey = toggle('全局快问快捷键'), entry = toggle('快问悬浮入口')
+    await act(async () => { hotkey.click(); hotkey.click(); entry.click() })
+    expect(shortcut.setEnabled).toHaveBeenCalledExactlyOnceWith(true)
+    expect(block.textContent).toContain('该快捷键已被占用')
+    expect(block.textContent).toContain('悬浮入口设置未生效')
+    expect(hotkey.getAttribute('aria-checked')).toBe('false')
+    conflict = false
+    await act(async () => { hotkey.click(); entry.click() })
+    expect(hotkey.getAttribute('aria-checked')).toBe('true')
+    expect(entry.getAttribute('aria-checked')).toBe('true')
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-testid="settings-close"]')!.click() })
+    floating = false
+    await act(async () => { wake() })
+    expect(document.querySelector('[data-testid="quick-ask-system-shortcut"]')?.getAttribute('aria-pressed')).toBe('true')
+    expect(document.querySelector('[data-testid="quick-ask-float-entry"]')?.getAttribute('aria-pressed')).toBe('false')
+  })
+
+  it('omits the entire quick ask preferences block on Web', async () => {
+    const client = { request: vi.fn(async () => { throw new Error('unused') }) }
+    await act(async () => { root.render(<LoomApp environment={{ client } as unknown as BusinessEnvironment} initialSettingsSection="preferences"/>) })
+    await act(async () => { await vi.dynamicImportSettled() })
+    expect(document.querySelector('#settings-shortcuts')).not.toBeNull()
+    expect(document.querySelector('section[aria-labelledby="settings-quick-ask"]')).toBeNull()
+  })
+
   it('keeps the system shortcut off by default and only opts in from the real QuickAsk button', async () => {
     const listeners = new Set<() => void>()
     const unsubscribe = vi.fn(() => {})
     const setEnabled = vi.fn(async (enabled: boolean) => ({ supported: true, enabled, accelerator: 'CommandOrControl+Alt+Shift+J' }))
     const bridge = {
-      get: vi.fn(async () => ({ supported: true, enabled: false, accelerator: 'CommandOrControl+Alt+Shift+J' })),
+      get: vi.fn(async () => ({ supported: true, enabled: setEnabled.mock.calls.at(-1)?.[0] ?? false, accelerator: 'CommandOrControl+Alt+Shift+J' })),
       setEnabled,
       onRequested: vi.fn((listener: () => void) => {
         listeners.add(listener)
@@ -808,7 +951,7 @@ describe('LoomApp quick ask wiring', () => {
     const unsubscribe = vi.fn(() => {})
     const shortcutSet = vi.fn(async (enabled: boolean) => ({ supported: true, enabled, accelerator: 'CommandOrControl+Alt+Shift+J' }))
     const shortcutBridge = {
-      get: vi.fn(async () => ({ supported: true, enabled: false, accelerator: 'CommandOrControl+Alt+Shift+J' })),
+      get: vi.fn(async () => ({ supported: true, enabled: shortcutSet.mock.calls.at(-1)?.[0] ?? false, accelerator: 'CommandOrControl+Alt+Shift+J' })),
       setEnabled: shortcutSet,
       onRequested: vi.fn((listener: () => void) => {
         listeners.add(listener)
@@ -817,7 +960,7 @@ describe('LoomApp quick ask wiring', () => {
     }
     const floatSet = vi.fn(async (enabled: boolean) => ({ supported: true, enabled }))
     const floatBridge = {
-      get: vi.fn(async () => ({ supported: true, enabled: false })),
+      get: vi.fn(async () => ({ supported: true, enabled: floatSet.mock.calls.at(-1)?.[0] ?? false })),
       setEnabled: floatSet
     }
     const makeClient = () => ({ request: vi.fn(async (method: string) => method === 'mcp.config.get' ? { servers: [], configDigest: '0' } : Promise.reject(new Error('unused'))) })

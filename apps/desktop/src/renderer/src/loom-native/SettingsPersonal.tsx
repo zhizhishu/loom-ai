@@ -28,7 +28,8 @@ import { useAppUpdates } from '../useAppUpdates'
 import { WindowCloseSettings } from '../WindowCloseSettings'
 import type { AgentProfile } from './types'
 import { ChoiceMenu, UnsavedNotice, type Choice } from './Controls'
-import { SettingRow, SettingsLoading, SettingsSaveError, SettingsSection } from './SettingsPrimitives'
+import { SettingRow, SettingSwitch, SettingsLoading, SettingsSaveError, SettingsSection } from './SettingsPrimitives'
+import { useQuickAskEntries } from './quick-ask'
 import { ComposerSendPreference } from './ComposerSendPreference'
 import './settings-primitives.css'
 
@@ -438,12 +439,35 @@ export function NotificationsSection(_props: SettingsPersonalProps) {
 }
 
 /** 快捷键: the existing binding table (record, validate, save, restore). 同样作为偏好设置的子分区。 */
-export function ShortcutsSection(_props: SettingsPersonalProps) {
+export function ShortcutsSection({ environment }: SettingsPersonalProps) {
   const ShortcutSettingsLazy = useShortcutSettingsPanel()
   const t = useUiText()
+  const desktop = environment.desktop
   return <SettingsSubsection id="settings-shortcuts" title={t('快捷键')}>
+    {(desktop?.quickAskShortcut || desktop?.quickAskFloat) && <QuickAskSettings desktop={desktop}/>}
     <LazyPanel label={t('正在打开快捷键设置…')} rows={6}><ShortcutSettingsLazy/></LazyPanel>
   </SettingsSubsection>
+}
+
+function QuickAskSettings({ desktop }: { desktop: NonNullable<BusinessEnvironment['desktop']> }) {
+  const t = useUiText()
+  const { shortcut, floating } = useQuickAskEntries(desktop)
+  const control = (entry: typeof shortcut, label: string, description: string, refusal: string | null) =>
+    <SettingRow title={label} description={description} details={refusal && <span role="alert">{refusal}</span>}>
+      {entry.readFailed ? <button type="button" className="ln-action" onClick={entry.refresh}>{t('重试')}</button>
+        : entry.supported === null ? <span className="ln-settings-value">{t('正在读取…')}</span>
+          : !entry.supported ? <span className="ln-settings-value">{t('当前平台不支持')}</span>
+            : <SettingSwitch label={label} checked={entry.enabled} busy={entry.busy} onChange={entry.onSetEnabled}/>}
+    </SettingRow>
+  return <SettingsSection id="settings-quick-ask" title={t('快问')}>
+    <SettingRow title={t('应用内快问快捷键')}><kbd>Ctrl/Cmd+Shift+K</kbd></SettingRow>
+    {desktop.quickAskShortcut && control(shortcut, t('全局快问快捷键'), 'Ctrl/Cmd+Alt+Shift+J',
+      shortcut.refusal === 'conflict' ? t('该快捷键已被占用，应用内 Ctrl/Cmd+Shift+K 仍可使用。')
+        : shortcut.refusal ? t('系统拒绝注册，应用内 Ctrl/Cmd+Shift+K 仍可使用。') : null)}
+    {desktop.quickAskFloat && control(floating, t('快问悬浮入口'),
+      floating.enabled ? t('悬浮入口已开启，点击悬浮入口可唤起快问。') : t('默认关闭；开启后显示桌面悬浮入口，点击可唤起快问。'),
+      floating.refusal ? t('悬浮入口设置未生效，请重试。') : null)}
+  </SettingsSection>
 }
 
 /** 记忆: the existing library view with the full teammate roster, so its own scope filter and

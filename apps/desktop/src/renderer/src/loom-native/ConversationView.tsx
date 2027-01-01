@@ -855,7 +855,8 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
   useEffect(() => {
     if (!foregroundAskEligible || activeSegment !== 'chat') setAskMode(false)
   }, [foregroundAskEligible, activeSegment])
-  const plainDraft = !isGroup && !files.length && !quote && !/[@＠]/u.test(draft)
+  // 单聊里 @ / ＠ 只是正文（提及路由只在多助手群聊生效）；附件和引用仍不算纯文本。
+  const plainDraft = !isGroup && !files.length && !quote
   const { answer, scope: answerScope } = foregroundAsk
   const [answerBrought, setAnswerBrought] = useState(false)
   useEffect(() => { setAnswerBrought(false) }, [answerScope, answer])

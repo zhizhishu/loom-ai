@@ -128,6 +128,7 @@ impl Config {
                 || !url.username().is_empty()
                 || url.password().is_some()
                 || url.fragment().is_some()
+                || url.query().is_some()
             {
                 return None;
             }
@@ -258,6 +259,9 @@ async fn http_send(
     if !response.status().is_success() {
         return Err(MailError::Failed);
     }
+    if response.content_length().is_some_and(|len| len > 65_536) {
+        return Err(MailError::Failed);
+    }
     let mut body = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(|_| MailError::Failed)? {
         if body.len() + chunk.len() > 65_536 {
@@ -326,6 +330,7 @@ mod tests {
             ("http://127.0.0.1:8025/emails", true),
             ("https://api.resend.com/emails", true),
             ("http://example.test/emails", false),
+            ("https://example.test/emails?x=1", false),
             ("https://user:pass@example.test/emails", false),
             ("https://example.test/emails#x", false),
         ] {

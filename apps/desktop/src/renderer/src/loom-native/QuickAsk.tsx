@@ -10,9 +10,17 @@ import {
   defaultQuickAskAgentId,
   quickAskAgents,
   readQuickAskDraft,
-  type QuickAskDrafts
+  type QuickAskDrafts,
+  type QuickAskHandoffInput
 } from './quick-ask'
 import type { AgentProfile } from './types'
+
+type QuickAskToggle = {
+  enabled: boolean
+  busy?: boolean
+  refusal?: 'conflict' | 'rejected' | null
+  onSetEnabled(enabled: boolean): void
+}
 
 export type QuickAskProps = {
   open: boolean
@@ -22,7 +30,7 @@ export type QuickAskProps = {
   drafts: QuickAskDrafts
   onDraft(agentId: string, text: string): void
   onClose(): void
-  onSubmit(input: { agentId: string; text: string; files?: File[] }): void
+  onSubmit(input: QuickAskHandoffInput & { sendNow?: true }): void | Promise<void>
   busy?: boolean
   error?: string | null
   /** Changes when the connection/account changes; confirmed captures are cleared. */
@@ -30,24 +38,13 @@ export type QuickAskProps = {
   /** Opener captured before the modal mounts; Esc/close returns focus here. */
   returnFocus?: HTMLElement | null
   /** Opt-in system shortcut state; omitted when the desktop bridge is unavailable. */
-  systemShortcut?: {
-    enabled: boolean
-    busy?: boolean
-    refusal?: 'conflict' | 'rejected' | null
-    onSetEnabled(enabled: boolean): void
-  }
+  systemShortcut?: QuickAskToggle
   /** Independent opt-in floating entry; omitted on Web and unsupported hosts. */
-  floatingEntry?: {
-    enabled: boolean
-    busy?: boolean
-    refusal?: 'rejected' | null
-    onSetEnabled(enabled: boolean): void
-  }
+  floatingEntry?: QuickAskToggle
 }
 
-/** Lightweight in-app quick ask. It only creates a new thread and fills its
- * draft through the caller's existing composer state; it never sends directly
- * and never touches the currently selected thread's draft or attachments.
+/** Both actions target a new conversation. Only the explicit send button
+ * asks the host to enqueue its draft; Ctrl/Cmd+Enter stays draft-only.
  * Interaction reference: rokbot `packages/web-ui/src/components/workspace/SpotlightShell.tsx`
  * (MIT, see LICENSES.md); LOOM keeps its own dialog, state and handoff contract. */
 export function QuickAsk({
@@ -76,6 +73,7 @@ export function QuickAsk({
   const triggerRef = useRef<HTMLButtonElement>(null)
   const openerRef = useRef<HTMLElement | null>(null)
   const composingRef = useRef(false)
+  const submittingScope = useRef<number | null>(null)
   // Monotonic connection generation: A -> B -> A still invalidates captures from the first A,
   // even when the connection object identity returns to the earlier value.
   const connectionValueRef = useRef(connection)
@@ -165,10 +163,17 @@ export function QuickAsk({
     textareaRef.current?.focus()
   }
 
-  const submit = () => {
-    if (busy || !selected || (!draft.trim() && !confirmedFile)) return
+  const canSubmit = !busy && !!selected && Boolean(draft.trim() || confirmedFile)
+  const submit = async (sendNow = false) => {
+    if (!canSubmit || !selected || composingRef.current || submittingScope.current === scopeGeneration) return
+    submittingScope.current = scopeGeneration
     setPickerOpen(false)
-    onSubmit({ agentId: selected.agentId, text: draft, ...(confirmedFile ? { files: [confirmedFile] } : {}) })
+    const input = { agentId: selected.agentId, text: draft, ...(confirmedFile ? { files: [confirmedFile] } : {}) }
+    try {
+      await onSubmit(sendNow ? { ...input, sendNow: true } : input)
+    } finally {
+      if (submittingScope.current === scopeGeneration) submittingScope.current = null
+    }
   }
 
   const onTextareaKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
@@ -187,7 +192,7 @@ export function QuickAsk({
     }
     if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey) {
       event.preventDefault()
-      submit()
+      if (!event.repeat) void submit()
     }
   }
 
@@ -244,7 +249,7 @@ export function QuickAsk({
               return current && current.agentId === activeId && current.scopeGeneration === scopeGeneration ? null : current
             }) }}/>
           <p className="ln-computer-target-hint">{t('Tab 切助手，Shift+Tab 离开输入框，Esc 收起。')}</p>
-          <p className="ln-computer-target-hint">{t('会新开独立对话并填入草稿，原对话、草稿和附件不受影响；不会自动发送消息或消耗模型额度。')}</p>
+          <p className="ln-computer-target-hint">{t('两种方式都会新建对话，不影响原对话的草稿和附件。Ctrl/Cmd+Enter 只带入草稿，不发送。')}</p>
           {systemShortcut && <div className="ln-computer-target">
             <button type="button" className="ln-action" data-testid="quick-ask-system-shortcut"
               aria-pressed={systemShortcut.enabled} disabled={Boolean(systemShortcut.busy)}
@@ -268,7 +273,7 @@ export function QuickAsk({
               {floatingEntry.enabled ? t('关闭悬浮入口') : t('开启悬浮入口')}
             </button>
             <span className="ln-computer-target-hint">
-              {floatingEntry.refusal === 'rejected'
+              {floatingEntry.refusal
                 ? t('悬浮入口设置未生效，请重试。')
                 : floatingEntry.enabled
                   ? t('悬浮入口已开启，点击悬浮入口可唤起快问。')
@@ -277,11 +282,14 @@ export function QuickAsk({
           </div>}
           {error && <FormMessage error>{error}</FormMessage>}
           <div className="ln-form-actions">
+            {confirmedFile && <small role="status">{t('选择「立即发送」会一并发送这张截图。')}</small>}
             <button type="button" className="ln-action" onClick={onClose}>{t('取消')}</button>
-            <button type="button" className="ln-action is-primary" data-testid="quick-ask-submit"
-              disabled={busy || !selected || (!draft.trim() && !confirmedFile)} onClick={submit}>
-              {busy ? t('正在新建…') : selected ? t('交给 {0}', selected.displayName) : t('交给某个助手')}
+            <button type="button" className="ln-action" data-testid="quick-ask-submit"
+              disabled={!canSubmit} onClick={() => void submit()}>
+              {busy ? t('正在新建…') : <>{t('带到新对话')}{selected && <span className="ln-sr-only"> · {selected.displayName}</span>}</>}
             </button>
+            <button type="button" className="ln-action is-primary" data-testid="quick-ask-send-now"
+              disabled={!canSubmit} onClick={() => void submit(true)}>{t('立即发送')}</button>
           </div>
         </Dialog.Content>
       </div>

@@ -516,7 +516,11 @@ test('Desktop and Web share one Core while listener failure, revocation and stop
     const html = await fetch(origin, { redirect: 'error' })
     assert.equal(html.status, 200)
     assert.match(html.headers.get('content-security-policy'), /frame-ancestors 'none'/)
+    assert.equal(html.headers.get('permissions-policy'), 'camera=(), microphone=(self), geolocation=()')
     assert.match(await html.text(), /<title>LOOM<\/title>/)
+    // A well-shaped but unissued token still gets the frame policy, even on an error response.
+    const shareFrame = await fetch(`${origin}/s/lo_${'0'.repeat(32)}/frame`, { method: 'HEAD', redirect: 'error' })
+    assert.equal(shareFrame.headers.get('permissions-policy'), 'camera=(), microphone=(), geolocation=()')
     const assetDirectory = join(ownedUiDirectory, 'assets')
     const retiredAvatars = (await readdir(assetDirectory))
       .filter(name => /^icon-192-[\w-]+\.png$/.test(name))
@@ -1048,6 +1052,7 @@ test('Desktop and Web share one Core while listener failure, revocation and stop
     assert.equal(resource.status, 200)
     assert.equal(resource.headers.get('access-control-allow-origin'), '*')
     assert.match(resource.headers.get('content-security-policy'), /sandbox allow-scripts;/)
+    assert.equal(resource.headers.get('permissions-policy'), 'camera=(), microphone=(), geolocation=()')
     assert.equal(await resource.text(), 'body { color: red }')
     const replacement = join(workspace, 'edited.css')
     await writeFile(replacement, 'body { color: blue }'); await rename(replacement, cssPath)
@@ -1069,6 +1074,7 @@ test('Desktop and Web share one Core while listener failure, revocation and stop
     assert.match(shell.headers.get('content-security-policy'), /sandbox allow-scripts allow-same-origin allow-forms allow-popups allow-modals;/)
     assert.match(shell.headers.get('content-security-policy'), /form-action http: https:/)
     assert.doesNotMatch(shell.headers.get('content-security-policy'), /allow-top-navigation/)
+    assert.equal(shell.headers.get('permissions-policy'), 'camera=(), microphone=(), geolocation=()')
     for (const path of ['/', '/api/not-a-route']) {
       const response = await fetch(`${origin}${path}`)
       assert.match(response.headers.get('content-security-policy'), /script-src 'self';/)
