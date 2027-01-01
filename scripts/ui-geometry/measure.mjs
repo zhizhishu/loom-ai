@@ -84,7 +84,7 @@ export function measure(phase, viewportWidth) {
       for (const selector of ['.ln-settings-section-title', '.ln-settings-row-title']) snapshot(selector, need(selector, appearance))
     } else {
       need('.ln-login-fold[aria-expanded=true]')
-      const card = need('[aria-labelledby="settings-auth-devices"]')
+      const card = need('#settings-auth-devices, [aria-labelledby="settings-auth-devices"]')
       const local = need('.ln-settings-rows > .ln-settings-row', card)
       const remote = need('.ln-collapse[data-open=true] .ln-settings-row:has(.ln-login-check input)', card)
       observations.devices = [local,remote].map(row => {

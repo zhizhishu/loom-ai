@@ -320,6 +320,7 @@ test('official loom-host + two real guarded Pi writes -> production Web LoomApp 
     await browser.send('Page.bringToFront')
     await browser.send('Emulation.setFocusEmulationEnabled', { enabled: true })
     await browser.send('Page.navigate', { url: origin })
+    await browser.wait(`(() => { const mark = document.querySelector('img.ln-brand-mark'); return mark?.complete && mark.naturalWidth === 256 && mark.alt === 'LOOM' })()`, 20_000)
     await signInWithAdministratorToken(browser, started.administratorToken, { timeoutMs: 30_000 })
     // The production client refuses a session whose protocolVersion is not 6 (apps/web/src/client.ts:11,605),
     // so a mounted LoomApp is evidence of an accepted Web Bearer v5 session.
@@ -336,11 +337,11 @@ test('official loom-host + two real guarded Pi writes -> production Web LoomApp 
       + `.then(response => response.status)`), 401,
       'the browser has no cookie-backed session; every call needs an explicit Bearer')
 
-    // Production navigation: workspace inspector (or top-bar work button) -> assets tab -> the exact Pi artifact row.
+    // Production navigation: workspace inspector (via sidebar work bell or chat work toggle) -> assets tab -> the exact Pi artifact row.
     const rowSelector = `[...document.querySelectorAll('.ln-asset-row')].find(row => row.textContent.includes(${JSON.stringify(WORKERS[0].relativePath)}))`
-    await browser.wait(`document.querySelector('#workspace-tab-assets, button.ln-top-work') !== null`, 30_000)
+    await browser.wait(`document.querySelector('#workspace-tab-assets, .ln-sidebar-work, .ln-chat-work-toggle') !== null`, 30_000)
     if (await browser.evaluate(`document.querySelector('#workspace-tab-assets') === null`)) {
-      await browser.click(`document.querySelector('button.ln-top-work')`)
+      await browser.click(`document.querySelector('.ln-sidebar-work, .ln-chat-work-toggle')`)
     }
     await browser.wait(`document.querySelector('#workspace-tab-assets') !== null`, 30_000)
     await browser.click(`document.querySelector('#workspace-tab-assets')`)
@@ -367,7 +368,6 @@ test('official loom-host + two real guarded Pi writes -> production Web LoomApp 
     await browser.wait(`document.querySelector('.ln-artifact-review-form button[type=submit]').disabled === false`, 20_000)
     await browser.click(`document.querySelector('.ln-artifact-review-form button[type=submit]')`)
     await browser.wait(`document.querySelector('.ln-artifact-review-record')?.dataset.verdict === 'accepted'`, 60_000)
-    await browser.wait(`(() => { const mark = document.querySelector('img.ln-brand-mark'); return mark?.complete && mark.naturalWidth === 256 && mark.alt === 'LOOM' })()`, 20_000)
     assert.match(await browser.evaluate(`document.querySelector('link[rel="icon"]')?.href ?? ''`), /loom-favicon-9bd461c1\.png$/)
     const screenshotFile = join(fixture, 'web-artifact-accepted.png')
     const screenshot = await browser.capture(screenshotFile).then(() => true, () => false)

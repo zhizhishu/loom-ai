@@ -184,7 +184,7 @@ async function run() {
         await click('.ln-login-fold')
         // An expanded trigger can precede the visible rows during the fold's transition.
         await browser.wait(`(() => {
-          const card = document.querySelector('[aria-labelledby="settings-auth-devices"]')
+          const card = document.querySelector('#settings-auth-devices, [aria-labelledby="settings-auth-devices"]')
           const other = card?.querySelector('.ln-collapse[data-open=true]:not([inert])')
           const local = card?.querySelector('.ln-settings-rows > .ln-settings-row .ln-settings-row-title')
           const remote = other?.querySelector('.ln-settings-row-title')
