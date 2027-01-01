@@ -1,8 +1,11 @@
-import { useState } from 'react'
+import { useRef, useState, type ComponentProps, type ReactNode, type RefObject } from 'react'
+import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import type { HiddenThreadItem, AgentProfile, ConversationItem } from './types'
-import { Avatar, LoomMark } from './Avatar'
+import { Avatar } from './Avatar'
+import { SetupChecklist } from './SetupChecklist'
+import { ProfileMenu } from './ProfileMenu'
 import { GroupAvatar } from './GroupAvatar'
-import { Icon, IconButton } from './icons'
+import { Icon, IconButton, type IconName } from './icons'
 import { ContextActionMenu, type ContextActionItem } from './ContextActionMenu'
 import { sortConversationItems } from './conversation-order'
 import { useSortableList } from './useSortableList'
@@ -34,15 +37,85 @@ function assistantStatus(agent: AgentProfile): string {
   return agent.presence === 'present' ? uiAttribute('在线') : ''
 }
 
+export type SidebarAction = {
+  icon: IconName
+  label: string
+  run(opener: HTMLButtonElement | null): void
+  active?: boolean
+  badge?: number
+  disabled?: boolean
+  shortcut?: string
+  testId?: string
+}
+
+type SidebarNavigation = {
+  attentionCount: number
+  onWork(): void
+  onSearch(): void
+  onSettings(): void
+  onCreateAssistant(): void
+  onQuickAsk(opener: HTMLButtonElement | null): void
+  quickAskUnavailable: boolean
+  searchRef: RefObject<HTMLButtonElement | null>
+  settingsRef: RefObject<HTMLButtonElement | null>
+  appsRef: RefObject<HTMLButtonElement | null>
+  apps: SidebarAction[]
+  profile: Omit<ComponentProps<typeof ProfileMenu>, 'theme'>
+  updateBadge: ReactNode
+  checklist?: Omit<ComponentProps<typeof SetupChecklist>, 'agents'>
+}
+
+/** Hand off only after Radix releases its focus scope. A dialog must capture the
+ * persistent button rather than a menu item that is about to be unmounted. */
+function SidebarMenu({ label, theme, items, appsRef }: {
+  label: string; theme: 'day' | 'night'; items: SidebarAction[]; appsRef?: SidebarNavigation['appsRef']
+}) {
+  const createRef = useRef<HTMLButtonElement>(null)
+  const trigger = appsRef ?? createRef
+  const selection = useRef<SidebarAction | null>(null)
+  return <DropdownMenu.Root>
+    <DropdownMenu.Trigger asChild>
+      <button type="button" ref={trigger} className="ln-icon-button" title={label} aria-label={label}
+        data-testid={appsRef ? 'workspace-apps-toggle' : 'sidebar-create-trigger'}>
+        {appsRef ? <svg width="18" height="18" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="1.65" fill="none" aria-hidden="true">
+          <rect x="3" y="3" width="18" height="18" rx="4"/><path d="M3 12h18M12 3v18"/>
+        </svg> : <Icon name="plus" size={19}/>}
+      </button>
+    </DropdownMenu.Trigger>
+    <DropdownMenu.Portal><div className="ln-portal" data-theme={theme}>
+      <DropdownMenu.Content className="ln-rail ln-profile-menu" aria-label={label} side={appsRef ? 'top' : 'bottom'}
+        align="end" sideOffset={6} collisionPadding={8} onCloseAutoFocus={event => {
+          const action = selection.current
+          if (!action) return
+          selection.current = null
+          event.preventDefault()
+          trigger.current?.focus({ preventScroll: true })
+          action.run(trigger.current)
+        }}>
+        {items.map(item => <DropdownMenu.Item asChild key={item.icon} disabled={item.disabled} onSelect={() => { selection.current = item }}>
+          <button type="button" className={`ln-profile-menu-item${item.active ? ' is-active' : ''}`} disabled={item.disabled}
+            data-testid={item.testId} data-icon={item.icon} aria-current={item.active ? 'page' : undefined}
+            aria-label={item.badge ? uiAttribute('待发送 {0} 条', item.badge) : item.label}
+            aria-keyshortcuts={item.shortcut ? 'Control+Shift+K Meta+Shift+K' : undefined}>
+            <Icon name={item.icon} size={16}/><span>{item.label}</span>
+            {item.shortcut && <kbd>{item.shortcut}</kbd>}
+            {!!item.badge && <small>{item.badge}</small>}
+          </button>
+        </DropdownMenu.Item>)}
+      </DropdownMenu.Content>
+    </div></DropdownMenu.Portal>
+  </DropdownMenu.Root>
+}
+
 // Compact navigation adapted from rokbot packages/web-ui/src/components/workspace/Sidebar.tsx.
 // Copyright (c) 2026 rokbot contributors (MIT).
-export function Sidebar({ compactLayout = false, agents, items, selectedId, onSelect, onCreate, onCollapse, onEditAssistant, loading, groupRosters, hidden = [], onRestoreHidden, firstRunThreadId = null, automationsOpen = false, onOpenAutomations,
-  theme, onManageMembers, onRenameConversation, onHideConversation, onDeleteConversation, onReorder
+export function Sidebar({ compactLayout = false, agents, items, selectedId, onSelect, onCreate, onCollapse, onEditAssistant, loading, groupRosters, hidden = [], onRestoreHidden, firstRunThreadId = null, navigation,
+  theme = 'day', onManageMembers, onRenameConversation, onHideConversation, onDeleteConversation, onReorder
 }: {
   agents: AgentProfile[]; items: ConversationItem[]; selectedId: string | null; loading: boolean
   onSelect(item: ConversationItem): void
   compactLayout?: boolean
-  /** 列表头的 ＋ 只开新群聊；新助手在工作空间菜单。 */
+  navigation?: SidebarNavigation
   onCreate(): void; onCollapse(): void; onEditAssistant?(agentId: string): void
   /** 已经读过的群成员名单（threadId → agentId）。只读缓存，挂一行不会发请求。 */
   groupRosters?: Readonly<Record<string, readonly string[]>>
@@ -52,9 +125,6 @@ export function Sidebar({ compactLayout = false, agents, items, selectedId, onSe
   onRestoreHidden?(threadId: string): void
   /** Durable first-run checkpoint id; title text alone is never enough to localize a user room. */
   firstRunThreadId?: string | null
-  /** 定时任务 is a first-class page beside conversations, not a thread. */
-  automationsOpen?: boolean
-  onOpenAutomations?(): void
   theme?: 'day' | 'night'
   onManageMembers?(item: ConversationItem): void
   onRenameConversation?(item: ConversationItem): void
@@ -72,8 +142,7 @@ export function Sidebar({ compactLayout = false, agents, items, selectedId, onSe
   const visible = items.filter(item => item.threadId === null || !hiddenIds.has(item.threadId))
   // 接入排序时，数据层已经把新对话和手动顺序合并好了。
   const rows = onReorder ? visible : sortConversationItems(visible)
-  // PiBot hero：主助手先从普通列表里拿出来。身份只认 Core 投影的
-  // `isBuiltinPiPrimary` 和既有会话行；没有标志就不猜首位、不显示 hero。
+  // Only the flagged built-in entry is pinned; manual ordering owns the other rows.
   const primaryAgent = agents.find(agent =>
     agent.isBuiltinPiPrimary === true && agent.presence !== 'removed' && agent.removedAt === null
   )
@@ -138,41 +207,46 @@ export function Sidebar({ compactLayout = false, agents, items, selectedId, onSe
 
   return <aside className="ln-sidebar" aria-label={uiAttribute('会话列表')}>
     <header className="ln-sidebar-head">
-      {compactLayout && <IconButton icon="left" label={english ? 'Back to chat' : '返回对话'} onClick={onCollapse}/>}
-      <LoomMark/>
+      <IconButton icon={compactLayout ? 'left' : 'panel'} label={compactLayout ? (english ? 'Back to chat' : '返回对话') : uiAttribute('收起会话列表')} onClick={onCollapse}/>
       <div className="ln-sidebar-tools">
-        {!compactLayout && <IconButton icon="panel" label={uiAttribute('收起会话列表')} onClick={onCollapse}/>}
-        <IconButton icon="plus" label={uiAttribute('新建群聊')} onClick={onCreate}/>
+        {navigation ? <>
+          <button type="button" className="ln-icon-button ln-sidebar-work" data-icon="bell" title={uiAttribute('等待你处理的工作')}
+            aria-label={uiAttribute('等待你处理的工作')} aria-description={navigation.attentionCount > 0 ? uiAttribute('有 {0} 项等你处理', navigation.attentionCount) : undefined} onClick={navigation.onWork}>
+            <Icon name="bell"/>{navigation.attentionCount > 0 && <span>{navigation.attentionCount}</span>}
+          </button>
+          <button type="button" className="ln-icon-button" data-testid="sidebar-search-trigger" ref={navigation.searchRef}
+            title={`${uiAttribute('搜索工作空间')} (${navigation.profile.shortcutKey}+K)`} aria-label={uiAttribute('搜索工作空间')}
+            aria-haspopup="dialog" aria-keyshortcuts="Control+K Meta+K" onClick={navigation.onSearch}><Icon name="search"/></button>
+          <SidebarMenu theme={theme} label={english ? 'New' : '新建'} items={[
+            { icon: 'chat', label: english ? 'New conversation or group' : '新建对话/群聊', run: onCreate },
+            { icon: 'people', label: uiAttribute('新建助手'), run: navigation.onCreateAssistant },
+            { icon: 'sparkle', label: uiAttribute('快问'), testId: 'quick-ask-trigger', shortcut: `${navigation.profile.shortcutKey}+Shift+K`,
+              disabled: navigation.quickAskUnavailable, run: navigation.onQuickAsk }
+          ]}/>
+        </> : <IconButton icon="plus" label={uiAttribute('新建群聊')} onClick={onCreate}/>}
       </div>
     </header>
     <div className="ln-conversations" onDragStart={event => event.preventDefault()}>
       {loading && items.length === 0 && <div className="ln-loading" role="status">{uiAttribute('正在加载对话…')}</div>}
-      {primaryAgent && primaryItem && <div {...sortable.bindItem(primaryItem.id)} className={`ln-primary-hero ${selectedId === primaryItem.id ? 'is-selected' : ''}`}>
-        <button type="button" className="ln-primary-hero-main" onClick={() => onSelect(primaryItem)} aria-current={selectedId === primaryItem.id ? 'page' : undefined}
-          aria-label={`${displayAgentName(primaryAgent)}，${assistantStatus(primaryAgent) || uiAttribute('助手')}${primaryItem.unread ? `，${uiAttribute('有未读消息')}` : ''}${primaryItem.working ? `，${uiAttribute('正在工作')}` : ''}${typeof primaryItem.waitingCount === 'number' && primaryItem.waitingCount > 0 ? `，${uiAttribute('有 {0} 项等你处理', primaryItem.waitingCount)}` : ''}`}>
-          <Avatar agent={primaryAgent} size={48}/>
-          <span className="ln-primary-copy"><strong>{displayAgentName(primaryAgent)}{showPrimaryBadge && <em>{primaryBadge}</em>}</strong><span>{primaryRole || (primaryItem.subtitleOrigin === 'lead-name' ? displayAgentName(primaryAgent) : primaryItem.subtitle) || assistantStatus(primaryAgent) || uiAttribute('开始对话')}</span></span>
-          <span className="ln-row-status" aria-hidden="true">
-            {primaryItem.working && <i className="ln-working-dot"/>}
-            {typeof primaryItem.waitingCount === 'number' && primaryItem.waitingCount > 0 && <em>{primaryItem.waitingCount}</em>}
-            {primaryItem.unread && <i className="ln-unread-dot"/>}
-          </span>
-        </button>
-        {moreButton(primaryItem, displayAgentName(primaryAgent))}
-      </div>}
-      {listRows.map(item => {
+      {(primaryItem ? [primaryItem, ...listRows] : listRows).map(item => {
+        const primary = item === primaryItem
         const members = groupMembers(item)
         const agent = agents.find(agent => agent.agentId === item.agentId)
         const time = formatConversationTime(item.updatedAt)
         const status = item.connectionLabel || (agent ? assistantStatus(agent) : '')
-        return <div className={`ln-conversation-row${selectedId === item.id ? ' is-selected' : ''} ${compact ? 'is-compact' : 'is-detailed'}`} key={item.id}
-          data-sortable-id={item.id} {...sortable.bindItem(item.id)}
+        return <div className={`ln-conversation-row${primary ? ' ln-primary-hero' : ''}${selectedId === item.id ? ' is-selected' : ''} ${compact ? 'is-compact' : 'is-detailed'}`} key={item.id}
+          data-sortable-id={primary ? undefined : item.id} {...sortable.bindItem(item.id)}
           data-unread={item.unread || undefined} data-pinned={item.pinned || undefined} data-working={item.working || undefined}>
           <button type="button" className="ln-conversation-main" onClick={() => onSelect(item)}
             aria-current={selectedId === item.id ? 'page' : undefined} title={rowTitle(item, agent)}
-            aria-label={`${rowTitle(item, agent)}${item.unread ? `，${uiAttribute('有未读消息')}` : ''}${status ? `，${status}` : ''}${item.working ? `，${uiAttribute('正在工作')}` : ''}${typeof item.waitingCount === 'number' && item.waitingCount > 0 ? `，${uiAttribute('有 {0} 项等你处理', item.waitingCount)}` : ''}`}>
+            aria-label={`${rowTitle(item, agent)}${primary ? `，${primaryBadge}` : ''}${item.unread ? `，${uiAttribute('有未读消息')}` : ''}${status ? `，${status}` : ''}${item.working ? `，${uiAttribute('正在工作')}` : ''}${typeof item.waitingCount === 'number' && item.waitingCount > 0 ? `，${uiAttribute('有 {0} 项等你处理', item.waitingCount)}` : ''}`}>
             {members ? <GroupAvatar title={rowTitle(item, agent)} members={members} size={compact ? 28 : 34}/> : <Avatar agent={agent} name={rowTitle(item, agent)} size={compact ? 28 : 34}/>}
-            <span className="ln-row-copy"><span className="ln-row-head"><strong>{rowTitle(item, agent)}</strong>{time && <time>{time}</time>}</span><span>{rowSubtitle(item, agent)}</span></span>
+            <span className="ln-row-copy">
+              <span className="ln-row-head"><strong>{rowTitle(item, agent)}</strong>
+                {primary && showPrimaryBadge && <em>{primaryBadge}</em>}{time && <time>{time}</time>}
+              </span>
+              <span>{primary ? [status, primaryRole || rowSubtitle(item, agent)].filter(Boolean).join(' · ') : rowSubtitle(item, agent)}</span>
+            </span>
             <span className="ln-row-status" aria-hidden="true">
               {item.working && <i className="ln-working-dot"/>}
               {typeof item.waitingCount === 'number' && item.waitingCount > 0 && <em>{item.waitingCount}</em>}
@@ -184,11 +258,6 @@ export function Sidebar({ compactLayout = false, agents, items, selectedId, onSe
       })}
       {!loading && rows.length === 0 && <Empty className="ln-sidebar-empty"><EmptyHeader><EmptyMedia variant="icon"><Icon name="chat" size={18}/></EmptyMedia><EmptyTitle>{uiAttribute('还没有对话')}</EmptyTitle><EmptyDescription>{uiAttribute('先新建一个助手或群聊')}</EmptyDescription></EmptyHeader><EmptyContent><button type="button" onClick={onCreate}>{uiAttribute('新建群聊')}</button></EmptyContent></Empty>}
     </div>
-    {onOpenAutomations && <div className="ln-sidebar-pages">
-      <button type="button" className={`ln-sidebar-page${automationsOpen ? ' is-active' : ''}`} aria-current={automationsOpen ? 'page' : undefined} onClick={() => onOpenAutomations?.()}>
-        <Icon name="clock" size={14}/><span>{uiAttribute('定时任务')}</span>
-      </button>
-    </div>}
     {hidden.length > 0 && <div className="ln-hidden">
       <button type="button" className="ln-hidden-toggle" aria-expanded={showHidden} onClick={() => setShowHidden(value => !value)}>
         <Icon name="panel" size={14}/><span>{uiAttribute('已隐藏')}</span><small>{hidden.length}</small>
@@ -200,6 +269,15 @@ export function Sidebar({ compactLayout = false, agents, items, selectedId, onSe
         </div>)}
       </div>}
     </div>}
+    {navigation?.checklist && <SetupChecklist agents={agents} {...navigation.checklist}/>}
+    {navigation && <footer className="ln-sidebar-account">
+      <ProfileMenu theme={theme} {...navigation.profile}/>
+      {navigation.updateBadge}
+      <button type="button" ref={navigation.settingsRef} className="ln-icon-button" data-testid="sidebar-settings-trigger"
+        aria-label={uiAttribute('设置')} title={`${uiAttribute('设置')} (${navigation.profile.shortcutKey}+,)`}
+        aria-keyshortcuts="Control+, Meta+," aria-haspopup="dialog" onClick={navigation.onSettings}><Icon name="settings"/></button>
+      <SidebarMenu theme={theme} label={english ? 'Apps and capabilities' : '应用与能力'} items={navigation.apps} appsRef={navigation.appsRef}/>
+    </footer>}
     {menu && menuRow && <ContextActionMenu open anchor={menu.anchor} items={actions} theme={theme}
       title={rowTitle(menuRow, agents.find(agent => agent.agentId === menuRow.agentId))}
       onClose={() => setMenu(null)}/>}

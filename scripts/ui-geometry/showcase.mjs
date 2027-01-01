@@ -81,12 +81,12 @@ try {
     await wait('.ln-app[data-theme="' + theme + '"] [data-message-id="answer"]')
     await browser.evaluate('document.fonts.ready.then(() => true)')
     await browser.evaluate('window.geometryPending(false)')
-    await click('.ln-chat-work-toggle')
+    await click('.ln-sidebar-work')
     await browser.wait(q('.ln-inspector-header-actions .ln-text-action') + '?.textContent.includes("通行证 · 1")')
   }
   async function profile(prefix) {
     await pause(1000)
-    await click('.ln-user-button'); await wait('.ln-profile-menu')
+    await click('[data-testid="sidebar-account-trigger"]'); await wait('.ln-profile-menu')
     await pause(1000); await still(prefix + '-profile-open')
     await browser.key('Escape'); await browser.wait('!' + q('.ln-profile-menu'))
   }
@@ -156,7 +156,9 @@ try {
     await browser.evaluate('(' + observeSettingsEntry.toString() + ')()')
     let target, opened = false
     try {
-      for (target of ['.ln-user-button', '.ln-profile-menu [role=menuitem][aria-keyshortcuts]']) {
+      const settings = '[data-testid="sidebar-settings-trigger"]'
+      const controls = await browser.evaluate('!!' + q(settings)) ? [settings] : ['.ln-chat-sidebar-toggle', settings]
+      for (target of controls) {
         if (view.width > 520) { await click(target); continue }
         await wait(target)
         await browser.evaluate(q(target) + '.scrollIntoView({block:"nearest",inline:"nearest",behavior:"instant"})')
@@ -224,8 +226,9 @@ try {
   await record(async () => {
     await profile('01-day'); await end('01-day-chat')
     const original = Math.round(await browser.evaluate(q('.ln-inspector') + '.getBoundingClientRect().width'))
-    if (original <= 245) throw Error('Expected default, not minimum Inspector width')
-    await dragTo(245); await pause(1000); await still('02-inspector-min')
+    const minimum = await browser.evaluate('Number(' + q(handle) + '.getAttribute("aria-valuemin"))')
+    if (!(minimum > 0 && minimum < original)) throw Error('No usable Inspector resize range')
+    await dragTo(minimum); await pause(1000); await still('02-inspector-min')
     try {
       await dragTo(original, true); await end('02-inspector-restored')
       await traceSplit('before-release-check')
@@ -244,7 +247,7 @@ try {
     await settingsTour('04-day'); await end('04-day-memory')
     await click('[data-testid="settings-close"]')
     await browser.wait('!' + q('.ln-settings-surface') + ' && !!' + q('.ln-frame:not([inert])'))
-    await click('[data-testid="workspace-menu-toggle"]')
+    await click('[data-testid="workspace-apps-toggle"]')
     await click('.ln-rail [aria-label="对话"]'); await wait('.ln-conversation')
     await click('.ln-sidebar [aria-label="收起会话列表"]')
     await viewport(390, 844); await browser.wait('innerWidth === 390 && !' + q('.ln-inspector'))

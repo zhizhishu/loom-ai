@@ -32,10 +32,12 @@ const anchors: Record<SettingsSectionId, readonly [string, string][]> = {
     ['model 模型', '#settings-model, #settings-model-help'], ['engine 引擎 安装 检查', '#settings-engines']
   ],
   connections: [
-    ['mcp connection 连接', '[data-slot="plugin-mcp"]'], ['rule 规则', '[data-slot="plugin-rule"]'],
-    ['hook 钩子', '[data-slot="plugin-hook"]'], ['market 市场', '[data-slot="plugin-market"]'],
-    ['import 导入', '[data-slot="plugin-import"]'], ['skill 技能', '[data-slot="plugin-skill"]'],
-    ['plugin tool 插件 扩展 工具', '.ln-capability-tabs']
+    ['import 导入 从本机导入', '[data-slot="plugin-import"]'],
+    ['market marketplace 市场 插件市场 发现市场', '[data-slot="plugin-market"]'],
+    ['mcp connection 连接 工具连接 已配', '[data-slot="plugin-mcp"]'],
+    ['rule rules 规则', '[data-slot="plugin-rule"]'], ['hook hooks 钩子', '[data-slot="plugin-hook"]'],
+    ['skill skills 技能', '[data-slot="plugin-skill"]'], ['create 新建', '[data-slot="plugin-create"]'],
+    ['installed 已安装与配置 配置 plugin tool 插件 扩展 工具', '[data-slot="plugin-installed"]']
   ],
   workspace: [
     ['default root 默认 根', '.ln-workspace-choice'], ['project directory folder 项目 目录 工作区 收藏', '.ln-workspace-registered']

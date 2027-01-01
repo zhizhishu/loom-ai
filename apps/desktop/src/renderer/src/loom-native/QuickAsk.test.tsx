@@ -40,7 +40,13 @@ vi.mock('./QuickCapture', () => ({
 }))
 vi.mock('./BotBoard', () => ({ BotBoard: () => null }))
 vi.mock('./PendingInbox', () => ({ PendingInbox: () => null }))
-vi.mock('./Sidebar', () => ({ Sidebar: (props: SidebarProps) => { conversationMock.sidebar = props; return null } }))
+vi.mock('./Sidebar', () => ({ Sidebar: (props: SidebarProps) => {
+  conversationMock.sidebar = props
+  return props.navigation ? <>
+    <button type="button" data-testid="sidebar-search-trigger" ref={props.navigation.searchRef} onClick={props.navigation.onSearch}/>
+    <button type="button" data-testid="quick-ask-trigger" disabled={props.navigation.quickAskUnavailable} onClick={e => props.navigation!.onQuickAsk(e.currentTarget)}/>
+  </> : null
+} }))
 vi.mock('./ConversationView', () => ({
   ConversationView: (props: ConversationProps) => { conversationMock.props = props; return null }
 }))
@@ -158,6 +164,12 @@ const dialog = () => document.querySelector<HTMLElement>('[data-testid="quick-as
 const textarea = () => document.querySelector<HTMLTextAreaElement>('[data-testid="quick-ask-dialog"] textarea')!
 const selector = () => document.querySelector<HTMLButtonElement>('[data-testid="quick-ask-agent-select"]')!
 const sendNow = () => document.querySelector<HTMLButtonElement>('[data-testid="quick-ask-send-now"]')!
+async function openQuickSettings() {
+  const trigger = dialog()!.querySelector<HTMLButtonElement>('[data-testid="quick-ask-settings"]')!
+  expect(trigger.getAttribute('aria-expanded')).toBe('false')
+  await act(async () => { trigger.click() })
+  expect(trigger.getAttribute('aria-expanded')).toBe('true')
+}
 
 describe('QuickAsk', () => {
   it('focuses the question input, isolates drafts per assistant, and leaves Shift+Tab as a normal exit', async () => {
@@ -187,6 +199,18 @@ describe('QuickAsk', () => {
     await act(async () => { root.render(<Harness agents={[agents[0]]}/>) })
     const singleTab = await press(textarea(), 'Tab')
     expect(singleTab.defaultPrevented).toBe(false)
+  })
+
+  it('switches by keyboard in the picker without sending the question', async () => {
+    const onSubmit = vi.fn()
+    await act(async () => { root.render(<Harness onSubmit={onSubmit}/>) })
+    await act(async () => { selector().click() })
+    const search = dialog()!.querySelector<HTMLInputElement>('[role="combobox"]')!
+    await press(search, 'ArrowDown')
+    await press(search, 'Enter')
+    expect(selector().textContent).toContain('Beta')
+    expect(onSubmit).not.toHaveBeenCalled()
+    expect(document.activeElement).toBe(textarea())
   })
 
   it('lists assistants, selects one, closes the picker before the dialog, and restores focus', async () => {
@@ -281,6 +305,14 @@ describe('QuickAsk', () => {
 
     await press(textarea(), 'Enter', { ctrlKey: true })
     expect(onSubmit).toHaveBeenCalledExactlyOnceWith({ agentId: 'a1', text: '  ask exactly  ' })
+    onSubmit.mockClear()
+    expect((await press(textarea(), 'Enter', { shiftKey: true })).defaultPrevented).toBe(false)
+    await press(textarea(), 'Enter', { isComposing: true })
+    await press(textarea(), 'Enter', { keyCode: 229 })
+    await press(textarea(), 'Enter', { repeat: true })
+    expect(onSubmit).not.toHaveBeenCalled()
+    expect((await press(textarea(), 'Enter')).defaultPrevented).toBe(true)
+    expect(onSubmit).toHaveBeenCalledExactlyOnceWith({ agentId: 'a1', text: '  ask exactly  ', sendNow: true })
   })
 
   it('keeps IME composition truth across keys lacking native flags, and a lone 229 does not stick', async () => {
@@ -415,6 +447,27 @@ describe('QuickAsk', () => {
     expect(onSubmit).toHaveBeenLastCalledWith({ agentId: 'a1', text: 'ask with image', files: [fileA] })
   })
 
+  it('appends pasted images to picked files, allows removal and never transfers files on Tab', async () => {
+    const onSubmit = vi.fn()
+    await act(async () => { root.render(<Harness onSubmit={onSubmit}/>) })
+    const picker = dialog()!.querySelector<HTMLInputElement>('[data-testid="quick-ask-file-input"]')!
+    const note = new File(['note'], 'note.txt', { type: 'text/plain' })
+    const image = new File(['image'], 'paste.png', { type: 'image/png' })
+    Object.defineProperty(picker, 'files', { configurable: true, writable: true, value: [note] })
+    await act(async () => { picker.dispatchEvent(new Event('change', { bubbles: true })) })
+    const paste = new Event('paste', { bubbles: true, cancelable: true })
+    Object.defineProperty(paste, 'clipboardData', { value: { files: [image] } })
+    await act(async () => { textarea().dispatchEvent(paste) })
+    expect(paste.defaultPrevented).toBe(true)
+    expect(dialog()?.querySelectorAll('.ln-pending-attachment')).toHaveLength(2)
+    await act(async () => { dialog()!.querySelector<HTMLButtonElement>('.ln-pending-attachment button')!.click() })
+    await press(textarea(), 'Enter', { metaKey: true })
+    expect(onSubmit).toHaveBeenCalledExactlyOnceWith({ agentId: 'a1', text: '', files: [image] })
+    await press(textarea(), 'Tab')
+    expect(dialog()?.querySelector('.ln-pending-attachment')).toBeNull()
+    expect(sendNow().disabled).toBe(true)
+  })
+
   it('disables handoff for blank text or busy state and announces errors', async () => {
     const onSubmit = vi.fn()
     await act(async () => { root.render(<Harness onSubmit={onSubmit} error="creation failed"/>) })
@@ -427,7 +480,8 @@ describe('QuickAsk', () => {
     expect(submit().disabled).toBe(false)
     expect(submit().textContent).toContain('带到新对话')
     expect(submit().textContent).toContain('Alpha')
-    expect(sendNow().textContent).toBe('立即发送')
+    expect(sendNow().getAttribute('aria-label')).toBe('立即发送')
+    expect(textarea().hasAttribute('data-dialog-initial-focus')).toBe(true)
     expect(sendNow().disabled).toBe(false)
     await act(async () => { submit().click() })
     expect(onSubmit).toHaveBeenCalledExactlyOnceWith({ agentId: 'a1', text: 'hello' })
@@ -477,7 +531,7 @@ describe('LoomApp quick ask wiring', () => {
     await press(textarea(), 'Tab')
     await type(textarea(), '  ask Beta  ')
     await act(async () => { captureMock.props!.onFile(image) })
-    expect(dialog()?.textContent).toContain('选择「立即发送」会一并发送这张截图。')
+    expect(captureMock.props?.file).toBe(image)
     const button = sendNow()
     await act(async () => { button.click(); button.click() })
     expect(serviceMock.createThreadForAgent).toHaveBeenCalledExactlyOnceWith(client, 'a2')
@@ -830,6 +884,7 @@ describe('LoomApp quick ask wiring', () => {
     await act(async () => { document.querySelector<HTMLButtonElement>('[data-testid="settings-close"]')!.click() })
     floating = false
     await act(async () => { wake() })
+    await openQuickSettings()
     expect(document.querySelector('[data-testid="quick-ask-system-shortcut"]')?.getAttribute('aria-pressed')).toBe('true')
     expect(document.querySelector('[data-testid="quick-ask-float-entry"]')?.getAttribute('aria-pressed')).toBe('false')
   })
@@ -861,6 +916,7 @@ describe('LoomApp quick ask wiring', () => {
     expect(listeners.size).toBe(1)
     expect(setEnabled).not.toHaveBeenCalled()
     await act(async () => { document.querySelector<HTMLButtonElement>('[data-testid="quick-ask-trigger"]')!.click() })
+    await openQuickSettings()
     const toggle = () => document.querySelector<HTMLButtonElement>('[data-testid="quick-ask-system-shortcut"]')!
     expect(toggle().getAttribute('aria-pressed')).toBe('false')
     expect(toggle().textContent).toContain('开启系统级快捷键')
@@ -923,6 +979,7 @@ describe('LoomApp quick ask wiring', () => {
     await act(async () => { root.render(<LoomApp environment={{ client, desktop: { quickAskShortcut: bridge } } as unknown as BusinessEnvironment}/>) })
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
     await act(async () => { document.querySelector<HTMLButtonElement>('[data-testid="quick-ask-trigger"]')!.click() })
+    await openQuickSettings()
     await act(async () => { document.querySelector<HTMLButtonElement>('[data-testid="quick-ask-system-shortcut"]')!.click() })
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
     const toggle = document.querySelector<HTMLButtonElement>('[data-testid="quick-ask-system-shortcut"]')!
@@ -930,6 +987,9 @@ describe('LoomApp quick ask wiring', () => {
     expect(toggle.parentElement?.textContent).toContain('该快捷键已被占用')
     expect(document.querySelectorAll('[role="alertdialog"], [role="dialog"][data-slot="dialog"]').length).toBe(1)
 
+    await press(document, 'Escape')
+    expect(dialog()).not.toBeNull()
+    expect(dialog()?.querySelector('.ln-qa-settings')).toBeNull()
     await press(document, 'Escape')
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
     expect(dialog()).toBeNull()
@@ -940,6 +1000,7 @@ describe('LoomApp quick ask wiring', () => {
     expect(dialog()).not.toBeNull()
 
     // The UI request surfaces the refusal once, within the real dialog only.
+    await openQuickSettings()
     await act(async () => { document.querySelector<HTMLButtonElement>('[data-testid="quick-ask-system-shortcut"]')!.click() })
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
     expect(bridge.setEnabled).toHaveBeenCalledTimes(2)
@@ -973,6 +1034,7 @@ describe('LoomApp quick ask wiring', () => {
     expect(shortcutSet).not.toHaveBeenCalled()
     expect(floatSet).not.toHaveBeenCalled()
     await act(async () => { document.querySelector<HTMLButtonElement>('[data-testid="quick-ask-trigger"]')!.click() })
+    await openQuickSettings()
     const floatToggle = () => document.querySelector<HTMLButtonElement>('[data-testid="quick-ask-float-entry"]')!
     expect(floatToggle().getAttribute('aria-pressed')).toBe('false')
     expect(floatToggle().textContent).toContain('开启悬浮入口')
@@ -994,6 +1056,7 @@ describe('LoomApp quick ask wiring', () => {
     expect(listeners.size).toBe(1)
 
     // Both opt-ins on still share one listener and one dialog; disabling the float keeps the system wake.
+    await openQuickSettings()
     await act(async () => { document.querySelector<HTMLButtonElement>('[data-testid="quick-ask-system-shortcut"]')!.click() })
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
     expect(shortcutSet).toHaveBeenCalledExactlyOnceWith(true)
@@ -1008,6 +1071,7 @@ describe('LoomApp quick ask wiring', () => {
     expect(document.querySelectorAll('[data-testid="quick-ask-dialog"]')).toHaveLength(1)
 
     // Re-enable the float, then switch connections: both owned opt-ins are released, never left on for the next client.
+    await openQuickSettings()
     await act(async () => { document.querySelector<HTMLButtonElement>('[data-testid="quick-ask-float-entry"]')!.click() })
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
     expect(floatSet).toHaveBeenLastCalledWith(true)
@@ -1055,6 +1119,7 @@ describe('LoomApp quick ask wiring', () => {
     await act(async () => { finishRead({ supported: true, enabled: true }) })
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
     await act(async () => { document.querySelector<HTMLButtonElement>('[data-testid="quick-ask-trigger"]')!.click() })
+    await openQuickSettings()
     const toggle = document.querySelector<HTMLButtonElement>('[data-testid="quick-ask-float-entry"]')!
     expect(toggle.getAttribute('aria-pressed')).toBe('false')
     await act(async () => { document.querySelector<HTMLButtonElement>('[data-testid="quick-ask-close"]')!.click() })
@@ -1090,6 +1155,7 @@ describe('LoomApp quick ask wiring', () => {
     })
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
     await act(async () => { document.querySelector<HTMLButtonElement>('[data-testid="quick-ask-trigger"]')!.click() })
+    await openQuickSettings()
     await act(async () => { document.querySelector<HTMLButtonElement>('[data-testid="quick-ask-float-entry"]')!.click() })
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
     const toggle = document.querySelector<HTMLButtonElement>('[data-testid="quick-ask-float-entry"]')!

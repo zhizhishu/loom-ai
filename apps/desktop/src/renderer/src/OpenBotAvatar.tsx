@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useId, useRef, useSyncExternalStore } from 'react'
+import { ORGANIC_AVATAR_PATHS, type OrganicAvatar } from './open-bot-avatar-catalog'
 import { mountAvatar, type AvatarOptions, type MountedAvatar } from 'open-bot-avatar/dom'
 import type { AvatarDefinition, AvatarMotion } from 'open-bot-avatar'
 
@@ -139,10 +140,49 @@ export function createOpenBotAvatarHandle(): OpenBotAvatarHandle {
 
 export interface OpenBotAvatarProps extends OpenBotAvatarOptions {
   className?: string
+  /** Display-only default. Persisted catalog choices still use their exact engine definition. */
+  organic?: OrganicAvatar
 }
 
-/** Thin React binding of the upstream engine, shared by every bot avatar. */
-export function OpenBotAvatar({
+export function OpenBotAvatar(props: OpenBotAvatarProps): React.JSX.Element {
+  return props.organic ? <OrganicFace {...props} face={props.organic}/> : <CatalogFace {...props}/>
+}
+
+function OrganicFace({ face, className, label, still, reducedMotion }: OpenBotAvatarProps & { face: OrganicAvatar }) {
+  const animate = useAvatarMotionEnabled() && !reducedMotion && !still
+  const uid = `loom-face-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`
+  const { color, shape, blinkDelay } = face
+  const path = ORGANIC_AVATAR_PATHS[shape]
+  return <span className={className ? `open-bot-avatar ${className}` : 'open-bot-avatar'} data-organic-shape={shape}>
+    <svg viewBox="0 0 100 100" width="100%" height="100%" role={label ? 'img' : undefined}
+      aria-label={label || undefined} aria-hidden={!label || undefined} focusable="false">
+      <defs>
+        <radialGradient id={uid} cx="38%" cy="30%" r="72%">
+          <stop offset="0%" stopColor={`color-mix(in srgb, ${color} 94%, #fffbf5)`}/>
+          <stop offset="56%" stopColor={color}/>
+          <stop offset="100%" stopColor={`color-mix(in srgb, ${color} 90%, #1d1815)`}/>
+        </radialGradient>
+        <radialGradient id={`${uid}-gloss`} cx="36%" cy="28%" r="58%">
+          <stop stopColor="#fffdf9" stopOpacity="0.05"/><stop offset="100%" stopColor="#fffdf9" stopOpacity="0"/>
+        </radialGradient>
+      </defs>
+      <path d={path} fill={`url(#${uid})`}/>
+      <path d={path} fill={`url(#${uid}-gloss)`} stroke="#000" strokeOpacity="0.06" strokeWidth="1.2" strokeLinejoin="round"/>
+      {shape === 'loom' && <path d="M21 27Q39 12 54 21T78 21" fill="none" stroke="#c6c9ff" strokeOpacity=".78" strokeWidth="4" strokeLinecap="round"/>}
+      <g transform={shape === 'loom' ? 'translate(50 55)' : 'translate(50 51)'} fill="white">
+        <g>
+          {animate && <animateTransform attributeName="transform" type="scale" values="1 1;1 1;1 .12;1 1;1 1"
+            keyTimes="0;.9;.918;.94;1" begin={`${blinkDelay}s`} dur="5.4s" repeatCount="indefinite"/>}
+          <rect x="-16" y="-11" width="10" height="22" rx="5"/>
+          <rect x="6" y="-11" width="10" height="22" rx="5"/>
+        </g>
+      </g>
+    </svg>
+  </span>
+}
+
+/** Upstream engine remains mounted only for an explicit catalog choice. */
+function CatalogFace({
   definition,
   color,
   motion = 'idle',

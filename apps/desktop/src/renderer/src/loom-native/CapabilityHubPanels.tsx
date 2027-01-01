@@ -8,7 +8,11 @@ import { deleteHubRow, listHubRows, readHubDraft, saveHubDraft, type HubDraft, t
 import { Icon } from './icons'
 
 export type CapabilityHubKind = 'skill' | 'rule' | 'hook'
-type HubProps = { kind: CapabilityHubKind; client: ThreadClient; theme: 'day' | 'night'; onChanged: () => void }
+type HubProps = {
+  kind: CapabilityHubKind; client: ThreadClient; theme: 'day' | 'night'; onChanged: () => void
+  /** 设置工具栏发起的一次新建请求；独立面板未传此属性时保留自带入口。 */
+  createRequest?: { handled(): void } | null
+}
 type Editor = { row?: HubRow; draft: HubDraft }
 
 const LABELS = {
@@ -33,16 +37,11 @@ export function CapabilityDraftFields({ kind, draft, onChange, busy }: {
   </fieldset>
 }
 
-export function CapabilityHubPanel(props: {
-  kind: CapabilityHubKind
-  client: ThreadClient
-  theme: 'day' | 'night'
-  onChanged: () => void
-}): JSX.Element {
+export function CapabilityHubPanel(props: HubProps): JSX.Element {
   return <HubContent key={props.kind} {...props}/>
 }
 
-function HubContent({ kind, client, theme, onChanged }: HubProps) {
+function HubContent({ kind, client, theme, onChanged, createRequest }: HubProps) {
   const t = useUiText()
   const [rows, setRows] = useState<HubRow[]>([])
   const [loading, setLoading] = useState(true)
@@ -70,6 +69,15 @@ function HubContent({ kind, client, theme, onChanged }: HubProps) {
     void load()
     return () => { generation.current++; scope.current++ }
   }, [load])
+  const startCreate = useCallback(() => {
+    if (lock.current) return
+    setError(''); setEditor({ draft: { name: '', description: '', body: '' } })
+  }, [])
+  useEffect(() => {
+    if (!createRequest) return
+    startCreate()
+    createRequest.handled()
+  }, [createRequest, startCreate])
   const run = async (action: (current: () => boolean) => Promise<void>) => {
     if (lock.current) return
     const token = scope.current
@@ -83,10 +91,10 @@ function HubContent({ kind, client, theme, onChanged }: HubProps) {
   const needle = query.trim().toLocaleLowerCase()
   const visible = rows.filter(row => (row.name + ' ' + row.description).toLocaleLowerCase().includes(needle))
   return <section className="ln-cap-block" aria-label={t(label.title)}>
-    <div className="ln-panel-title"><h3>{t(label.title)}</h3>
-      <button className="ln-action is-primary" type="button" disabled={busy} onClick={() => {
-        setError(''); setEditor({ draft: { name: '', description: '', body: '' } })
-      }}><Icon name="plus" size={14}/>{t(label.create)}</button></div>
+    {createRequest === undefined && <div className="ln-panel-title"><h3>{t(label.title)}</h3>
+      <button className="ln-action is-primary" type="button" disabled={busy} onClick={startCreate}>
+        <Icon name="plus" size={14}/>{t(label.create)}
+      </button></div>}
     <div className="ln-picker-filter"><label className="ln-cap-search"><Icon name="search" size={14}/>
       <input type="search" aria-label={t('搜索名称或说明')} placeholder={t('搜索名称或说明')} value={query} onChange={e => setQuery(e.target.value)}/></label>
       <button type="button" className="ln-action" disabled={loading || busy} onClick={() => void load()}>{t('刷新')}</button></div>
@@ -103,13 +111,13 @@ function HubContent({ kind, client, theme, onChanged }: HubProps) {
           <button className="ln-action" type="button" disabled={busy} onClick={() => void run(async current => {
             const draft = await readHubDraft(client, row); if (current()) setEditor({ row, draft })
           })}>{t('编辑')}</button>
-          <button className="ln-action" type="button" disabled={busy} onClick={() => { setError(''); setRemove(row) }}>{t('删除')}</button>
+          <button className="ln-action is-danger" type="button" disabled={busy} onClick={() => { setError(''); setRemove(row) }}>{t('删除')}</button>
         </div>}
       </article>)}
       {!visible.length && !error && <p className="ln-picker-empty">{needle ? t('没有匹配的能力') : t(label.empty)}</p>}
     </div>}
     <SurfaceDialog open={!!editor} title={t(editor?.row ? '编辑' : label.create)} theme={theme}
-      onClose={() => { if (!busy) { setEditor(null); setError('') } }} className="ln-room-dialog">
+      onClose={() => { if (!busy) { setEditor(null); setError('') } }} className="ln-room-dialog ln-settings-dialog">
       {editor && <form className="ln-room-content" onSubmit={e => { e.preventDefault(); void run(async current => {
         await saveHubDraft(client, kind, editor.draft, editor.row); if (current()) await finish()
       }) }}>

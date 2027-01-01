@@ -332,7 +332,7 @@ export function DiagnosticsCenter({
           title: action.kind === 'cleanup_legacy_skill' ?uiAttribute("已清理旧技能入口") : action.kind === 'repair_mcp' ?uiAttribute("MCP 权限已修复") :uiAttribute("AI 引擎检测完成"),
           detail: action.kind === 'cleanup_legacy_skill' && cleanupResult
             ? legacyCleanupMessage(cleanupResult)
-            :uiAttribute("这一项已恢复正常")
+            : ''
         })
       } else if (rechecked?.status === 'unknown') {
         setNotice({
@@ -521,7 +521,6 @@ function DiagnosticsResults({
           <button key={value} className={filter === value ? 'is-selected' : ''} type="button" aria-pressed={filter === value} onClick={() => onFilter(value)}>{uiAttribute(label)}</button>
         ))}
       </div>
-      <small className="ln-settings-value"><UiText zh={"更新于 "} />{formatTimestamp(report.checkedAt)}</small>
     </div>
     {GROUP_ORDER.map((group) => {
       const checks = visible.filter((check) => check.group === group)
@@ -670,7 +669,7 @@ export function diagnosticIssueCopy(check: DiagnosticCheck): { title: string; re
 export function diagnosticCheckDetail(check: DiagnosticCheck): string {
   if (check.subjectKind === 'legacy_runtime_environment') return check.status === 'ok'
     ? uiAttribute('已保留 {0} 个旧变量，随时可以查看', String(factValue(check, 'variableCount') ?? '0'))
-    : uiAttribute('已停用 {0} 个旧变量，请把还要用的复制到对应助手的配置中并保存', String(factValue(check, 'variableCount') ?? '0'))
+    : uiAttribute('已停用 {0} 个旧变量。仍需使用时，请复制到助手配置。', String(factValue(check, 'variableCount') ?? '0'))
   if (check.id === 'core' && check.status !== 'ok') return uiAttribute(STATUS_META[check.status].label)
   if (check.id === 'core') return uiAttribute("服务 {0} 运行正常", String(factValue(check, 'version') ?? '')).replace('  ', ' ')
   if (check.code === 'data_directory_low_space') return uiAttribute("可用空间不足 10%，请清理磁盘")

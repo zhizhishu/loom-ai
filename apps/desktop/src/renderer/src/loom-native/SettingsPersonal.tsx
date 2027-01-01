@@ -139,7 +139,7 @@ export function AccountTabs({ personal, port, onSwitch }: {
  * 或离开设置页时，未保存草稿与在飞的保存一样要先问过用户。读取失败只说读失败，不拿默认显示名
  * 冒充已保存的值。
  */
-export function AccountSection({ theme, onLogout, onRefreshWorkspace, onAccountDraftChange }: SettingsPersonalProps) {
+export function AccountSection({ environment, theme, onLogout, onRefreshWorkspace, onAccountDraftChange }: SettingsPersonalProps) {
   const CurrentUserProfileEditorLazy = useCurrentUserProfileEditorPanel()
   const t = useUiText()
   const { profile, ready, error, reload } = useCurrentUserProfile()
@@ -169,7 +169,7 @@ export function AccountSection({ theme, onLogout, onRefreshWorkspace, onAccountD
   const fallbackName = currentUserDisplayName(profile)
   const nameState = error ?? (ready ? (savedName || t('默认显示「{0}」', fallbackName)) : t('正在读取…'))
   return <>
-    <SettingsSection id="settings-profile" title={t('个人资料')} description={t('个人资料只在本机显示，不会发给 AI')}>
+    <SettingsSection id="settings-profile" title={environment.account ? undefined : t('个人资料')} description={t('仅在本机显示，不会发给 AI。')}>
       <SettingRow title={t('显示名')} description={nameState}>
         {error
           ? <button type="button" className="ln-action" onClick={reload}>{t('重试')}</button>
@@ -181,15 +181,15 @@ export function AccountSection({ theme, onLogout, onRefreshWorkspace, onAccountD
       {/* 嵌在「账户」分区里：页头 h1 由设置页画，编辑器不再重复画整页标题。 */}
       <CurrentUserProfileEditorLazy embedded onStateChange={reportDraft}/>
     </LazyPanel>}
-    <SettingsSection id="settings-connection" title={t('当前连接')}>
-      <SettingRow icon="globe" title={t('当前工作空间')} description={t('本机任务、文件、AI 引擎和助手设置来自当前连接的 LOOM。刷新不会改动数据。')}>
+    <SettingsSection id="settings-connection">
+      <SettingRow icon="globe" title={t('当前工作空间')} description={t('刷新不会改动数据。')}>
         {onRefreshWorkspace
           ? <button type="button" className="ln-action" onClick={() => onRefreshWorkspace()}>{t('刷新工作空间')}</button>
           : <span className="ln-settings-value">{t('当前连接不支持刷新')}</span>}
       </SettingRow>
     </SettingsSection>
-    {onLogout && <SettingsSection id="settings-signout" title={t('退出')}>
-      <SettingRow title={t('退出当前连接')} description={t('退出后会回到登录页，电脑上的文件和 AI 引擎设置都会保留')}>
+    {onLogout && <SettingsSection id="settings-signout">
+      <SettingRow title={t('退出')} description={t('退出后保留本机文件和引擎设置。')}>
         <button type="button" className="ln-action is-danger" onClick={onLogout}>{t('退出当前连接')}</button>
       </SettingRow>
     </SettingsSection>}
@@ -354,7 +354,7 @@ function ownerPermissionChoices(t: Translate, row: OwnerPermissionRow, confirmed
 function OwnerPermissionsSection({ theme, permissions }: { theme: 'day' | 'night'; permissions: OwnerPermissionStore }) {
   const t = useUiText()
   const readable = permissions.status === 'ready'
-  return <SettingsSection id="settings-owner-permissions" title={t('管理员')} description={t('这些权限由本机管理员决定，助手设定和外部内容都不能更改')}>
+  return <SettingsSection id="settings-owner-permissions" title={t('管理员')} description={t('仅本机管理员可更改这些权限。')}>
     {OWNER_PERMISSION_ROWS.map(row => {
       const confirmed = permissions.confirmed[row.key]
       const busy = permissions.pendingKey === row.key

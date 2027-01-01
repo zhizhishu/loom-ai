@@ -9,7 +9,7 @@ import { Icon } from './icons'
 import { useSortableList } from './useSortableList'
 import { FullPermissionToggle } from './FullPermissionToggle'
 import type { ComputerAgentPort } from './host-services'
-import { defaultModel, isExplicitModel, modelChoices, modelDisplayName, modelShortName, modelSourceLabel } from './composer-model-label'
+import { defaultModel, isExplicitModel, modelChoices, modelDisplayName, modelRouteSource, modelShortName, modelSourceLabel } from './composer-model-label'
 
 export type ComposerModelCatalog = { status: 'loading' | 'error' | 'ready'; models: readonly ModelDescriptor[]; error?: string }
 export type RuntimeSaved = (agentId: string, runtime: MemberRuntimeConfiguration, version: number) => Promise<void>
@@ -109,12 +109,14 @@ function ModelPicker({ client, agent: profile, permissions, catalog, theme = 'da
     const selected = explicit && models.find(row => row.id === explicit.modelId && (runtime?.adapterKind === 'deepseek-harness'
       ? (sourceOf(row) ?? 'native') === (explicit.dshSource ?? 'native') : !explicit.dshSource || sourceOf(row) === explicit.dshSource))
     const effectiveModel = explicit ? selected : defaultModel(catalog.models, models)
-    const label = effectiveModel
-      ? [modelDisplayName(effectiveModel, runtime?.adapterKind), modelSourceLabel(effectiveModel, models, runtime?.adapterKind)].filter(Boolean).join(' · ')
-      : explicit ? [modelShortName(explicit, runtime?.adapterKind) ?? t('当前不可用'), explicit.dshSource].filter(Boolean).join(' · ') : t('引擎默认')
-    return { explicit, selected, effectiveModel, label }
+    const shortLabel = effectiveModel ? modelDisplayName(effectiveModel, runtime?.adapterKind)
+      : explicit ? modelShortName(explicit, runtime?.adapterKind) ?? t('当前不可用') : t('引擎默认')
+    const source = effectiveModel
+      ? modelSourceLabel(effectiveModel, models, runtime?.adapterKind) || (surface === 'composer' ? modelRouteSource(effectiveModel, runtime?.adapterKind) : '')
+      : explicit?.dshSource
+    return { explicit, selected, effectiveModel, shortLabel, label: [shortLabel, source].filter(Boolean).join(' · ') }
   }
-  const { explicit, selected, effectiveModel, label } = modelInfo(selection)
+  const { explicit, selected, effectiveModel, shortLabel, label } = modelInfo(selection)
   const target = t('模型') + ' · ' + label + (!explicit && effectiveModel ? ' · ' + t('跟随引擎默认') : '')
   const [menu, setMenu] = useState<'model' | 'access' | 'thinking' | null>(null)
   const [filter, setFilter] = useState('')
@@ -279,7 +281,7 @@ function ModelPicker({ client, agent: profile, permissions, catalog, theme = 'da
         if (access && (event.pointerType === 'touch' || event.pointerType === 'pen')) event.preventDefault()
       }}
       onClick={event => { if (event.button === 0 && !event.ctrlKey) setMenu(current => current ?? 'model') }}>
-      <span className="ln-composer-picker-label">{label}</span><Icon name="sparkle" size={16}/>
+      <span className="ln-composer-picker-label">{surface === 'composer' ? shortLabel : label}</span><Icon name={surface === 'composer' ? 'down' : 'sparkle'} size={14}/>
     </button></Menu.Trigger><Menu.Portal><div className="ln-portal" data-theme={theme}>
     <Menu.Content className="ln-choice-menu" side="top" align="start" sideOffset={6} collisionPadding={8} aria-labelledby={undefined}
       aria-label={menu === 'access' ? t('助手操作模式') : t('模型')} style={{ maxWidth: 'calc(100vw - 16px)', maxHeight: 'var(--radix-dropdown-menu-content-available-height)', overflowY: 'auto' }}

@@ -10,9 +10,10 @@ import { uiAttribute, useUiText } from '../interface-language'
 import { prefersReducedMotion } from '../reduced-motion'
 import type { AgentProfile } from './types'
 import { ConfirmDialog, FormMessage } from './Controls'
-import { SettingsSidebar, usePhoneSettingsNav } from './SettingsSidebar'
+import { SETTINGS_NAV_PANEL_ID, SettingsSidebar, usePhoneSettingsNav, useSettingsScrollHint } from './SettingsSidebar'
+import { Icon } from './icons'
 import { settingsSearchAnchor } from './settings-sidebar-search'
-import { availableSettingsSection, DEFAULT_SETTINGS_SECTION, settingsSectionDef, settingsStorage, visibleSettingsSections, writeStoredSettingsSection, type SettingsSectionId } from './settings-sections'
+import { availableSettingsSection, DEFAULT_SETTINGS_SECTION, resolveSettingsSection, settingsSectionDef, settingsStorage, visibleSettingsSections, writeStoredSettingsSection, type SettingsSectionId } from './settings-sections'
 import {
   AboutSection, AccountSection, AccountTabs, DiagnosticsSection, MemorySection, PreferencesSection,
   type AccountDraftState, type SettingsPersonalProps
@@ -118,7 +119,7 @@ function revealSettingsAnchor(root: HTMLElement, selector: string) {
  * 导航里画哪些分区由部署决定：桌面端 9 个，注入了管理端口的 Web 所有者 10 个（多一个「用户与权限」）。
  */
 export function SettingsPage({
-  section, onSection, environment, agents, modelAgent, onRuntimeSaved, theme, onTheme, threadId,
+  section: requestedSection, onSection, environment, agents, modelAgent, onRuntimeSaved, theme, onTheme, threadId,
   onLogout, onRefreshWorkspace, onManageAssistants, onStartWorkspace, onChanged, onLeaveGuard
 }: SettingsPageProps) {
   const t = useUiText()
@@ -126,6 +127,14 @@ export function SettingsPage({
   // 手机分区面板默认收起；桌面档的 CSS 不看这个值。
   const [navOpen, setNavOpen] = useState(false)
   const phone = usePhoneSettingsNav()
+  const toggleRef = useRef<HTMLButtonElement>(null)
+  const wasOpen = useRef(false)
+  const bodyScroll = useSettingsScrollHint()
+  // 收起后先归还焦点；若从搜索结果进入，再由定位逻辑聚焦命中控件。
+  useEffect(() => {
+    if (wasOpen.current && !navOpen) toggleRef.current?.focus()
+    wasOpen.current = navOpen
+  }, [navOpen])
   const [jump, setJump] = useState<{ section: SettingsSectionId; selector: string } | null>(null)
   const pane = useRef<HTMLElement>(null)
   // 个人资料和发信设置分属互斥的分区。当前编辑器只上报离开所需的两个标记，不上交草稿。
@@ -140,6 +149,8 @@ export function SettingsPage({
   // 只有 Web 端口明确标识当前所有者时，才显示管理分区。
   const adminPort = ownerAdminPort(environment.admin)
   const sections = useMemo(() => visibleSettingsSections({ admin: adminPort !== undefined }), [adminPort])
+  // 与地址栏、上次打开的分区共用别名表，插件页仍以 connections 通知宿主。
+  const section = resolveSettingsSection(requestedSection)
   // 桌面端或成员拿着 `?section=users` 深链接进来：正文与导航都落回默认分区。
   const active = availableSettingsSection(section, { admin: adminPort !== undefined })
   // 端口重建或同一端口更换登录者，都要销毁旧管理台、回执和待确认的离开动作。
@@ -216,6 +227,7 @@ export function SettingsPage({
     personal,
     machine,
     connectionRuntime,
+    pluginJump: jump?.section === 'connections' ? jump : null,
     reportDirty: setDirty,
     adminKey, reportMailDraft: reportDraft, switchTab: requestLeave,
     manageAssistants: onManageAssistants,
@@ -241,14 +253,23 @@ export function SettingsPage({
   }
   return <div className="ln-settings">
     <SettingsSidebar sections={sections} current={active} query={query} onQuery={value => { setJump(null); setQuery(value) }} onSelect={go} open={navOpen} onOpenChange={setNavOpen}/>
-    <main key={active} className="ln-settings-body" ref={pane} inert={phone && navOpen} aria-label={t('设置：{0}', t(definition.title))}>
-      <div className={active === 'users' ? 'ln-settings-content ln-cloud-accounts' : 'ln-settings-content'}>
-        {!phone && <h1 className="ln-settings-title">{t(definition.title)}</h1>}
-        <SectionErrorBoundary key={`${active}:${retryEpoch}`} title={definition.title} onRetry={() => setRetryEpoch(value => value + 1)}>
-          {body}
-        </SectionErrorBoundary>
-      </div>
-    </main>
+    <div className="ln-settings-pane" inert={phone && navOpen}>
+      <header className={phone ? 'ln-settings-current' : 'ln-settings-header'}>
+        <h1 className="ln-settings-title">{t(definition.title)}</h1>
+        <button type="button" ref={toggleRef} className="ln-settings-toggle" aria-expanded={navOpen}
+          aria-controls={SETTINGS_NAV_PANEL_ID} aria-label={navOpen ? t('收起设置分区') : t('展开设置分区')}
+          onClick={() => setNavOpen(!navOpen)}>
+          <Icon name="down" size={16}/>
+        </button>
+      </header>
+      <main key={active} className="ln-settings-body" ref={pane} onScroll={bodyScroll} aria-label={t('设置：{0}', t(definition.title))}>
+        <div className={active === 'users' ? 'ln-settings-content ln-cloud-accounts' : 'ln-settings-content'}>
+          <SectionErrorBoundary key={`${active}:${retryEpoch}`} title={definition.title} onRetry={() => setRetryEpoch(value => value + 1)}>
+            {body}
+          </SectionErrorBoundary>
+        </div>
+      </main>
+    </div>
     <ConfirmDialog open={pendingLeave !== null} title={leaveTitle} theme={theme} danger
       description={mailRequest ? t('离开不会取消已提交的请求，操作结果将不再显示。')
         : busyOnly ? t('个人资料里还有操作在进行中；离开后这次操作的结果不会再显示。') : t('还有未保存的修改。')}
@@ -263,6 +284,7 @@ type SectionSlot = {
   machine: SettingsMachineProps
   /** 「运行端 › 查看能力」选中的引擎，作为「连接」分区的初始筛选。 */
   connectionRuntime: ProductRuntimeKind | null
+  pluginJump: { selector: string } | null
   reportDirty(dirty: boolean): void
   adminKey: string | null
   reportMailDraft(state: AccountDraftState): void
@@ -290,7 +312,8 @@ function sectionBody(section: SettingsSectionId, slot: SectionSlot): ReactNode {
     case 'about': return <AboutSection {...slot.personal}/>
     case 'workspace': return <WorkspaceDirectorySection environment={slot.machine.environment} theme={slot.machine.theme} onStart={slot.startWorkspace}/>
     case 'runtime': return <RuntimeSection {...slot.machine} onConnections={slot.openRuntimeConnections} onManageAssistants={slot.manageAssistants}/>
-    case 'connections': return <ConnectionsSection {...slot.machine} initialRuntime={slot.connectionRuntime} onDirtyChange={slot.reportDirty}/>
+    case 'connections': return <ConnectionsSection {...slot.machine} initialRuntime={slot.connectionRuntime} searchJump={slot.pluginJump}
+      onManageAssistants={slot.manageAssistants} onDirtyChange={slot.reportDirty}/>
     case 'devices': return <DeviceSection {...slot.machine}/>
   }
 }

@@ -6,7 +6,7 @@ import { Icon, type IconName } from './icons'
 /**
  * 分区：一个可选的组标题 + 若干行。
  *
- * 分区块没有底色、描边和圆角，行与行之间只有发丝线，整页读起来是一列设置而不是一叠卡片。
+ * 同组行共享一个外框，行与行之间只有发丝线。省略重复的组标题时，搜索仍可定位整组。
  * `id` 只在真的画了标题时挂到 `<section>` 的 `aria-labelledby` 上：页面 h1 已经是当前分区名，
  * 组标题从 h2 起算，所以行内不再有跳级标题。`action` 固定在标题行的右端，用来放“立即检查”
  * 这类整组动作，而不是每行各放一个。
@@ -26,8 +26,8 @@ export function SettingsSection({
   action?: ReactNode
   children: ReactNode
 }) {
-  return <section className={className ? `ln-settings-section ${className}` : 'ln-settings-section'} aria-labelledby={title ? id : undefined}>
-    {(title || action) && <header className="ln-settings-section-head">
+  return <section id={title ? undefined : id} className={className ? `ln-settings-section ${className}` : 'ln-settings-section'} aria-labelledby={title ? id : undefined}>
+    {(title || description || action) && <header className="ln-settings-section-head">
       {/* 没有标题也保留这一列：动作才会被 space-between 推到右端，而不是挤到左边。 */}
       <div className="ln-settings-section-copy">
         {title && <h2 id={id} className="ln-settings-section-title">{title}</h2>}

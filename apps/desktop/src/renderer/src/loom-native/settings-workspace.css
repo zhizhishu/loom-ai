@@ -1,8 +1,8 @@
 @layer components {
-/* Settings-only: compact engine rows and the six capability views. */
+/* Settings-only: compact engine rows and plugin navigation. */
 .ln-external-heading,.ln-discovery-actions{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0}
 .ln-external-heading{justify-content:space-between}
-.ln-external-row+.ln-external-row{border-top:1px solid var(--ln-soft-line)}
+.ln-external-row+.ln-external-row{border-top:1px solid var(--ln-soft-line,rgba(0,0,0,.08))}
 .ln-external-row{padding:4px 0}
 .ln-external-row .ln-runtime-mark{width:36px;height:36px;font-size:18px}
 .ln-external-state,.ln-discovery-actions>small{color:var(--ln-muted);font-size:12px}
@@ -11,9 +11,29 @@
 .ln-external-state:is(.is-connected,[data-online="true"]){color:var(--ln-success)}
 .ln-discovery-note{color:var(--ln-muted)}
 .ln-discovery-home label{display:grid;gap:6px}
-.ln-discovery-home input{min-width:0;width:100%;box-sizing:border-box}
-.ln-capability-tabs.ln-segment-tabs{width:100%;display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
-.ln-capability-tabs.ln-segment-tabs>button{min-width:0;white-space:normal;padding-inline:4px}
+.ln-discovery-home input{min-width:0;width:100%;box-sizing:border-box;padding:9px 12px;border:1px solid var(--ln-soft-line,rgba(0,0,0,.08));border-radius:11px;background:var(--ln-bg,#fff)}
+.ln-plugin-controls{display:grid;gap:14px;min-width:0;container-type:inline-size}
+.ln-plugin-toolbar,.ln-plugin-actions,.ln-plugin-filters{display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:wrap}
+.ln-plugin-toolbar{justify-content:space-between}
+.ln-plugin-actions{margin-inline-start:auto}
+.ln-capability-tabs.ln-segment-tabs{display:flex;padding:3px;gap:2px;border-radius:999px;background:var(--ln-soft-fill,#f4f4f5)}
+.ln-capability-tabs.ln-segment-tabs>button,.ln-plugin-filters button,.ln-settings .ln-plugin-actions .ln-action{
+  display:inline-flex;align-items:center;justify-content:center;gap:4px;min-height:32px;padding:6px 11px;
+  border-radius:999px;font-size:12px;font-weight:500;line-height:1.35;white-space:nowrap;
+}
+.ln-capability-tabs.ln-segment-tabs>button.is-selected{color:var(--ln-text,#141414);background:var(--ln-bg,#fff);box-shadow:0 1px 3px #0001}
+.ln-plugin-filters{gap:6px}
+.ln-plugin-filters button{border:1px solid var(--ln-soft-line,rgba(0,0,0,.08));color:var(--ln-muted,#68686c)}
+.ln-plugin-filters button:hover,.ln-plugin-filters button[aria-pressed=true],.ln-settings .ln-plugin-actions .ln-action[aria-pressed=true]{
+  background:var(--ln-soft-fill,#f4f4f5);color:var(--ln-text,#141414);border-color:currentColor;
+}
+@container (max-width:480px){
+  .ln-capability-tabs.ln-segment-tabs{width:100%;border-radius:20px}
+  .ln-capability-tabs.ln-segment-tabs>button{flex:1;min-width:0;padding-inline:5px;white-space:normal}
+  .ln-plugin-actions{margin-inline-start:0}
+  .ln-plugin-filters{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
+  .ln-plugin-filters button{flex:none}
+}
 /* One summary button per engine/device row: three columns (mark, copy, chevron); detail expands in place. */
 .ln-machine-summary{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:12px;width:100%;min-width:0;padding:6px 0;text-align:left;color:var(--ln-text);border-radius:var(--ln-radius-md);transition:background-color var(--dur-fast) var(--ease-out)}
 .ln-machine-summary:hover{background:var(--ln-state-hover)}
@@ -26,7 +46,7 @@
 .ln-machine-detail{min-width:0;overflow-wrap:anywhere;color:var(--ln-muted);font-size:12px;line-height:1.65;font-variant-numeric:tabular-nums}
 .ln-machine-detail>p{margin:4px 0;overflow-wrap:anywhere}
 @media(max-width:760px){
-  .ln-settings :is(.ln-capability-tabs,.ln-discovery-actions,.ln-native-next) button,.ln-settings .ln-settings-inset details.ln-native-source>summary{min-height:44px}
+  .ln-settings :is(.ln-capability-tabs,.ln-plugin-filters,.ln-plugin-actions,.ln-discovery-actions,.ln-native-next) button,.ln-settings .ln-settings-inset details.ln-native-source>summary{min-height:44px}
   .ln-machine-summary{padding:8px 0}
 }
 @media(prefers-reduced-motion:reduce){

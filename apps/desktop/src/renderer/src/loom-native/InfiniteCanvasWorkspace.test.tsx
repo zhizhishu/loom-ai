@@ -129,6 +129,15 @@ function buttonByLabel(label: string, container: ParentNode = document): HTMLBut
   return found
 }
 
+async function chooseMenu(trigger: HTMLButtonElement, prefix: string): Promise<void> {
+  await act(async () => { trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })) })
+  await flush()
+  const item = Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"],[role="menuitemradio"]'))
+    .find(element => element.textContent?.trim().startsWith(prefix))
+  if (!item) throw new Error(`missing menu item ${prefix}`)
+  await click(item)
+}
+
 async function typeInto(field: HTMLInputElement | HTMLTextAreaElement, value: string): Promise<void> {
   const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), 'value')?.set
   await act(async () => {
@@ -274,6 +283,16 @@ describe('infinite canvas model', () => {
 })
 
 describe('infinite canvas surface', () => {
+  it('returns to threads through both the callback and window event', async () => {
+    const onBackToThreads = vi.fn(), listener = vi.fn()
+    window.addEventListener('loom:open-threads', listener)
+    try {
+      await act(async () => { root.render(createElement(InfiniteCanvasWorkspace, { environment: environment(fakeClient()), theme: 'day', onBackToThreads })) })
+      await click(buttonByLabel('返回对话', host))
+      expect(onBackToThreads).toHaveBeenCalledTimes(1)
+      expect(listener).toHaveBeenCalledTimes(1)
+    } finally { window.removeEventListener('loom:open-threads', listener) }
+  })
   it('opens with a welcome note and the floating dock', async () => {
     await mount()
     expect(host.querySelectorAll('.ln-canvas-card.is-note')).toHaveLength(1)
@@ -313,7 +332,8 @@ describe('infinite canvas surface', () => {
     expect(await key(first, 'Enter')).toBe(true)
     const form = document.querySelector<HTMLFormElement>('.ln-canvas-form')!
     await typeInto(form.querySelector<HTMLInputElement>('input[name=width]')!, '345')
-    form.querySelector<HTMLSelectElement>('select')!.value = second.dataset.cardId!
+    expect(form.querySelector('select')).toBeNull()
+    await chooseMenu(buttonByLabel('添加连线到', form), '2 ·')
     await click(form.querySelector('button[type=submit]'))
     expect(first.style.width).toBe('345px')
     expect(host.querySelectorAll('.ln-canvas-arrow')).toHaveLength(1)
@@ -330,7 +350,7 @@ describe('infinite canvas surface', () => {
     await click(buttonByLabel('新建画板', host))
     expect(host.querySelectorAll('.ln-canvas-board-tab')).toHaveLength(2)
 
-    await click(buttonByText('重命名画板', host))
+    await chooseMenu(buttonByLabel('画板操作', host), '重命名画板')
     const nameField = document.querySelector<HTMLInputElement>('.ln-canvas-form input[aria-label="画板名称"]')
     expect(nameField).not.toBeNull()
     await typeInto(nameField!, '灵感板')
@@ -340,7 +360,7 @@ describe('infinite canvas surface', () => {
     await flush()
     expect(Array.from(host.querySelectorAll('.ln-canvas-board-tab')).some(tab => tab.textContent === '灵感板')).toBe(true)
 
-    await click(host.querySelectorAll<HTMLButtonElement>('.ln-canvas-board-actions button')[1])
+    await chooseMenu(buttonByLabel('画板操作', host), '删除画板')
     const confirm = document.querySelector('.ln-confirm-dialog')
     expect(confirm).not.toBeNull()
     await click(buttonByText('删除画板', confirm!))
@@ -359,6 +379,8 @@ describe('infinite canvas surface', () => {
 
     const baseUrl = document.querySelector<HTMLInputElement>('.ln-canvas-ai input[aria-label="服务地址"]')
     expect(baseUrl?.value).toBe('https://gateway.example/v1')
+    expect(buttonByLabel('尺寸').textContent).toContain('1024x1024')
+    expect(document.querySelector('.ln-canvas-ai select')).toBeNull()
     const key = document.querySelector<HTMLInputElement>('.ln-canvas-ai input[aria-label="API Key"]')
     await typeInto(key!, 'sk-test-key')
     const prompt = document.querySelector<HTMLTextAreaElement>('.ln-canvas-ai textarea[aria-label="画面描述"]')

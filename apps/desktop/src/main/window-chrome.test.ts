@@ -34,12 +34,12 @@ describe('window chrome', () => {
       frame: true,
       titleBarStyle: 'hidden',
       titleBarOverlay: {
-        color: '#f3f4f4',
-        symbolColor: '#171b20'
+        color: '#FCFCFC',
+        symbolColor: '#171b20',
+        height: 44
       }
     })
     expect(options).not.toHaveProperty('trafficLightPosition')
-    expect(options.titleBarOverlay).not.toHaveProperty('height')
   })
 
   const preferences: ThemePreference[] = ['system', 'day', 'night', 'horizon', 'classic-red', 'ember']
@@ -51,8 +51,9 @@ describe('window chrome', () => {
       const selector = theme === 'day' ? ':root'
         : theme === 'night' ? ':root[data-theme="night"]' : `:root[data-theme-id="${theme}"]`
       const expected = {
-        color: themeToken(selector, '--rail'),
-        symbolColor: themeToken(selector, '--ink')
+        color: theme === 'day' ? '#FCFCFC' : theme === 'night' ? '#141416' : themeToken(selector, '--rail'),
+        symbolColor: themeToken(selector, '--ink'),
+        height: 44
       }
       expect(windowsTitleBarOverlay(appearance)).toEqual(expected)
       expect(windowChromeOptions('win32', appearance).titleBarOverlay).toEqual(expected)

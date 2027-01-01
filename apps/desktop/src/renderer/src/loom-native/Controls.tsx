@@ -34,17 +34,30 @@ export function SurfaceDialog({ open, title, description, theme = 'day', onClose
   const t = useUiText()
   const page = presentation === 'page'
   const dismissLabel = closeLabel ?? (page ? t('返回') : t('关闭窗口'))
+  // Controlled dialogs have no Dialog.Trigger for Radix to return to.
+  const opener = useRef<HTMLElement | null>(null)
   const openFocus = (event: Event) => {
-    if (onOpenAutoFocus) return onOpenAutoFocus(event)
-    if (page) {
-      event.preventDefault()
-      const target = event.currentTarget as HTMLElement | null
-      target?.focus?.()
-    }
+    opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    onOpenAutoFocus?.(event)
+    if (event.defaultPrevented) return
+    event.preventDefault()
+    const surface = event.currentTarget
+    if (!(surface instanceof HTMLElement)) return
+    const initial = surface.querySelector<HTMLElement>('[data-dialog-initial-focus]:not(:disabled)')
+    initial?.focus({ preventScroll: true })
+    if (!surface.contains(document.activeElement)) surface.focus({ preventScroll: true })
+  }
+  const closeFocus = (event: Event) => {
+    onCloseAutoFocus?.(event)
+    const target = opener.current
+    opener.current = null
+    if (event.defaultPrevented || document.activeElement !== document.body || !target?.isConnected || target.closest('[inert]')) return
+    event.preventDefault()
+    target.focus({ preventScroll: true })
   }
   return <Dialog.Root open={open} onOpenChange={value => { if (!value) onClose() }}><Dialog.Portal>
     <div className="ln-portal" data-theme={theme}>{!page && <Dialog.Overlay className="ln-modal-backdrop" data-slot="dialog-backdrop"/>}
-      <Dialog.Content className={`ln-surface-dialog ${page ? 'ln-page-dialog' : ''} ${className}`} data-slot="dialog" onOpenAutoFocus={openFocus} onCloseAutoFocus={onCloseAutoFocus} {...(!description ? { 'aria-describedby': undefined } : {})}>
+      <Dialog.Content className={`ln-surface-dialog ${page ? 'ln-page-dialog' : ''} ${className}`} data-slot="dialog" tabIndex={-1} onOpenAutoFocus={openFocus} onCloseAutoFocus={closeFocus} {...(!description ? { 'aria-describedby': undefined } : {})}>
         <header className={`ln-surface-title ${page ? 'is-page' : ''}`}><div className={page ? 'ln-page-titlebar' : ''}>
           {page && <button type="button" className="ln-page-back" data-testid="surface-dialog-back" aria-label={dismissLabel} onClick={onClose}><Icon name="left" size={16}/><span>{dismissLabel}</span></button>}
           <div><Dialog.Title data-slot="dialog-title">{title}</Dialog.Title>{description && <Dialog.Description>{description}</Dialog.Description>}</div>

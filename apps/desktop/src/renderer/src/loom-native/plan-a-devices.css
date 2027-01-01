@@ -38,7 +38,7 @@
 .ln-device-caps p { flex-basis: 100%; min-width: 0; margin: 2px 0 0; font-size: 12px }
 .ln-device-caps p small { padding: 2px 0 0 }
 .ln-device-meta { margin-top: 10px; line-height: 1.65; font-variant-numeric: tabular-nums }
-.ln-device-rows .ln-device-card + .ln-device-card { border-top: 1px solid var(--ln-soft-line) }
+.ln-device-rows .ln-device-card + .ln-device-card { border-top: 1px solid var(--ln-soft-line, rgba(0,0,0,.08)) }
 .ln-device-rows .ln-device-card:not(:last-child) .ln-machine-detail { padding-bottom: 10px }
 .ln-device-empty { display: grid; justify-items: center; gap: 12px; padding-block: 28px }
 .ln-device-empty > svg { color: var(--ln-muted) }
@@ -63,7 +63,9 @@
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 8px;
   align-items: center;
-  background: var(--ln-soft-fill);
+  border: 1px solid var(--ln-soft-line, rgba(0,0,0,.08));
+  border-radius: 16px;
+  background: var(--ln-bg, #fff);
 }
 .ln-device-value code {
   color: var(--ln-text);
@@ -78,8 +80,10 @@
 .ln-device-value small { grid-column: 1 / -1; color: var(--ln-muted) }
 .ln-device-arrival + .ln-device-arrival { margin-top: 8px }
 .ln-device-steps .ln-form-actions { flex-wrap: wrap; margin: 0; padding: 0; border: none }
-[data-theme="night"] .ln-device-steps .ln-action.is-primary {
-  background: color-mix(in srgb, var(--ln-blue) 80%, var(--ln-bg)) !important;
+.ln-device-steps .ln-action { border-radius: 999px }
+.ln-device-steps .ln-action.is-primary {
+  background: var(--ln-primary, #141414);
+  color: var(--ln-primary-text, #ffffff);
 }
 @media (max-width: 600px) {
   .ln-device-tabs.ln-segment-tabs { width: 100% }
@@ -97,7 +101,7 @@
 .ln-account-tabs, .ln-account-tabs > [role="tabpanel"]:not([hidden]) {
   display: flex;
   flex-direction: column;
-  gap: 24px;
+  gap: 20px;
   min-width: 0;
   overflow-wrap: anywhere;
 }
@@ -121,10 +125,14 @@
 .ln-account-tabs > .ln-segment-tabs button:hover { color: var(--ln-text); background: var(--ln-state-hover) }
 .ln-account-tabs > .ln-segment-tabs button[aria-selected="true"] {
   color: var(--ln-text);
-  background: var(--ln-glass-raised);
-  box-shadow: var(--ln-shadow);
+  background: var(--ln-bg, #fff);
+  box-shadow: 0 1px 3px #0001;
   font-weight: 600;
 }
+/* The account tab already names this list. Keep the standalone view and individual share titles intact. */
+.ln-account-tabs .ln-my-shares > .ln-share-row-head { justify-content: flex-end }
+.ln-account-tabs .ln-my-shares > .ln-share-row-head > strong { display: none }
+.ln-account-tabs .ln-share-row { border-radius: 16px; background: var(--ln-bg, #fff) }
 .ln-password-form .ln-form-actions { border: none; margin: 0; padding: 0 }
 .ln-account-tabs .ln-unsaved-notice { justify-content: flex-end; border: none; border-radius: var(--ln-radius-lg) }
 .ln-login-fold {
@@ -168,7 +176,7 @@
   font-variant-numeric: tabular-nums;
   transition: background-color var(--dur-fast) var(--ease-out);
 }
-.ln-login-tools[data-selected="true"] { background: color-mix(in srgb, var(--ln-blue) 8%, transparent) }
+.ln-login-tools[data-selected="true"] { background: color-mix(in srgb, var(--ln-text, #141414) 8%, transparent) }
 .ln-login-tools button { white-space: nowrap; flex: none }
 .ln-login-tools .ln-text-action { margin-inline-start:auto }
 .ln-login-tools button:disabled { color: var(--ln-muted); opacity: .65 }
@@ -188,7 +196,7 @@
 .ln-paired-device-copy { min-width:0; overflow-wrap:anywhere; font-size:13px }
 .ln-paired-device-copy p, .ln-paired-device-copy small { color:var(--ln-muted); font-size:12px }
 .ln-paired-device[data-device-state="revoked"] { opacity:.72 }
-.ln-settings-row:has(.ln-login-check :checked) { background:color-mix(in srgb,var(--ln-blue) 5%,transparent) }
+.ln-settings-row:has(.ln-login-check :checked) { background:color-mix(in srgb,var(--ln-text,#141414) 5%,transparent) }
 @media (max-width:700px) {
   .ln-account-tabs > .ln-segment-tabs button, .ln-login-tools button, .ln-login-dialog .ln-action { min-height:44px }
   .ln-password-form input { font-size:16px }

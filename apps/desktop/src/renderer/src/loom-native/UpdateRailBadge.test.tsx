@@ -1,6 +1,7 @@
-import { createElement } from 'react'
+// @vitest-environment happy-dom
+import { act, createElement } from 'react'
+import { createRoot } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { readFileSync } from 'node:fs'
 import { describe, expect, it, vi } from 'vitest'
 import type { AppUpdateSnapshot, AppUpdatesApi } from '@contracts'
 import type { BusinessEnvironment } from '../business-environment'
@@ -56,9 +57,24 @@ describe('sidebar update badge', () => {
     expect(updateApiForShell({} as unknown as BusinessEnvironment)).toBeNull()
   })
 
-  it('is subscribed by the persistent LoomApp shell and only navigates to Settings › About', () => {
-    const source = readFileSync(new URL('./LoomApp.tsx', import.meta.url), 'utf8')
-    expect(source).toContain('const shellUpdates = useAppUpdates(updateApiForShell(environment))')
-    expect(source).toContain("<UpdateRailBadge snapshot={shellUpdates.snapshot} onOpen={() => leaveSettings(() => openSettings('about'))}/>")
+  it('keeps the compact status dot keyboard-focusable and navigates only on activation', async () => {
+    const host = document.body.appendChild(document.createElement('div'))
+    const root = createRoot(host)
+    const onOpen = vi.fn()
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+    try {
+      await act(async () => root.render(<UpdateRailBadge snapshot={snapshot()} onOpen={onOpen}/>))
+      const button = host.querySelector<HTMLButtonElement>('button[data-testid="sidebar-update-badge"]')!
+      button.focus()
+      expect(document.activeElement).toBe(button)
+      expect(button.getAttribute('aria-label')).toContain('打开关于与更新')
+      expect(onOpen).not.toHaveBeenCalled()
+      await act(async () => button.click())
+      expect(onOpen).toHaveBeenCalledTimes(1)
+    } finally {
+      await act(async () => root.unmount())
+      host.remove()
+      vi.unstubAllGlobals()
+    }
   })
 })

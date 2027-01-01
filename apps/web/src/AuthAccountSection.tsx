@@ -215,7 +215,7 @@ export function AuthAccountSection({ port, notice, view = 'all', theme }: AuthAc
     : <SettingsLoading label={t('正在加载账号信息…')} rows={3}/>
 
   return <>
-    {view !== 'devices' && <SettingsSection id="settings-auth-account" title={t('我的账号')} description={t('在这里管理登录方式，头像和显示名可在「个人资料」中修改')}>
+    {view !== 'devices' && <SettingsSection id="settings-auth-account" title={t('我的账号')} description={t('头像和显示名可在「个人资料」中修改')}>
       {!snapshot ? readStatus : <>
             <SettingRow title={t('登录账号')} description={snapshot.user.account}>
               <span className="ln-settings-value">{snapshot.user.role === 'owner' ? t('管理员') : t('成员')} · {snapshot.user.status === 'active' ? t('正常') : t('已停用')}</span>
@@ -281,7 +281,7 @@ export function AuthAccountSection({ port, notice, view = 'all', theme }: AuthAc
             <SettingRow title={t('谁能查看我的数据')} description={notice ?? t(DATA_NOTICE)}/>
             {snapshot.user.role === 'member' && <SettingRow title={t('导出我的数据')}
               description={port.prepareMyExport
-                ? t('和管理员导出的范围相同，包含 9 张数据表和文件清单。超过 4 MiB 的文件只列在清单里，不能用它做完整备份。')
+                ? t('导出空间数据与文件清单，不含密码或登录凭据')
                 : t('暂不支持导出数据')}>
               <button type="button" className="ln-action" disabled={!port.prepareMyExport || writing !== null}
                 onClick={() => { if (!port.prepareMyExport) return; setWriteError(null); setConfirm({ kind: 'export' }) }}>
@@ -321,7 +321,7 @@ export function AuthAccountSection({ port, notice, view = 'all', theme }: AuthAc
         </footer>
       </form>
     </SettingsSection>}
-    {view !== 'security' && (devices !== null || view === 'devices') && <SettingsSection id="settings-auth-devices" title={t('登录设备')}
+    {view !== 'security' && (devices !== null || view === 'devices') && <SettingsSection id="settings-auth-devices" title={view === 'devices' ? undefined : t('登录设备')}
       description={devices === null ? undefined : port.revokeDevice ? t('撤销登录后，设备需要重新登录才能访问你的空间') : t('这里只能查看设备，不能撤销登录')}>
       {!snapshot ? readStatus : !devices ? <SettingRow title={t('暂时无法查看登录设备')}/>
         : devices.length === 0 ? <SettingRow title={t('暂无登录记录')}/>
@@ -330,7 +330,7 @@ export function AuthAccountSection({ port, notice, view = 'all', theme }: AuthAc
             <SettingRow key={device.deviceId} title={deviceDisplayLabel(device, devices)}
               description={<>{current ? t('本机') : device.revokedAt !== null ? t('已撤销') : t('已登记')} · {t('最近使用')} {formatDeviceTime(device.lastUsedAt)}</>}>
               {checkbox}
-              <button type="button" className="ln-action" disabled={!port.revokeDevice || writing !== null || device.revokedAt !== null}
+              <button type="button" className="ln-action is-danger" disabled={!port.revokeDevice || writing !== null || device.revokedAt !== null}
                 aria-label={device.revokedAt !== null ? t('已撤销') : t('撤销 {0} 的登录', deviceDisplayLabel(device, devices))}
                 onClick={() => { if (!port.revokeDevice) return; setWriteError(null); setConfirm({ kind: 'device', deviceId: device.deviceId }) }}>
                 {device.revokedAt !== null ? t('已撤销') : t('撤销登录')}</button>
@@ -349,7 +349,7 @@ export function AuthAccountSection({ port, notice, view = 'all', theme }: AuthAc
       <span>{confirm.kind === 'unbind'
         ? t('解绑后，这种登录方式将无法使用，也不会自动关联到其他账号')
         : confirm.kind === 'export'
-          ? t('导出内容包括你的 9 张数据表和文件清单，不含密码或登录凭据。开始导出？')
+          ? t('导出不含密码或登录凭据，超过 4 MiB 的文件只列在清单中。继续导出？')
           : t('撤销后，这台设备需要重新登录')}</span>
       <button type="button" className="ln-action" disabled={writing !== null} onClick={() => setConfirm(null)}>{t('取消')}</button>
       <button type="button" className={confirm.kind === 'export' ? 'ln-action is-primary' : 'ln-action is-danger'} disabled={writing !== null} onClick={() => {

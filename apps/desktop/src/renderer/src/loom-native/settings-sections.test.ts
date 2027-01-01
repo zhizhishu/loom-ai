@@ -93,6 +93,8 @@ describe('settings address-bar links', () => {
   it('reads back the link it writes, so a refresh keeps the section', () => {
     for (const section of SETTINGS_SECTIONS) expect(readSettingsSectionLink(settingsSectionHref(section.id))).toBe(section.id)
     expect(settingsSectionHref('users')).toBe('?section=users')
+    expect(readSettingsSectionLink('?section=plugins')).toBe('connections')
+    expect(settingsSectionHref('connections')).toBe('?section=connections')
     expect(readSettingsSectionLink(settingsSectionHref(null))).toBeNull()
   })
   it('sends the retired notifications and shortcuts links to preferences', () => {

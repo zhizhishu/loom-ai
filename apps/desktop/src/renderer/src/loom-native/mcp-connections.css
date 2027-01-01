@@ -1,3 +1,15 @@
 @layer components {
-.ln-native-warning { color: var(--ln-danger); overflow-wrap: anywhere; }
+.ln-native-warning { color: var(--ln-danger, #b33540); overflow-wrap: anywhere; }
+.ln-settings .ln-mcp-connections .ln-native-create {
+  margin-block: 12px;
+  padding: 16px;
+  border: 1px solid var(--ln-soft-line, rgba(0,0,0,.08));
+  border-radius: 16px;
+  background: var(--ln-bg, #fff);
+}
+.ln-mcp-connections .ln-native-key-value { display: flex; gap: 8px; align-items: center; margin-block: 8px; }
+.ln-settings .ln-mcp-connections .ln-native-key-value input {
+  flex: 1 1 120px; padding: 9px 11px; min-width: 0;
+  border: 1px solid var(--ln-soft-line, rgba(0,0,0,.08)); border-radius: 11px; background: var(--ln-bg, #fff);
+}
 }

@@ -343,7 +343,7 @@ export function PairedDeviceRow({ device, busy, locked = false, current = false,
     <div className="ln-settings-row-control">{checkbox}
     {/* 已撤销是真的不能再撤销（原生 disabled）；正在撤销只是这一次请求还在飞，用 aria-disabled
         保住焦点和 Tab 顺序，点击由组件外的互斥位丢弃。 */}
-    <button type="button" className="ln-action" disabled={revoked} aria-disabled={busy || locked || undefined} aria-label={uiAttribute('撤销 {0} 的登录', name)}
+    <button type="button" className="ln-action is-danger" disabled={revoked} aria-disabled={busy || locked || undefined} aria-label={uiAttribute('撤销 {0} 的登录', name)}
       onClick={() => { if (revoked || busy || locked) return; onRevoke(device) }}>{revoked ? uiAttribute('已撤销') : busy ? uiAttribute('撤销中…') : uiAttribute('撤销登录')}</button>
     </div>
   </article>
@@ -455,7 +455,6 @@ export function PairedDevicesSection({ environment, theme }: { environment: Busi
   // 确认框跟最新的 Host 行走（标签、时间可能刚被刷新），找不到就退回开框时的快照。
   const target = confirm ? (rows.find(row => row.deviceId === confirm.deviceId) ?? confirm) : null
   return <section className="ln-settings-rows ln-paired-devices" aria-label={uiAttribute('登录设备')}>
-    <div className="ln-settings-inset"><h3 className="ln-settings-section-title">{uiAttribute('登录设备')}</h3><small>{uiAttribute('发现陌生设备？撤销登录就能让它退出')}</small></div>
     {list.refreshError && <FormMessage error>{uiAttribute('刷新失败，仍显示上次的设备列表')} · {list.refreshError}</FormMessage>}
     {list.devices === null
       ? list.readError
@@ -467,14 +466,14 @@ export function PairedDevicesSection({ environment, theme }: { environment: Busi
         </div>
         : <p className="ln-native-help" aria-busy="true">{uiAttribute('正在加载登录设备…')}</p>
       : rows.length === 0
-        ? <div className="ln-native-empty"><Icon name="globe" size={28}/><strong>{uiAttribute('暂无登录记录')}</strong><p>{uiAttribute('用手机扫码配对或在浏览器登录后，就能在这里查看设备')}</p></div>
+        ? <div className="ln-native-empty"><Icon name="globe" size={28}/><strong>{uiAttribute('暂无登录记录')}</strong></div>
         : <LoginDeviceList rows={rows} currentId={hostDeviceId} busy={busy} theme={theme} defaultOpen={rows.length <= 2}
           onBatch={revokeBatch} renderRow={(device, current, checkbox) =>
             <PairedDeviceRow key={device.deviceId} device={device} peers={rows} current={current} checkbox={checkbox}
               busy={revoking === device.deviceId} locked={busy} onRevoke={choose}/>}/>}
     {revokeError && target === null && <FormMessage error>{revokeError}</FormMessage>}
-    <p className="ln-native-help">{uiAttribute('清除浏览器数据后再登录，会多一条设备记录。原来的记录仍会保留。')}</p>
-    <SurfaceDialog open={target !== null} title={uiAttribute('撤销这台设备的登录？')} description={uiAttribute('这台设备会立即退出，无法撤回。要继续使用，请重新登录或扫描桌面端的配对码。')} theme={theme} className="ln-room-dialog ln-login-dialog" onClose={() => { if (!writing.current) setConfirm(null) }}>
+    {rows.length > 0 && <p className="ln-native-help">{uiAttribute('清除浏览器数据后重新登录会新增一条记录。')}</p>}
+    <SurfaceDialog open={target !== null} title={uiAttribute('撤销这台设备的登录？')} description={uiAttribute('设备会立即退出，需重新登录或扫码配对。')} theme={theme} className="ln-room-dialog ln-login-dialog" onClose={() => { if (!writing.current) setConfirm(null) }}>
       <div className="ln-room-content">{target && <>
         <div className="ln-review-card">
           <h3>{deviceDisplayLabel(target, rows)}</h3>

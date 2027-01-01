@@ -2,6 +2,8 @@
 /* 新建助手一页表单与「+」弹窗共用：8/12/16/20/24 的间距，1px 低对比边框。 */
 .ln-qc-form{display:flex;flex-direction:column;gap:20px}
 .ln-qc-form .ln-field{margin:0}
+.ln-qc-form .ln-field textarea{resize:none}
+.ln-qc-form .ln-form-actions .ln-action{border-radius:999px}
 .ln-qc-section{display:flex;flex-direction:column;gap:8px;margin:0}
 .ln-qc-section-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
 .ln-qc-section-head strong{font-size:12px;font-weight:550}
@@ -10,7 +12,7 @@
 .ln-qc-engines{display:flex;flex-direction:column;gap:8px}
 .ln-qc-engine{display:flex;align-items:center;gap:12px;width:100%;padding:12px;border:1px solid var(--ln-soft-line);border-radius:var(--ln-radius-md,8px);background:var(--ln-soft-fill);color:var(--ln-text);text-align:left;transition:background-color 150ms ease,border-color 150ms ease}
 .ln-qc-engine:hover:not(:disabled){background:var(--ln-hover)}
-.ln-qc-engine.is-selected{border-color:var(--ln-blue);background:color-mix(in srgb,var(--ln-blue) 7%,var(--ln-bg))}
+.ln-qc-engine.is-selected{border-color:color-mix(in srgb,var(--ln-text) 32%,transparent);background:var(--ln-bg);box-shadow:0 1px 4px #00000008}
 .ln-qc-engine:disabled{opacity:.55;cursor:not-allowed}
 .ln-qc-engine:focus-visible,.ln-qc-project:focus-visible,.ln-qc-add:focus-visible,
 .ln-qc-form .ln-text-action:focus-visible,.ln-qc-form .ln-action:focus-visible,

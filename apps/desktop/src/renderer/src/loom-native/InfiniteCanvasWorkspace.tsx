@@ -18,7 +18,8 @@ import {
 import type { PiModelProviderSettings } from '@contracts'
 import type { BusinessEnvironment } from '../business-environment'
 import { useInterfaceLanguage, useUiText } from '../interface-language'
-import { ConfirmDialog, FormMessage, SurfaceDialog } from './Controls'
+import * as Menu from '@radix-ui/react-dropdown-menu'
+import { ChoiceMenu, ConfirmDialog, FormMessage, SurfaceDialog } from './Controls'
 import { Icon } from './icons'
 import { canvasImageData, generateCanvasImage } from './canvas-image-gen'
 import { canvasNudgeDelta } from './canvas-nudge'
@@ -92,10 +93,8 @@ import {
   type CanvasCard,
   type CanvasCardPatch,
   type CanvasColor,
-  type CanvasGroupCard,
   type CanvasImageCard,
   type CanvasImageSize,
-  type CanvasNoteCard,
   type CanvasPoint,
   type CanvasRect,
   type CanvasSide,
@@ -107,6 +106,7 @@ const CanvasTeaching = lazy(() => import('./CanvasTeaching').then(module => ({ d
 export type InfiniteCanvasTheme = 'day' | 'night'
 
 export interface InfiniteCanvasWorkspaceProps {
+  onBackToThreads?: () => void
   environment: Pick<BusinessEnvironment, 'client'>
   /** Same `day | night` union LoomApp and Controls use. */
   theme: InfiniteCanvasTheme
@@ -248,7 +248,7 @@ function intersects(b: CullBounds, left: number, top: number, right: number, bot
   return left <= b.right && right >= b.left && top <= b.bottom && bottom >= b.top
 }
 
-export function InfiniteCanvasWorkspace({ environment, theme }: InfiniteCanvasWorkspaceProps) {
+export function InfiniteCanvasWorkspace({ environment, theme, onBackToThreads }: InfiniteCanvasWorkspaceProps) {
   const t = useUiText()
   const tRef = useRef(t)
   tRef.current = t
@@ -297,7 +297,8 @@ export function InfiniteCanvasWorkspace({ environment, theme }: InfiniteCanvasWo
   const [editingLayout, setEditingLayout] = useState<{ boardId: string; id: string } | null>(null)
   const layoutCard = editingLayout?.boardId === board.id && board.cards.find(item => item.id === editingLayout.id)
   useEffect(() => { if (editingLayout && !layoutCard) setEditingLayout(null) }, [editingLayout, layoutCard])
-  const overlayOpen = renameOpen || deleteBoardOpen || aiOpen || teachingOpen || previewCard !== null || !!layoutCard
+  const [menu, setMenu] = useState<'boards' | 'files' | null>(null)
+  const overlayOpen = !!menu || renameOpen || deleteBoardOpen || aiOpen || teachingOpen || previewCard !== null || !!layoutCard
   const overlayOpenRef = useRef(overlayOpen)
   overlayOpenRef.current = overlayOpen
 
@@ -1337,23 +1338,26 @@ export function InfiniteCanvasWorkspace({ environment, theme }: InfiniteCanvasWo
       className="ln-canvas"
       data-theme={theme}
       data-tool={tool}
+      data-connecting={tempArrow ? 'true' : undefined}
       data-panning={panning ? 'true' : undefined}
       data-space={spaceHeld ? 'true' : undefined}
       data-drop-active={dropActive ? 'true' : undefined}
       tabIndex={0}
       aria-label={t('无限画布')}
+      onPointerDownCapture={() => { suppressClickRef.current = false }}
       onKeyDown={onRootKeyDown}
       onKeyUp={onRootKeyUp}
       onBlur={() => setSpaceHeld(false)}
       onPaste={onRootPaste}
     >
       <header className="ln-canvas-topbar">
+        <button type="button" className="ln-canvas-back" aria-label={t('返回对话')} onClick={() => {
+          onBackToThreads?.()
+          window.dispatchEvent(new CustomEvent('loom:open-threads'))
+        }}><span aria-hidden="true">←</span>{t('对话')}</button>
         <div className="ln-canvas-identity">
-          <span className="ln-canvas-mark" aria-hidden="true"><Icon name="board" size={17} /></span>
-          <div>
-            <strong>{t('无限画布')}</strong>
-            <small>{t('把想法摊开，再连起来')}</small>
-          </div>
+          <span className="ln-canvas-mark" aria-hidden="true"><Icon name="canvas" size={17} /></span>
+          <strong>{t('无限画布')}</strong>
         </div>
         <div className="ln-canvas-boards" role="tablist" aria-label={t('画板')}>
           {workspace.boards.map(item => (
@@ -1369,14 +1373,23 @@ export function InfiniteCanvasWorkspace({ environment, theme }: InfiniteCanvasWo
               {item.name}
             </button>
           ))}
-          <button type="button" className="ln-canvas-board-add" aria-label={t('新建画板')} title={t('新建画板')} onClick={createNewBoard}>
-            <Icon name="plus" size={15} />
-          </button>
         </div>
+        <button type="button" className="ln-canvas-board-add" aria-label={t('新建画板')} title={t('新建画板')} onClick={createNewBoard}>
+          <Icon name="plus" size={15} />
+        </button>
         <div className="ln-canvas-board-actions">
-          <button type="button" className="ln-canvas-quiet" onClick={openRenameBoard}>{t('重命名画板')}</button>
-          <button type="button" className="ln-canvas-quiet" onClick={() => setDeleteBoardOpen(true)}>{t('删除画板')}</button>
-          <button type="button" className="ln-canvas-quiet" aria-pressed={showAll} onClick={() => setShowAll(previous => !previous)}>{showAllLabel}</button>
+          <Menu.Root open={menu === 'boards'} onOpenChange={open => setMenu(open ? 'boards' : null)}>
+            <Menu.Trigger asChild><button type="button" className="ln-canvas-quiet" aria-label={t('画板操作')}><Icon name="more" size={17}/></button></Menu.Trigger>
+            <Menu.Portal><div className="ln-portal" data-theme={theme}>
+              <Menu.Content className="ln-choice-menu" align="end" sideOffset={6} collisionPadding={8}>
+                <Menu.Item className="ln-choice-item" onSelect={openRenameBoard}>{t('重命名画板')}</Menu.Item>
+                <Menu.CheckboxItem className="ln-choice-item" checked={showAll} onCheckedChange={checked => setShowAll(checked === true)}>
+                  {showAllLabel}<Menu.ItemIndicator><Icon name="check" size={14}/></Menu.ItemIndicator>
+                </Menu.CheckboxItem>
+                <Menu.Item className="ln-choice-item is-danger" onSelect={() => setDeleteBoardOpen(true)}>{t('删除画板')}</Menu.Item>
+              </Menu.Content>
+            </div></Menu.Portal>
+          </Menu.Root>
         </div>
       </header>
 
@@ -1515,15 +1528,16 @@ export function InfiniteCanvasWorkspace({ environment, theme }: InfiniteCanvasWo
             <Icon name="bulb" size={16} /><span className="ln-canvas-tool-label">{t('教学')}</span>
           </button>
           <span className="ln-canvas-dock-divider" aria-hidden="true" />
-          <button type="button" className="ln-canvas-tool" onClick={exportPng} disabled={exporting} aria-label={t('下载高清 PNG')}>
-            <Icon name="download" size={15} /><span className="ln-canvas-tool-label">PNG</span>
-          </button>
-          <button type="button" className="ln-canvas-tool" onClick={exportJson} aria-label={t('导出画板 JSON')}>
-            <Icon name="download" size={15} /><span className="ln-canvas-tool-label">{t('导出')}</span>
-          </button>
-          <button type="button" className="ln-canvas-tool" onClick={() => jsonInputRef.current?.click()} aria-label={t('导入画板 JSON')}>
-            <Icon name="attach" size={15} /><span className="ln-canvas-tool-label">{t('导入')}</span>
-          </button>
+          <Menu.Root open={menu === 'files'} onOpenChange={open => setMenu(open ? 'files' : null)}>
+            <Menu.Trigger asChild><button type="button" className="ln-canvas-tool is-square" aria-label={t('更多操作')}><Icon name="more" size={17}/></button></Menu.Trigger>
+            <Menu.Portal><div className="ln-portal" data-theme={theme}>
+              <Menu.Content className="ln-choice-menu" side="top" align="end" sideOffset={8} collisionPadding={8}>
+                <Menu.Item className="ln-choice-item" onSelect={exportPng} disabled={exporting}><Icon name="download" size={15}/>{t('下载高清 PNG')}</Menu.Item>
+                <Menu.Item className="ln-choice-item" onSelect={exportJson}><Icon name="download" size={15}/>{t('导出画板 JSON')}</Menu.Item>
+                <Menu.Item className="ln-choice-item" onSelect={() => jsonInputRef.current?.click()}><Icon name="attach" size={15}/>{t('导入画板 JSON')}</Menu.Item>
+              </Menu.Content>
+            </div></Menu.Portal>
+          </Menu.Root>
         </div>
       </div>
 
@@ -1560,7 +1574,7 @@ export function InfiniteCanvasWorkspace({ environment, theme }: InfiniteCanvasWo
           <label className="ln-canvas-field">
             <span>{t('画板名称')}</span>
             <input
-              aria-label={t('画板名称')}
+              data-dialog-initial-focus aria-label={t('画板名称')}
               value={renameDraft}
               maxLength={CANVAS_MAX_BOARD_NAME}
               autoFocus
@@ -1636,6 +1650,7 @@ function CardLayoutDialog({ theme, board, card, onClose, onApply }: {
 }) {
   const t = useUiText()
   const [error, setError] = useState('')
+  const [targetId, setTargetId] = useState('')
   const fields = [
     ['x', t('横坐标'), -CANVAS_MAX_COORD, CANVAS_MAX_COORD], ['y', t('纵坐标'), -CANVAS_MAX_COORD, CANVAS_MAX_COORD],
     ['width', t('卡片宽度'), Math.min(card.width, CANVAS_MIN_CARD_WIDTH), CANVAS_MAX_CARD_SIZE],
@@ -1651,7 +1666,7 @@ function CardLayoutDialog({ theme, board, card, onClose, onApply }: {
         x: number('x'), y: number('y'), width: number('width'), height: number('height')
       })
       if (!cards) { setError(t('位置或尺寸超出画板范围')); return }
-      const to = values.get('target')
+      const to = targetId
       if (!to) { onApply(cards); return }
       const from = cards.find(row => row.id === card.id)!
       const target = cards.find(row => row.id === to && row.id !== card.id)
@@ -1663,18 +1678,15 @@ function CardLayoutDialog({ theme, board, card, onClose, onApply }: {
     }}>
       <div className="ln-canvas-coordinates">
         {fields.map(([key, label, min, max]) => <label key={key} className="ln-canvas-field">
-          <span>{label}</span><input type="number" name={key} defaultValue={card[key]} min={min} max={max} step="any" required/>
+          <span>{label}</span><input data-dialog-initial-focus={key === 'x' ? true : undefined} type="number" name={key} defaultValue={card[key]} min={min} max={max} step="any" required/>
         </label>)}
       </div>
-      {board.cards.length > 1 && <label className="ln-canvas-field">
+      {board.cards.length > 1 && <div className="ln-canvas-field">
         <span>{t('添加连线到')}</span>
-        <select name="target" defaultValue="">
-          <option value="">{t('不添加连线')}</option>
-          {board.cards.map((item, index) => item.id !== card.id && <option key={item.id} value={item.id}>
-            {index + 1} · {cardAriaLabel(t, item)}
-          </option>)}
-        </select>
-      </label>}
+        <ChoiceMenu theme={theme} label={t('添加连线到')} value={targetId} onChange={setTargetId}
+          choices={[{ value: '', label: t('不添加连线') }, ...board.cards.flatMap((item, index) => item.id === card.id
+            ? [] : [{ value: item.id, label: `${index + 1} · ${cardAriaLabel(t, item)}` }])]}/>
+      </div>}
       {error && <FormMessage error>{error}</FormMessage>}
       <footer className="ln-canvas-form-actions">
         <button type="button" className="ln-canvas-quiet" onClick={onClose}>{t('取消')}</button>
@@ -1996,7 +2008,7 @@ function CanvasAiDialog({ theme, client, reference, onClose, onGenerated }: Canv
           <label className="ln-canvas-field">
             <span>{t('服务地址')}</span>
             <input
-              aria-label={t('服务地址')}
+              data-dialog-initial-focus aria-label={t('服务地址')}
               value={config.baseUrl}
               spellCheck={false}
               autoComplete="off"
@@ -2060,16 +2072,12 @@ function CanvasAiDialog({ theme, client, reference, onClose, onGenerated }: Canv
               {CANVAS_AI_MODEL_CHOICES.map(model => <option key={model} value={model} />)}
             </datalist>
           </label>
-          <label className="ln-canvas-field">
+          <div className="ln-canvas-field">
             <span>{t('尺寸')}</span>
-            <select
-              aria-label={t('尺寸')}
-              value={config.size}
-              onChange={event => { const value = event.target.value as CanvasImageSize; setConfig(current => ({ ...current, size: value })) }}
-            >
-              {CANVAS_IMAGE_SIZES.map(size => <option key={size} value={size}>{size}</option>)}
-            </select>
-          </label>
+            <ChoiceMenu theme={theme} disabled={busy} label={t('尺寸')} value={config.size}
+              choices={CANVAS_IMAGE_SIZES.map(size => ({ value: size, label: size }))}
+              onChange={value => { setConfig(current => ({ ...current, size: value as CanvasImageSize })); setError(null) }}/>
+          </div>
           <label className="ln-canvas-field">
             <span>{t('画面描述')}</span>
             <textarea

@@ -16,11 +16,11 @@ type TitleBarOverlayOptions = Exclude<
 const MACOS_TRAFFIC_LIGHT_POSITION = { x: 12, y: 14 } as const
 const WINDOWS_TITLE_BAR_OVERLAYS: Record<ThemeId, TitleBarOverlayOptions> = {
   day: {
-    color: '#f3f4f4',
+    color: '#FCFCFC',
     symbolColor: '#171b20'
   },
   night: {
-    color: '#11161a',
+    color: '#141416',
     symbolColor: '#e7ecef'
   },
   horizon: {
@@ -39,7 +39,7 @@ const WINDOWS_TITLE_BAR_OVERLAYS: Record<ThemeId, TitleBarOverlayOptions> = {
 
 export function windowsTitleBarOverlay(appearance: WindowAppearance): TitleBarOverlayOptions {
   const theme = resolveThemeId(appearance.preference, appearance.resolvedTheme)
-  return { ...WINDOWS_TITLE_BAR_OVERLAYS[theme] }
+  return { ...WINDOWS_TITLE_BAR_OVERLAYS[theme], height: 44 }
 }
 
 export function windowChromeOptions(

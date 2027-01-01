@@ -433,6 +433,16 @@ export async function launchAcceptanceBrowser({ executable, args, env = process.
  * form lives inside the collapsible `<details>` compatibility disclosure (`wired`).
  */
 export async function signInWithAdministratorToken(browser, token, { timeoutMs = 30_000 } = {}) {
+  await browser.wait(
+    `document.querySelector('#administrator-token') !== null || document.querySelector('[data-testid="web-login-switch-token"]') !== null`,
+    timeoutMs
+  )
+  const needsSwitch = await browser.evaluate(
+    `document.querySelector('#administrator-token') === null && document.querySelector('[data-testid="web-login-switch-token"]') !== null`
+  )
+  if (needsSwitch) {
+    await browser.click(`document.querySelector('[data-testid="web-login-switch-token"]')`)
+  }
   await browser.wait(`document.querySelector('#administrator-token') !== null`, timeoutMs)
   const collapsed = await browser.evaluate(
     `document.querySelector('#administrator-token')?.closest('details:not([open])') !== null`

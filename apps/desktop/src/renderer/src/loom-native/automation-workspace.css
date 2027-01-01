@@ -1,6 +1,7 @@
 @layer components {
 .ln-automation-workspace{display:flex;flex-direction:column;flex:1;min-width:0;min-height:0;background:var(--ln-bg);color:var(--ln-text);overflow:hidden}
-.ln-automation-header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:18px 24px 14px;border-bottom:1px solid var(--ln-soft-line)}
+.ln-automation-header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 20px;border-bottom:1px solid var(--ln-soft-line, rgba(0, 0, 0, 0.08))}
+.ln-automation-header h1{font-size:17px;font-weight:600;margin:0}
 .ln-automation-body{display:grid;grid-template-columns:minmax(240px,300px) minmax(0,1fr);flex:1;min-height:0;overflow:hidden}
 .ln-automation-list{display:flex;flex-direction:column;gap:8px;padding:14px 12px;border-right:1px solid var(--ln-soft-line);overflow-y:auto}
 .ln-automation-search{display:flex;align-items:center;gap:8px;width:100%;padding:7px 10px;border-radius:var(--ln-radius-md);background:var(--ln-soft-fill)}
@@ -16,14 +17,19 @@
 .ln-automation-field{display:flex;flex-direction:column;gap:6px;min-width:0}
 fieldset.ln-automation-field{border:0;margin:0;padding:0}
 fieldset.ln-automation-field legend{padding:0;margin-bottom:6px}
-.ln-automation-field input:not([type="checkbox"]),.ln-automation-field textarea,.ln-automation-field select,.ln-automation-filter select{
+.ln-automation-card{min-width:0;display:flex;flex-direction:column;gap:12px;padding:16px;border-radius:14px;border:1px solid var(--ln-soft-line, rgba(0, 0, 0, 0.08));background:var(--ln-bg,#fff);box-shadow:0 1px 4px #00000004}
+.ln-automation-card h2{margin:0;font-size:15px;font-weight:600}
+.ln-automation-card small,.ln-automation-filter{font-size:12px;color:var(--ln-muted)}
+.ln-automation-card textarea{resize:none;line-height:1.55}
+.ln-automation-card input:not([type="checkbox"]),.ln-automation-field textarea,.ln-automation-workspace .ln-choice{
   padding:8px 10px;max-width:100%;min-width:0;border:1px solid var(--ln-soft-line);border-radius:var(--ln-radius-md);background:var(--ln-card)
 }
 .ln-automation-choices,.ln-automation-actions,.ln-automation-channel{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
-.ln-automation-choices>button{padding:8px 12px;background:var(--ln-soft-fill);border-radius:var(--ln-radius-md);overflow-wrap:anywhere;min-width:0}
-.ln-automation-choices>button[aria-pressed=true]{background:color-mix(in srgb,var(--ln-blue) 10%,var(--ln-bg));font-weight:550}
+.ln-automation-choices>button{padding:8px 12px;background:var(--ln-soft-fill);border-radius:999px;overflow-wrap:anywhere;min-width:0}
+.ln-automation-choices>button[aria-pressed=true]{background:var(--ln-selected);font-weight:550}
+.ln-automation-choices>.ln-choice,.ln-automation-filter>.ln-choice{width:auto;min-width:80px}
 .ln-automation-channel{min-height:44px;padding-inline:12px;cursor:pointer}
-.ln-automation-primary{padding:7px 14px;border-radius:var(--ln-radius-md);background:var(--ln-blue);color:#fff;font-weight:500}
+.ln-automation-workspace .ln-automation-primary.is-primary{display:inline-flex;align-items:center;gap:5px;padding:8px 16px;border-radius:999px;background:var(--ln-primary, #141414);color:var(--ln-primary-text, #ffffff);font-weight:500}
 .ln-automation-error{padding:10px 12px;border-radius:var(--ln-radius-lg);background:color-mix(in srgb,var(--ln-danger) 7%,transparent);color:var(--ln-danger);font-size:13px}
 .ln-automation-run-notice,.ln-automation-missing,.ln-automation-preview{padding:10px 12px;border-radius:var(--ln-radius-lg);background:var(--ln-soft-fill);font-size:13px}
 .ln-automation-preview{display:grid;gap:4px}
@@ -33,5 +39,5 @@ fieldset.ln-automation-field legend{padding:0;margin-bottom:6px}
 .ln-automation-runs{display:flex;flex-direction:column;gap:8px;max-width:760px;padding-top:12px;border-top:1px solid var(--ln-soft-line)}
 .ln-automation-run{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;padding:10px 12px;border-radius:var(--ln-radius-lg);background:var(--ln-soft-fill);overflow-wrap:anywhere}
 .ln-automation-run-state{font-size:12px;font-weight:500}
-@media(max-width:820px){.ln-automation-body{grid-template-columns:minmax(0,1fr)}.ln-automation-list{border-right:0;border-bottom:1px solid var(--ln-soft-line);max-height:42vh}}
+@media(max-width:820px){.ln-automation-detail{padding:12px}.ln-automation-body{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}.ln-automation-list{border-right:0;border-bottom:1px solid var(--ln-soft-line);max-height:42vh}}
 }

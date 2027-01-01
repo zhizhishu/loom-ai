@@ -170,6 +170,18 @@ describe('running row (Mikka agent-activity working row)', () => {
     expect(html).not.toContain('Nova · 等待审批')
     expect(html).not.toContain('data-testid="stop-current-run"')
   })
+  it('only suppresses success for the run with a matching, nonempty assistant reply', () => {
+    const first = snapshot().messages[0]
+    const reply = { ...first, id: 'reply', sequence: 2, authorType: 'agent' as const, body: '完成正文', sourceAgentRunId: 'answered' }
+    const html = conversation({ snapshot: {
+      messages: [first, reply, { ...reply, id: 'empty', sequence: 3, body: ' ', sourceAgentRunId: 'empty' }],
+      agentRuns: [run({ id: 'answered', status: 'succeeded' }), run({ id: 'empty', status: 'succeeded' })]
+    } })
+    expect(html).toContain('ln-transcript-inner')
+    expect(html).not.toContain('ln-message-user-avatar')
+    expect(html.match(/data-event-line="runFinished"/g)).toHaveLength(1)
+    expect(html).toContain('data-state="succeeded" data-run-id="empty"')
+  })
   it('inserts terminal run events into the timed flow as clickable grey lines', () => {
     const first = snapshot().messages[0]
     const later = { ...first, id: 'm2', sequence: 2, body: '后来', createdAt: '2026-11-22T01:00:00.000Z' }

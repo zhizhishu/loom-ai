@@ -164,7 +164,8 @@ describe('composer model selection through the actual menu and assistant save se
     }))
     expect(item('provider d').getAttribute('aria-checked')).toBe('true')
     expect(item('provider b').getAttribute('aria-checked')).toBe('false')
-    expect(trigger.textContent).toContain('Flash · provider d')
+    expect(trigger.textContent).toBe('Flash')
+    expect(trigger.title).toContain('Flash · provider d')
   })
 
   it('distinguishes matching names within one Pi source without exposing the URI', async () => {
@@ -178,7 +179,8 @@ describe('composer model selection through the actual menu and assistant save se
     expect(document.querySelector('[role="menu"]')?.textContent).not.toContain('pi://')
     await click(item('flash/v2'))
     expect(request.mock.calls[0][1].command.model.modelId).toBe(rows[1].id)
-    expect(trigger.textContent).toContain('same source · flash/v2')
+    expect(trigger.textContent).toBe('Flash')
+    expect(trigger.title).toContain('same source · flash/v2')
   })
 
   it.each([
@@ -240,7 +242,8 @@ describe('composer model selection through the actual menu and assistant save se
       permissions: runtime.permissions, piPurge: runtime.piPurge
     } })
     await act(async () => { finish(applied(4)) })
-    expect(trigger.textContent).toContain('Flash')
+    expect(trigger.textContent).toBe('Flash')
+    expect(trigger.title).toContain('Flash · provider')
     await openMenu(thinking)
     expect(item('低').getAttribute('aria-checked')).toBe('true')
     await click(item('高'))

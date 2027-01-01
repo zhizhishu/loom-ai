@@ -11,7 +11,7 @@ import { SettingRow, SettingsSection } from './SettingsPrimitives'
 import { visibleSettingsSections } from './settings-sections'
 import { formatDeviceTime, PairedDeviceRow, pairedDevicesPort, type PairedDeviceView } from './PairedDevicesSection'
 
-/** 手机分区导航：默认收起（当前分区 + 切换按钮），`open: true` 时展开面板（搜索 + 全部分区）。
+/** 手机分区导航：开关在页面顶栏；`open: true` 时展开面板（搜索 + 全部分区）。
  *  侧栏只管条目的渲染，所以这里传“所有者能看到的那一份”（带管理区的 10 个）。 */
 const sidebar = (query: string, extra: { open?: boolean; onSelect?(id: string): void } = {}) => renderToStaticMarkup(createElement(SettingsSidebar, {
   sections: visibleSettingsSections({ admin: true }), current: 'devices', query, onQuery() {}, onSelect() {}, ...extra
@@ -30,25 +30,22 @@ describe('settings page parts', () => {
     expect(source).toContain('environment.desktop?.appUpdates')
     expect(source).toContain('<RemoteAboutSettings updatesApi={environment.serverUpdates}')
   })
-  it('collapses the phone navigation to the current section plus a toggle', () => {
-    const html = sidebar('')
-    // 默认收起：一行是当前分区（图标 + 标题，aria-current 也只在这时给）和一个真 button。
-    expect(html).toContain('class="ln-settings-current"')
-    expect(html).toContain('<span class="ln-settings-current-item" aria-current="page"><svg')
-    expect(html).toContain('被控端')
-    expect(html).toContain('class="ln-settings-toggle"')
-    expect(html).toContain('aria-expanded="false"')
-    expect(html).toContain(`aria-controls="${SETTINGS_NAV_PANEL_ID}"`)
-    expect(html).toContain('aria-label="展开设置分区"')
-    expect(html).toContain('data-open="false"')
+  it('keeps one title and the phone toggle together outside the scrolling main', () => {
+    const html = page('devices')
+    const header = html.slice(html.indexOf('<header class="ln-settings-header"'), html.indexOf('<main'))
+    expect(header).toContain('<h1 class="ln-settings-title">被控端</h1>')
+    expect(header).toContain('class="ln-settings-toggle"')
+    expect(header).toContain('aria-expanded="false"')
+    expect(header).toContain(`aria-controls="${SETTINGS_NAV_PANEL_ID}"`)
+    expect(header).toContain('aria-label="展开设置分区"')
+    expect(html.slice(html.indexOf('<main'))).not.toContain('ln-settings-title')
+    expect(sidebar('')).not.toMatch(/<h1|ln-settings-toggle|ln-settings-current/)
+    expect(sidebar('')).toContain('data-open="false"')
   })
   it('expands into the search and all ten sections', () => {
     const html = sidebar('', { open: true })
-    expect(html).toContain('aria-expanded="true"')
-    expect(html).toContain('aria-label="收起设置分区"')
     expect(html).toContain('data-open="true"')
-    // 展开态当前分区由面板里的条目声明，收起栏不再抢 aria-current。
-    expect(html).toContain('<span class="ln-settings-current-item">')
+    expect(html.match(/aria-current="page"/g)).toHaveLength(1)
     expect(html).toContain('aria-label="搜索设置"')
     expect(html.match(/class="ln-settings-item/g)).toHaveLength(10)
     expect(html.match(/class="ln-settings-item is-active"[^>]*aria-current="page"/g)).toHaveLength(1)
@@ -74,9 +71,11 @@ describe('settings page parts', () => {
     expect(settingsNavEscape(true, 'Enter')).toBe(false)
     // 焦点归还是组件里的 effect（SSR 不跑 effect，所以这里断言接线存在）。
     const source = readFileSync(new URL('./SettingsSidebar.tsx', import.meta.url), 'utf8')
-    expect(source).toContain('if (wasOpen.current && !open) toggleRef.current?.focus()')
     expect(source).toContain('if (!settingsNavEscape(open, event.key)) return')
-    expect(source).toContain('aria-controls={SETTINGS_NAV_PANEL_ID}')
+    const pageSource = readFileSync(new URL('./SettingsPage.tsx', import.meta.url), 'utf8')
+    expect(pageSource).toContain('if (wasOpen.current && !navOpen) toggleRef.current?.focus()')
+    expect(pageSource).toContain('aria-controls={SETTINGS_NAV_PANEL_ID}')
+    expect(pageSource).toContain('inert={phone && navOpen}')
   })
   it('moves focus between multi-result search and the visible sections with arrow keys', () => {
     // 单结果 Enter 仍是直接选中；多结果时上下键才进入列表，普通按键不抢。
@@ -121,7 +120,7 @@ describe('settings page parts', () => {
     expect(html).toContain('电脑与引擎')
     expect(html).toContain('class="ln-settings-nav"')
   })
-  it('renders rows inside a borderless section', () => {
+  it('groups settings rows in a single surface without inline styling', () => {
     const html = renderToStaticMarkup(createElement(SettingsSection, { id: 's', title: '外观', children: createElement(SettingRow, { title: '主题', description: '浅色或深色', children: createElement('button', null, '切换') }) }))
     expect(html).toContain('aria-labelledby="s"')
     expect(html).toContain('data-settings-rows')
@@ -273,6 +272,8 @@ describe('settings page', () => {
     expect(web).toContain('>账号与安全</button>')
     expect(web).toContain('>登录设备</button>')
     expect(web).toContain('id="settings-connection"')
+    expect(web).toContain('<section id="settings-profile"')
+    expect(web).not.toMatch(/<h2[^>]*>个人资料<\/h2>/)
     expect(web).not.toContain('settings-auth-account')
     const shared = page('account', stub(['admin']) as BusinessEnvironment)
     expect(shared.match(/role="tab"/g)).toHaveLength(4)
@@ -339,9 +340,12 @@ describe('settings page', () => {
     expect(runtime).not.toContain('runtime-install-hint')
     expect(runtime.match(/data-testid="runtime-check-pi"/g)).toHaveLength(1)
   })
-  it('opens the four-pillar capability hub with skills by default and local imports when an engine is specified', () => {
+  it('opens installed skills by default and local imports only for an explicit engine', () => {
     const plugins = page('connections')
-    for (const name of ['技能 Skill', '工具 MCP', '规则 Rules', '钩子 Hooks', '发现市场', '从本机导入']) expect(plugins).toContain(name)
+    for (const name of ['发现市场', '已安装与配置', '工具连接', '新建', '从本机导入', '技能 Skill', '规则 Rules', '钩子 Hooks', '已配 MCP']) expect(plugins).toContain(name)
+    expect(plugins).toMatch(/data-slot="plugin-installed"[^>]*aria-pressed="true"/)
+    expect(plugins).not.toContain('marketplace-search')
+    expect(plugins).not.toContain('新建技能')
     expect(plugins).toContain('aria-label="技能总库"')
     expect(plugins).not.toContain('aria-label="MCP 连接管理"')
     const local = renderToStaticMarkup(createElement(ConnectionsSection, {
@@ -362,7 +366,10 @@ describe('settings page', () => {
   it('moves the workspace manager in', () => {
     const workspace = page('workspace')
     expect(workspace).toContain('默认运行目录')
-    expect(workspace).toContain('已登记项目')
+    expect(workspace).toContain('已添加的目录')
+    expect(workspace).toContain('新任务默认在这里开始，访问其他目录仍需授权。')
+    expect(workspace).toContain('移除只取消收藏，不删除本机文件。')
+    expect(workspace).not.toMatch(/AgentRun|原生 CLI|多根工作区|已登记项目/)
   })
   it('is never a dialog', () => {
     for (const section of ['account', 'preferences', 'workspace', 'runtime', 'connections', 'devices'] as const) expect(page(section)).not.toContain('ln-dialog')

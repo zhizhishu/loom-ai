@@ -324,13 +324,7 @@ export function Inspector({ reader, detail, approvals=[], approvalBusy=false, on
     </aside>
   }
   return <aside className={dockClass} aria-label={uiAttribute("工作空间面板")}>
-    {/* Current-conversation identity: the real member avatar, never a stand-in
-        illustration. Header and tabs keep their own fixed rows below it. */}
-    <div className="ln-dock-hero">
-      <div className="ln-dock-hero-avatar"><Avatar agent={agent} name={conversationTitle} size={104}/></div>
-      <div className="ln-dock-hero-copy"><strong title={agent?.displayName || conversationTitle}>{agent?.displayName || conversationTitle || uiAttribute("工作空间")}</strong><small>{conversationTitle && conversationTitle !== agent?.displayName ? conversationTitle : agent ? uiAttribute("当前对话") : uiAttribute("还没选择助手")}</small></div>
-    </div>
-    <header className="ln-inspector-header"><div className="ln-dock-heading"><strong>{uiAttribute("工作空间")}</strong><small title={conversationTitle}>{conversationTitle || uiAttribute("查看任务和成果")}</small></div>
+    <header className="ln-inspector-header"><div className="ln-dock-heading"><strong title={conversationTitle}>{uiAttribute("工作空间")}</strong></div>
       <div className="ln-inspector-header-actions">{onShowReview && (grants.length > 0 || grantsError || approvals.some(a=>a.status==='pending')) &&
         <button type="button" className="ln-text-action" onClick={onShowReview}>{approvals.some(a=>a.status==='pending') ? `待审核 · ${approvals.filter(a=>a.status==='pending').length}` : grantsError ? '查看通行证' : `通行证 · ${grants.length}`}</button>}{panel === 'work' && onCreateWork && <IconButton icon="plus" label={uiAttribute("创建工作")} onClick={onCreateWork}/>}{searchable && <IconButton icon="search" label={uiAttribute("搜索工作空间")} onClick={() => {
         if (searchOpen) closeSearch()

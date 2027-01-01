@@ -1,13 +1,11 @@
 // LOOM 设置页的分区导航（自有实现）。
 //
-// 一份 DOM 同时服务两个宽度档：桌面是固定在左的第一栏（标题 + 搜索 + 分组），手机上收起成
-// 一行「当前分区 + 展开按钮」，搜索与全部分区都放在可展开的面板里；排版由
-// settings-page.css 的 760px 分支负责，这里只画结构与状态。
+// 同一份搜索与分区列表，桌面在左栏，手机在抽屉。标题和抽屉开关始终由 SettingsPage 画。
 //
 // 开合状态不归本组件持有：`open` / `onOpenChange` 由 SettingsPage 传入并持有，这样「有未保存
 // 改动时先问、再收起」和 `guardSettingsLeave` 永远走同一条路径，本组件只把当前值画出来，
 // 用户收起时老实回调，不自己改状态、也不自己弹确认。
-import { useEffect, useRef, useSyncExternalStore } from 'react'
+import { useEffect, useRef, useSyncExternalStore, type UIEvent } from 'react'
 import { useUiText } from '../interface-language'
 import { Icon } from './icons'
 import { LoomMark } from './Avatar'
@@ -15,7 +13,6 @@ import {
   SETTINGS_GROUPS,
   SETTINGS_GROUP_LABELS,
   SETTINGS_GROUP_TITLES,
-  settingsSectionDef,
   type SettingsSectionDef,
   type SettingsSectionId
 } from './settings-sections'
@@ -52,7 +49,7 @@ export function usePhoneSettingsNav(): boolean {
 /**
  * 面板的键盘约定：只有「已经展开 + Esc」才收起面板。
  *
- * 收起动作本身由调用方执行，本组件下面的 effect 随后把焦点还给展开按钮；其它按键一概不抢，
+ * 收起和焦点归还都交给 SettingsPage；其它按键一概不抢，
  * 列表内部的方向键与 Tab 顺序仍按浏览器原生行为走。
  */
 export function settingsNavEscape(open: boolean, key: string): boolean {
@@ -94,15 +91,15 @@ function settingsNavGroups(sections: readonly SettingsSectionDef[], query: strin
   }))
 }
 
-/** 收起态那一行左边的“当前分区”：图标 + 名字。它只是说明现在在哪一区，
- * 真正可点的是右边那个展开按钮，所以当前项不给按钮语义。 */
-function SettingsCurrentItem({ section, current, phone }: { section: SettingsSectionDef; current: boolean; phone: boolean }) {
-  const Item = phone ? 'div' : 'span'
-  const Label = phone ? 'h1' : 'span'
-  const t = useUiText()
-  return <Item className="ln-settings-current-item" aria-current={current ? 'page' : undefined}>
-    <Icon name={section.icon} size={17}/><Label className={phone ? 'ln-settings-title' : undefined}>{t(section.title)}</Label>
-  </Item>
+/** 只给正在滚动的列显示滚动条；不让高频滚动触发整页重渲染。 */
+export function useSettingsScrollHint() {
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  useEffect(() => () => clearTimeout(timer.current), [])
+  return ({ currentTarget }: UIEvent<HTMLElement>) => {
+    clearTimeout(timer.current)
+    currentTarget.dataset.scrolling = 'true'
+    timer.current = setTimeout(() => { delete currentTarget.dataset.scrolling }, 750)
+  }
 }
 
 /** 面板里的一个分区条目。当前项带 `aria-current="page"`；点当前项也照样回调 onSelect，
@@ -153,8 +150,8 @@ export function SettingsSidebar({ sections, current, query, onQuery, onSelect, t
 }) {
   const t = useUiText()
   const phone = usePhoneSettingsNav()
-  const toggleRef = useRef<HTMLButtonElement | null>(null)
-  const wasOpen = useRef(open)
+  const listScroll = useSettingsScrollHint()
+  const panelScroll = useSettingsScrollHint()
   useEffect(() => {
     if (!open) return
     if (!phone) { onOpenChange(false); return }
@@ -163,18 +160,11 @@ export function SettingsSidebar({ sections, current, query, onQuery, onSelect, t
     selected?.focus({ preventScroll: true })
     selected?.scrollIntoView?.({ block: 'nearest' })
   }, [open, phone, onOpenChange])
-  // 面板一旦收起（Esc，或选中分区后由页面收起），焦点回到展开按钮，不留在被隐藏的条目上。
-  useEffect(() => {
-    if (wasOpen.current && !open) toggleRef.current?.focus()
-    wasOpen.current = open
-  }, [open])
-  // 当前分区的展示信息：表里没有（旧存储值等）就退回默认分区的定义，栏里不会出现空行。
-  const shown = sections.find(section => section.id === current) ?? settingsSectionDef(current)
   const groups = settingsNavGroups(sections, query, t)
   const matches = groups.flatMap(group => group.items)
   const about = matches.find(item => item.id === 'about')
   const noMatch = query.trim().length > 0 && !matches.length
-  return <nav className="ln-settings-list" aria-label={t('设置分区')}
+  return <nav className="ln-settings-list" aria-label={t('设置分区')} onScroll={listScroll}
     onKeyDown={event => {
       if (event.nativeEvent.isComposing || event.keyCode === 229) return
       if (open && event.key === 'Tab') {
@@ -190,19 +180,10 @@ export function SettingsSidebar({ sections, current, query, onQuery, onSelect, t
       onOpenChange(false)
     }}>
     <h2 className="ln-sr-only">{t(title)}</h2>
-    <div className="ln-settings-current" inert={phone && open}>
-      <SettingsCurrentItem section={shown} current={!open} phone={phone}/>
-      <button type="button" ref={toggleRef} className="ln-settings-toggle"
-        aria-expanded={open} aria-controls={SETTINGS_NAV_PANEL_ID}
-        aria-label={open ? t('收起设置分区') : t('展开设置分区')}
-        onClick={() => onOpenChange(!open)}>
-        <Icon name="down" size={16}/>
-      </button>
-    </div>
     {/* 两个宽度档共用同一块面板：手机上收起时由 `hidden`（移出 Tab 顺序与无障碍树）加上
         settings-page.css 的 `[data-open="false"]` 一起挡住；桌面上 phone 恒为 false，面板不受影响。 */}
     {phone && open && <button type="button" tabIndex={-1} data-settings-dismiss="" className="ln-settings-scrim" aria-label={t('收起设置分区')} onClick={() => onOpenChange(false)}/>}
-    <div className="ln-settings-panel" id={SETTINGS_NAV_PANEL_ID} data-settings-panel="" data-open={open ? 'true' : 'false'} hidden={phone && !open}>
+    <div className="ln-settings-panel" id={SETTINGS_NAV_PANEL_ID} onScroll={panelScroll} data-settings-panel="" data-open={open ? 'true' : 'false'} hidden={phone && !open}>
       <label className="ln-settings-search">
         <Icon name="search" size={14}/>
         <input value={query} onKeyDown={event => {

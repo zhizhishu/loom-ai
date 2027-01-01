@@ -449,9 +449,9 @@ describe('thinking bubbles: 助手消息里的思考过程（默认折叠）', (
     expect(body).toBeGreaterThan(bubble)
     expect(occurrences(html, 'ln-thinking-bubble')).toBe(1)
     expect(html).not.toContain('thinking-shell')
-    // 终态 run 的「运行完成」行旁边没有裸放的思考块：唯一那份在消息里，位于事件行之前。
-    expect(html).toContain('ln-run-event-line')
-    expect(html.indexOf('ln-thinking-bubble')).toBeLessThan(html.indexOf('ln-run-event-line'))
+    // 同一个 run 的回复已承载唯一的思考块，不再另挂成功事件。
+    expect(html).not.toContain('ln-run-event-line')
+    expect(html).not.toContain('运行完成')
   })
 
   it('运行中默认折叠，保留状态脉冲与可打开的脱敏正文', () => {

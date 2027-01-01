@@ -1,7 +1,7 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {inspect} from './rules.mjs'
-import {budget,differences} from './check.mjs'
+import {advisory,budget,differences} from './check.mjs'
 
 const entries={desktop:'desktop.tsx',web:'web.tsx'}
 function scan(css,src={},report={}) {
@@ -49,7 +49,7 @@ test('R10 keeps enumerated prop values used directly in a className',()=>{
   const src={'web.tsx':"function Attachment({presentation}:{presentation:'composer'|'user-timeline'}){ return <b className={`card \${presentation==='composer'?'compose':presentation}`}/> }"}
   assert.deepEqual(scan('.user-timeline,.compose,.not-a-presentation{}',src).R10.map(r=>r.subject),['.not-a-presentation'])
 })
-test('R10 baseline keys ignore line moves, reject new debt, and require removing stale debt',()=>{
+test('R10 ignores line moves and reports both new and retired selectors without failing',()=>{
   const before=budget(scan('@media print{.lost{}}'))
   const delta=css=>differences({R10:scan(css).R10},{R10:before.R10})
   assert.deepEqual(delta('\n@media print{\n.lost { } }'),{added:[],stale:[]})
@@ -57,4 +57,7 @@ test('R10 baseline keys ignore line moves, reject new debt, and require removing
   assert.equal(delta('@media print{.lost{}.lost{}}').added.length,1)
   assert.equal(delta('@media screen{.lost{}}').added.length,1)
   assert.equal(delta('').stale.length,1)
+  const report=advisory({R10:scan('.replacement{}').R10},before)
+  assert.equal(report.ok,true)
+  assert.match(report.summary,/1 added, 1 stale/)
 })

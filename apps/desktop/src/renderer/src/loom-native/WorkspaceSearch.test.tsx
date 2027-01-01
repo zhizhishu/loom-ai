@@ -74,6 +74,15 @@ async function mountSearch(initialQuery: string) {
 }
 
 describe('workspace search', () => {
+  it('clears a nonempty search without leaving the input or closing the dialog', async () => {
+    const handlers = await mountSearch('work')
+    const clear = () => host.querySelector<HTMLButtonElement>('.ln-spotlight-search button')
+    await act(async () => { clear()!.click() })
+    expect(combobox().value).toBe('')
+    expect(document.activeElement).toBe(combobox())
+    expect(clear()).toBeNull()
+    expect(handlers.onClose).not.toHaveBeenCalled()
+  })
   it('uses one visible and accessible selection across all six groups without moving input focus', async () => {
     const handlers = await mountSearch('work')
     const input = combobox()

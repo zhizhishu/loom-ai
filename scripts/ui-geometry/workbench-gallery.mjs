@@ -119,7 +119,7 @@ export async function captureGallery(browser, origin, out) {
     await browser.send('Page.navigate', { url })
     await browser.wait('location.href === ' + JSON.stringify(url) + ' && window.galleryProbe === ' + JSON.stringify(scenario === 'multi-running' ? 'multi' : 'single'))
     await waitPresent('.ln-app[data-theme="' + view.theme + '"] [data-message-id="answer"]')
-    await waitPresent('.ln-identity-pill')
+    await waitPresent('.ln-conversation')
     const liveText = scenario !== 'multi-running' ? '正在核对检查记录与表格列宽' : '我与审阅助手分头核对'
     await browser.wait(q('[data-message-id="answer"]') + '?.textContent.includes(' + JSON.stringify(liveText) + ')')
     if (browser.errors.length) throw Error(browser.errors.join('\n'))
@@ -130,16 +130,31 @@ export async function captureGallery(browser, origin, out) {
     await browser.wait(q(selector) + '.value.includes(' + JSON.stringify(text) + ')')
     await browser.wait('document.activeElement === ' + q(selector))
   }
+  const openSidebar = async () => {
+    if (await browser.evaluate(present('.ln-sidebar'))) return false
+    if (await browser.evaluate(present('.ln-chat-sidebar-toggle'))) await click('.ln-chat-sidebar-toggle')
+    else await ctrlShortcut('b', 'KeyB', 66)
+    await waitPresent('.ln-sidebar')
+    return true
+  }
+  const restoreChat = async opened => {
+    if (opened) await ctrlShortcut('b', 'KeyB', 66)
+    await waitPresent('.ln-conversation')
+  }
   const toggle = '[data-testid="run-progress-toggle"]'
   const shots = []
   try {
     for (const view of views) {
       await open(view, 'single-running')
-      const menu = '[data-testid="workspace-menu-toggle"]'
-      await click(menu)
-      await waitPresent('.ln-rail button[data-icon="home"]')
-      await browser.key('Escape')
-      await browser.wait('!' + q('.ln-rail') + ' && document.activeElement === ' + q(menu))
+      const opened = await openSidebar()
+      const menu = '[data-testid="workspace-apps-toggle"]'
+      if (await browser.evaluate(present(menu))) {
+        await click(menu)
+        await waitPresent('.ln-rail [data-icon="home"]')
+        await browser.key('Escape')
+        await browser.wait('!' + q('.ln-rail') + ' && document.activeElement === ' + q(menu))
+      }
+      await restoreChat(opened)
       await waitPresent(toggle)
       await browser.wait(q(toggle) + '?.closest(".ln-running-status")?.textContent.includes("正在处理") && ' + q(toggle) + '.getAttribute("aria-expanded") === "false"')
       await browser.wait('!' + q('.ln-run-list'))
@@ -185,7 +200,12 @@ export async function captureGallery(browser, origin, out) {
         'multi-assistant running; capsule expanded with two assistant rows; no single-chat foreground ask'))
 
       await open(view, 'single-running')
-      await click('[data-testid="quick-ask-trigger"]')
+      const quickDrawer = await openSidebar()
+      const create = '[data-testid="sidebar-create-trigger"]'
+      const quick = '[data-testid="quick-ask-trigger"]'
+      const quickOpener = await browser.evaluate(present(create)) ? create : quick
+      if (quickOpener === create) await click(create)
+      await click(quick)
       await waitPresent('[data-testid="quick-ask-dialog"]')
       await browser.wait('document.activeElement === ' + q('[data-testid="quick-ask-dialog"] textarea'))
       await click('[data-testid="quick-ask-agent-select"]')
@@ -200,7 +220,8 @@ export async function captureGallery(browser, origin, out) {
         'quick ask dialog open; assistant picker switched to reviewer; draft focused'))
 
       await click('[data-testid="quick-ask-close"]')
-      await browser.wait('!' + q('[data-testid="quick-ask-dialog"]') + ' && document.activeElement === ' + q('[data-testid="quick-ask-trigger"]'))
+      await browser.wait('!' + q('[data-testid="quick-ask-dialog"]') + ' && document.activeElement === ' + q(quickOpener))
+      await restoreChat(quickDrawer)
       const draft = '保留这份尚未发送的草稿'
       await insert('.ln-composer textarea', draft)
       await rememberGalleryEditor(browser)

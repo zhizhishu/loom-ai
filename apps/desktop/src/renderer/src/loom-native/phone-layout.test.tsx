@@ -154,11 +154,13 @@ describe('phone CSS keeps the five flows usable at 390x844', () => {
     const narrow = mediaBlocks(nativeCss, '@media(max-width:800px)')
     // 打开时侧栏占满 frame，聊天/检查器/分隔条全部撤出布局，不能聚焦、不残留半个屏幕。
     expect(narrow).toMatch(/\.ln-frame\[data-sidebar-open=true\]>\.ln-sidebar\{[^}]*inset:0[^}]*width:100%[^}]*flex:1 1 100%[^}]*border-radius:0/)
-    expect(narrow).toMatch(/\.ln-frame\[data-sidebar-open=true\]>\.ln-conversation,\.ln-frame\[data-sidebar-open=true\]>\.ln-inspector,\.ln-frame\[data-sidebar-open=true\]>\.ln-panel-resize,\.ln-frame\[data-sidebar-open=true\]>\.ln-setup-checklist\{display:none\}/)
+    for (const pane of ['conversation', 'inspector', 'panel-resize']) {
+      expect(narrow).toMatch(new RegExp(`\\.ln-frame\\[data-sidebar-open=true\\]>\\.ln-${pane}[^{]*\\{display:none`))
+    }
     // 浮层菜单里的轨道按钮复用文字行：横向撑满，有文字高度，不再是 64px 几何。
-    expect(nativeCss).toContain('.ln-rail .ln-icon{width:16px;height:16px}')
-    expect(nativeCss).toMatch(/\.ln-rail \.ln-profile-menu-item\{width:100%;justify-content:flex-start\}/)
-    expect(nativeCss).toMatch(/\.ln-rail-bottom\{display:flex;flex-direction:column;gap:2px/)
+    expect(nativeCss).toMatch(/\.ln-rail \.ln-profile-menu-item\{[^}]*width:100%[^}]*flex:none/)
+    const account = read('apps/desktop/src/renderer/src/loom-native/profile-menu.css')
+    expect(phoneApplicableCss(account)).toMatch(/\.ln-sidebar-account \.ln-icon-button[^{]*\{[^}]*min-height:44px/)
   })
 
   it('keeps the conversation and settings surfaces inside a 390px page boundary', () => {
@@ -166,7 +168,7 @@ describe('phone CSS keeps the five flows usable at 390x844', () => {
     expect(nativeCss).toMatch(/\.ln-app\{[^}]*overflow:hidden[^}]*min-width:0/)
     expect(nativeCss).toMatch(/\.ln-frame\{[^}]*min-width:0;min-height:0;overflow:hidden/)
     expect(nativeCss).toMatch(/\.ln-conversation\{[^}]*min-width:0;min-height:0[^}]*overflow:hidden/)
-    expect(phone).toMatch(/\.ln-transcript\s*\{[^}]*padding:\s*8px 12px 16px[^}]*--ln-message-gap:\s*16px/)
+    expect(phone).toMatch(/\.ln-transcript\s*\{[^}]*--ln-chat-inset:\s*12px[^}]*--ln-message-gap:\s*16px/)
     expect(nativeCss).toMatch(/\.ln-transcript\s*\{[^}]*gap:\s*var\(--ln-message-gap\)/)
     expect(phone).toMatch(/\.ln-message\.is-user\s*\{(?=[^}]*max-width:\s*90%)(?=[^}]*margin-inline-start:\s*auto)/)
 
@@ -181,7 +183,6 @@ describe('phone CSS keeps the five flows usable at 390x844', () => {
     expect(settingsCss).toMatch(/\.ln-settings\{[^}]*flex:1;[^}]*min-height:0/)
     expect(settingsPhone).toMatch(/\.ln-settings-list\{[^}]*width:auto;[^}]*overflow:visible/)
     expect(settingsPhone).toMatch(/\.ln-settings-body\{[^}]*min-height:0/)
-    expect(settingsPhone).toMatch(/\.ln-settings-body\{[^}]*padding:18px 14px 40px/)
 
     // 两个当前电话层里没有超过 390 的固定 min-width；94px 的 inspector select 也在内。
     for (const layer of [phone, settingsPhone]) {
@@ -242,47 +243,26 @@ describe('phone CSS keeps the five flows usable at 390x844', () => {
     // 任务进度：任务卡按内容长高，标题和时间可换行，不再被 60px 固定高裁掉。
     expect(phone).toMatch(/\.ln-task-card\{height:auto;min-height:56px\}/)
     expect(phone).toMatch(/\.ln-task-firstline\{flex-wrap:wrap;row-gap:2px\}/)
-    // 引导随抽屉断点折叠，按真实高度占位；抽屉打开时不保留空行。
-    const guide = mediaBlocks(read('apps/desktop/src/renderer/src/loom-native/first-run.css'), '@media(max-width:800px)')
-    expect(guide).toContain('.ln-frame:has(>.ln-setup-checklist){flex-direction:column}')
-    const landscape = mediaBlocks(guide, '@media(min-width:480px) and (max-height:500px)')
-    expect(landscape).toContain('.ln-frame:has(>.ln-setup-checklist){flex-direction:row}')
-    expect(guide).toContain('.ln-frame:has(>.ln-sidebar,>.ln-inspector)>.ln-setup-checklist{display:none}')
-    expect(guide).toContain('.ln-setup-checklist[data-compact]{position:static;transform:none;flex:none;margin:8px 12px 4px;width:auto')
-    expect(guide).toContain('max-height:clamp(58px,35%,360px);overflow:auto')
+    // The guide belongs to the sidebar and scrolls internally on short screens.
+    const guide = phoneApplicableCss(read('apps/desktop/src/renderer/src/loom-native/first-run.css'))
+    expect(guide).toMatch(/\.ln-setup-checklist ol\{[^}]*overflow:auto/)
+    expect(guide).not.toMatch(/\.ln-setup-checklist\{[^}]*position:(fixed|absolute)/)
+    expect(guide).toMatch(/\.ln-setup-checklist header \.ln-icon-button\{[^}]*height:44px/)
     // 输入区底边至少留 8px；Home 条更高时取安全区。
     expect(at390).toMatch(/\.ln-app:has\(\.ln-composer-area\)\s*\{[^}]*padding-bottom:\s*0/)
     expect(at390).toMatch(/\.ln-composer-area\s*\{[^}]*padding(?:-bottom)?:[^}]*max\(\s*8px\s*,\s*env\(safe-area-inset-bottom/)
     expect(phone).toMatch(/\.ln-send-error\{position:absolute/)
     expect(phone).toMatch(/\.ln-send-error\{[^}]*bottom:calc\(100% - 4px\)/)
-    const appSource = read('apps/desktop/src/renderer/src/loom-native/LoomApp.tsx')
-    expect(appSource).toContain("window.matchMedia('(max-width: 800px)')")
-    // Close ordinary panels on narrow screens, not a live reader or an unsaved editor.
-    expect(appSource).toContain('const readerDocked = artifactRoute?.docked === true')
-    expect(appSource).toContain('if (compact && !capabilityDirty && !readerDocked) setInspectorOpen(false)')
-    expect(appSource).toContain('const sidebarOpen = compact ? mobileList : desktopSidebar')
-    expect(appSource).toContain('data-testid="workspace-menu-toggle"')
     expect(mediaAppliesAt390('(max-width:520px)')).toBe(true)
     expect(phoneApplicableCss(nativeCss)).toMatch(/\.ln-composer\{padding:4px 6px;min-height:54px;border-radius:27px/)
     expect(nativeCss).toMatch(/\.ln-composer-footer>textarea,[^{]+\{[^}]*min-width:0[^}]*font-size:16px/)
-    // 顶栏在 320/390 只占一条与聊天头合并的 44px 白底栏：工作区菜单、前进后退、搜索、工作、快问、头像全部可达且≥ 44px，不再出现第二条 56px 高栏。
-    expect(nativeCss).toMatch(/\.ln-chat-header\{position:relative;display:flex;align-items:center;justify-content:center;gap:6px;height:50px;flex:0 0 50px;padding:0 48px/)
-    expect(phone).toMatch(/\.ln-topbar\{height:44px;flex-basis:44px;grid-template-columns:auto minmax\(0,1fr\) auto;padding-inline:4px;gap:0;overflow-x:auto;scrollbar-width:none\}/)
-    // 顶栏铺白与聊天面合并，侧栏仍是柔灰 #f7f7f8。
-    expect(productCss).toMatch(/\.ln-topbar\{background:var\(--ln-bg\)\}/)
-    expect(phone).toMatch(/\.ln-topbar \.ln-icon-button,\.ln-top-work,\.ln-search-trigger,\.ln-user-button,\.ln-topbar \.ln-update-badge\{min-width:44px;min-height:44px\}/)
-    expect(phone).toMatch(/\.ln-topbar \.ln-icon-button\{width:44px;height:44px\}/)
-    expect(phone).toMatch(/\.ln-top-work\{width:44px;height:44px;padding:0;background:transparent\}/)
-    expect(phone).toMatch(/\.ln-user-button\{width:44px;height:44px\}/)
-    expect(phone).toMatch(/\.ln-search-trigger\{justify-self:center;width:44px;height:44px;padding:0;border:0;background:transparent\}/)
+    expect(phone).toMatch(/\.ln-sidebar-head \.ln-icon-button\{width:44px;height:44px/)
     expect(phone).toMatch(/\.ln-chat-header\{height:44px;flex-basis:44px\}/)
-    // 快速问题触发按钮和菜单开关都靠 .ln-icon-button 规则拿到 44px；不隐藏任何顶栏功能。
-    expect(phone).not.toMatch(/\.ln-topbar\{[^}]*display:\s*none/)
     expect(phone).toMatch(/\.ln-portal \.ln-rail \.ln-profile-menu-item\{min-height:44px\}/)
     // 批准：授权卡自己滚动，聊天记录不会被一张长卡挤成 0 高；选项色必须压过基础按钮底色，不能白字落白底。
     expect(phone).toMatch(/\.ln-approval-request\{max-height:min\(46dvh,340px\);overflow:auto\}/)
     expect(nativeCss).toMatch(/\.ln-approval-request>div\{display:flex;gap:8px;flex-wrap:wrap/)
-    expect(productCss).toMatch(/\.ln-approval-request button\.is-once\{background:var\(--ln-blue\)!important;color:#fff\}/)
+    expect(productCss).toMatch(/\.ln-approval-request button\.is-once\{background:var\(--ln-primary\)!important;color:var\(--ln-primary-text\)\}/)
     expect(productCss).toMatch(/\.ln-approval-request button\.is-persistent\{background:var\(--ln-soft-fill\)!important;color:var\(--ln-text\)\}/)
     // 看附件：附件卡占满消息列，长文件名省略而不是撑出横向滚动。
     expect(phone).toMatch(/\.ln-message-files\{width:100%;max-width:100%\}/)
@@ -295,7 +275,7 @@ describe('phone CSS keeps the five flows usable at 390x844', () => {
     expect(at390).not.toMatch(/\.ln-(?:sidebar|inspector)\s*(?:,[^{]*)?\{[^}]*backdrop-filter:\s*blur\(/)
     const controls = phoneApplicableCss(read('apps/desktop/src/renderer/src/loom-native/controls.css'))
     expect(controls).toMatch(/\.ln-surface-dialog\s*\{[^}]*background:\s*var\(--ln-bg\);[^}]*backdrop-filter:\s*none;/)
-    expect(phone).toMatch(/\.ln-composer\{backdrop-filter:blur\(12px\);/)
+    expect(at390).not.toMatch(/\.ln-composer\{[^}]*backdrop-filter:blur\(/)
   })
 
   it('collapses the settings navigation to one bar at 760px and expands it on demand', () => {
@@ -323,9 +303,8 @@ describe('phone CSS keeps the five flows usable at 390x844', () => {
     // 没有任何超过触达尺寸的固定 min-width 能把 390px 视图撑出横向滚动。
     const fixedWidths = [...settingsPhone.matchAll(/min-width:(\d+)px/g)].map(match => Number(match[1]))
     expect(fixedWidths.every(width => width <= 44)).toBe(true)
-    // 桌面两栏保持现状：收起栏不出现，分区列为 232px 的第一栏。
+    // 桌面保留分区导航，正文可独立滚动，不锁定分栏宽度。
     expect(settingsCss).toMatch(/\.ln-settings-current\{display:none\}/)
-    expect(settingsCss).toMatch(/\.ln-settings-list\{[^}]*flex:0 0 232px/)
     expect(settingsCss).toMatch(/\.ln-settings-body\{[^}]*overflow:auto/)
   })
 

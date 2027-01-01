@@ -104,7 +104,7 @@ export function GroupNameField({ name, disabled, onChange }: {
 }) {
   const counter = groupNameCounter(name)
   return <>
-    <input aria-label={uiAttribute('群聊名称')} placeholder={uiAttribute('不填就用成员的名字')} maxLength={GROUP_NAME_MAX_LENGTH}
+    <input data-dialog-initial-focus aria-label={uiAttribute('群聊名称')} placeholder={uiAttribute('不填就用成员的名字')} maxLength={GROUP_NAME_MAX_LENGTH}
       disabled={disabled} value={name ?? ''} onChange={event => onChange(event.target.value)}/>
     <small className="ln-name-count">{counter.shown}</small>
     <small className="ln-name-limit" aria-live="polite">{counter.atLimit ? GROUP_NAME_LIMIT_NOTICE : ''}</small>
@@ -331,7 +331,7 @@ export function RoomDialog({ open, environment, agents, initialAgentId, initialM
         {mode === 'group'
           ? <label className="ln-field"><span>{<UiText zh={"群名称（可选）"} />}</span><GroupNameField name={draft.name} disabled={busy || creationUnknown} onChange={value => patch({ name: value || null })}/></label>
           : <>
-            <label className="ln-field"><span>{<UiText zh={"工作名称"} />}</span><input data-testid="room-work-name" aria-label={uiAttribute('工作名称')} placeholder={uiAttribute('例如：制作活动报名页')} maxLength={200} disabled={busy || creationUnknown} value={draft.name ?? ''} onChange={event => patch({ name: event.target.value || null })}/></label>
+            <label className="ln-field"><span>{<UiText zh={"工作名称"} />}</span><input data-dialog-initial-focus data-testid="room-work-name" aria-label={uiAttribute('工作名称')} placeholder={uiAttribute('例如：制作活动报名页')} maxLength={200} disabled={busy || creationUnknown} value={draft.name ?? ''} onChange={event => patch({ name: event.target.value || null })}/></label>
             <label className="ln-field"><span>{<UiText zh={"想要什么结果？"} />}</span><textarea data-testid="room-work-goal" aria-label={uiAttribute('工作目标')} rows={4} maxLength={12000} placeholder={uiAttribute('例如：手机上能填写报名表，提交后显示确认信息')} disabled={busy || creationUnknown} value={goal} onChange={event => { setGoal(event.target.value); setChanged(true); setError(''); if (!creationUnknown) workAttempt.current = undefined }}/></label>
           </>}
         <div className="ln-panel-title"><h3>{<UiText zh={"邀请助手"} />}</h3><small>{uiAttribute('已选 {0} 位', draft.memberAgentIds.length)}</small></div>
@@ -612,8 +612,8 @@ export function RoomMembersDialog({
       {available.length > 0 ? <>
         <div className="ln-panel-title"><h3>{uiAttribute('添加协作助手')}</h3><small>{uiAttribute('加入后不会自动发消息')}</small></div>
         <div className="ln-room-people" role="group" aria-label={uiAttribute('添加协作助手')}>
-          {available.map(agent => <label className="ln-room-person" key={agent.agentId}>
-            <input type="checkbox" checked={selected.includes(agent.agentId)} disabled={locked}
+          {available.map((agent, index) => <label className="ln-room-person" key={agent.agentId}>
+            <input type="checkbox" data-dialog-initial-focus={index === 0 ? true : undefined} checked={selected.includes(agent.agentId)} disabled={locked}
               onChange={() => setSelected(current => current.includes(agent.agentId) ? current.filter(id => id !== agent.agentId) : [...current, agent.agentId])}/>
             <Avatar agent={agent} size={28}/>
             <span className="ln-member-copy"><strong>{displayAgentName(agent)}</strong><small>{displayAgentRole(agent) || uiAttribute('助手')}</small><MemberRuntimeLine agent={agent}/></span>
@@ -621,7 +621,7 @@ export function RoomMembersDialog({
         </div>
       </> : <div className="ln-members-quick-add">
         <small>{uiAttribute('可用的助手都在群里了')}</small>
-        {onQuickCreateAssistant && <button type="button" className="ln-text-action" disabled={locked} onClick={onQuickCreateAssistant}>
+        {onQuickCreateAssistant && <button type="button" data-dialog-initial-focus className="ln-text-action" disabled={locked} onClick={onQuickCreateAssistant}>
           <Icon name="plus" size={14}/>{uiAttribute('新建助手')}
         </button>}
       </div>}

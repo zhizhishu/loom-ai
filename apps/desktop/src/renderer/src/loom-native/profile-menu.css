@@ -1,10 +1,22 @@
 @layer components {
-/* 头像菜单（ProfileMenu）的样式。
- * 头像和工作区菜单挂在顶栏上，首屏就能打开；样式必须跟 ProfileMenu.tsx 同块加载，
- * 不能放进懒加载的 settings-page.css（否则没进过设置页时菜单完全没有样式）。 */
+/* The account and app menus load with the sidebar, before the lazy settings chunk. */
+.ln-sidebar-account{display:flex;align-items:center;gap:4px;flex:0 0 52px;height:52px;padding-inline:12px;border-top:1px solid var(--ln-soft-line)}
+.ln-sidebar-account .ln-user-button{display:flex;align-items:center;gap:9px;flex:1;min-width:0;min-height:38px;padding:4px 6px;text-align:start;border-radius:10px;color:var(--ln-text)}
+.ln-sidebar-account .ln-user-button:is(:hover,[data-state=open]),.ln-sidebar .ln-icon-button[data-state=open]{background:var(--ln-hover)}
+.ln-user-initial{display:grid;place-items:center;flex:0 0 32px;height:32px;border-radius:10px;background:var(--ln-selected);font-size:13px;font-weight:600;box-shadow:inset 0 0 0 1px var(--ln-soft-line)}
+.ln-user-name{min-width:0;font-size:13px;font-weight:550;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ln-sidebar-account .ln-icon-button{width:32px;height:32px}
+.ln-app .ln-sidebar-account button.ln-update-badge{width:26px;flex:none;min-height:32px;justify-content:center;padding:0;background:transparent}
+.ln-sidebar-account .ln-update-badge::before{content:'';width:8px;height:8px;border-radius:50%;background:currentColor}
+.ln-sidebar-account .ln-update-badge:is(:hover,:focus-visible)::before{display:none}
+.ln-sidebar-account .ln-update-badge>span,.ln-sidebar-account .ln-update-badge:not(:hover,:focus-visible)>.ln-icon{display:none}
+@media(max-width:800px),(pointer:coarse){.ln-sidebar-account .ln-user-button,.ln-sidebar-account .ln-icon-button,.ln-app .ln-sidebar-account button.ln-update-badge{min-height:44px;min-width:44px}}
 .ln-portal .ln-profile-menu{
   z-index:var(--ln-z-menu);
-  min-width:196px;
+  min-width:min(196px,calc(100vw - 24px));
+  max-height:var(--radix-dropdown-menu-content-available-height);
+  overflow-y:auto;
+  overscroll-behavior:contain;
   max-width:min(280px,calc(100vw - 24px));
   padding:5px;
   border:1px solid var(--ln-glass-line);
@@ -35,6 +47,7 @@
   outline:none;
 }
 @media(max-width:520px),(pointer:coarse){.ln-profile-menu-item{min-height:44px}}
+.ln-profile-menu-item[data-disabled]{opacity:.48;cursor:default}
 .ln-profile-menu-item[data-highlighted]{
   background:var(--ln-state-hover,var(--ln-soft-fill));
 }

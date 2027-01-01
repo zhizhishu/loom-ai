@@ -58,13 +58,12 @@ export function MemberAvatar({
   // renderable ref gets the one shape+color pair this agentId always resolves to,
   // instead of the black name badge. An unknown saved shape id stays a resource
   // failure and falls through to the initials.
+  const generated = parsed === null ? defaultBotAvatar(agentId, builtinPiPrimary) : null
   const botAvatar = parsed?.kind === 'bot'
     ? savedBotShape && parsed.color
       ? { shape: savedBotShape, color: parsed.color }
       : null
-    : parsed === null
-      ? defaultBotAvatar(agentId, builtinPiPrimary)
-      : null
+    : generated
   const fallbackColor = defaultBotAvatarColor(agentId)
   const style = {
     '--member-avatar-accent': identityColorToken(agentId),
@@ -91,6 +90,7 @@ export function MemberAvatar({
         <OpenBotAvatar
           definition={botAvatar.shape.definition}
           color={botAvatar.color}
+          organic={generated?.organic}
           // The surrounding member-avatar span owns the accessible name.
           label=""
           className="member-avatar-bot"

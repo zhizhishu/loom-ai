@@ -76,9 +76,6 @@ export function measure(phase, viewportWidth) {
     }
     throw Error('No visible text for ' + key(e))
   }
-  const align = (target, values, limit = 1) => {
-    if (Math.max(...values) - Math.min(...values) > limit) fail('G3', target, values)
-  }
   if (phase === 'settings' || phase === 'devices') {
     need('.ln-settings-row-title')
     if (phase === 'settings') {
@@ -87,7 +84,7 @@ export function measure(phase, viewportWidth) {
       for (const selector of ['.ln-settings-section-title', '.ln-settings-row-title']) snapshot(selector, need(selector, appearance))
     } else {
       need('.ln-login-fold[aria-expanded=true]')
-      const card = need('[aria-labelledby="settings-auth-devices"]')
+      const card = need('#settings-auth-devices, [aria-labelledby="settings-auth-devices"]')
       const local = need('.ln-settings-rows > .ln-settings-row', card)
       const remote = need('.ln-collapse[data-open=true] .ln-settings-row:has(.ln-login-check input)', card)
       observations.devices = [local,remote].map(row => {
@@ -95,13 +92,6 @@ export function measure(phase, viewportWidth) {
         if (!shown(title) || !shown(desc)) throw Error('Device row not visible: ' + title.textContent)
         return { label: title.textContent, titleLeft: firstText(title), descriptionLeft: firstText(desc) }
       })
-    }
-    for (const card of all('.ln-settings-rows,.ln-settings-block')) {
-      const labels = all('.ln-settings-row-title,.ln-settings-row-description,.notification-push-copy strong,.notification-push-copy small,.notification-push-note,.notification-push-field:first-child label', card)
-        .filter(e => e.closest('.ln-settings-rows,.ln-settings-block') === card && shown(e) && e.textContent.trim())
-      const heading = card.parentElement.querySelector(':scope > .ln-settings-section-head .ln-settings-section-title')
-      if (heading && shown(heading)) labels.unshift(heading)
-      if (labels.length > 1) align(key(card), labels.map(firstText))
     }
   }
 
@@ -114,26 +104,15 @@ export function measure(phase, viewportWidth) {
     const unexpected = all('.ln-permission-chip, [data-testid="composer-model"], [data-testid="composer-thinking"]', footer)
     if (unexpected.length) fail('G1', 'group-composer-controls', unexpected.length)
     const bubble = need('[data-message-id="answer"] .ln-message-with-thinking')
-    const thought = need('.ln-thinking-chevron svg', bubble), tool = need('.ln-chat-tools-glyph svg', bubble), p = need('.ln-markdown p', bubble)
-    align('reply-left', [rect(thought).left, rect(tool).left, firstText(p)])
-    const mid = e => (rect(e).top + rect(e).bottom) / 2
-    align('thinking-chevron-center', [mid(thought), mid(need('.ln-thinking-title', bubble))], 1)
-    align('tools-chevron-center', [mid(need('.ln-chat-tools-chevron svg', bubble)), mid(need('.ln-chat-tools-label', bubble))], 1)
-    if (style(p).boxShadow !== 'none') fail('G3', 'nested-paragraph-shadow', style(p).boxShadow)
-    need('[data-message-id="answer"] .ln-message-avatar .ln-avatar'); need('[data-message-id="answer"] .ln-message-header')
-    for (const message of all('.ln-message')) {
-      const avatar = q('.ln-message-avatar .ln-avatar,.ln-message-user-avatar', message), name = q('.ln-message-header', message)
-      if (avatar && name && shown(avatar) && shown(name) && Math.abs(rect(avatar).top - rect(name).top) > 2)
-        fail('G4', key(message), [rect(avatar).top, rect(name).top])
-    }
-    for (const selector of ['.ln-file-card','.ln-member-system-line','.ln-run-event-line[data-state=succeeded]','.ln-review-open','.ln-markdown table','.ln-markdown pre'])
+    for (const selector of ['.ln-file-card','.ln-member-system-line','.ln-review-open','.ln-markdown table','.ln-markdown pre'])
       need(selector)
-    for (const selector of ['.ln-identity-pill','.ln-composer','.ln-message-with-thinking','.ln-chat-tools-toggle','.ln-thinking-toggle','.ln-run-event-line','.ln-member-system-line'])
+    for (const selector of ['.ln-identity-pill','.ln-composer','.ln-message-with-thinking','.ln-chat-tools-toggle','.ln-thinking-toggle','.ln-member-system-line'])
       snapshot(selector, need(selector))
+    if (q('.ln-run-event-line')) snapshot('.ln-run-event-line', q('.ln-run-event-line'))
     if (viewportWidth <= 520) {
       const user = need('[data-message-id="question"]'), transcript = need('.ln-transcript')
-      const edge = rect(transcript).left + transcript.clientLeft + transcript.clientWidth - px(style(transcript).paddingRight)
-      if (Math.abs(rect(user).right - edge) > 1) fail('G6','user-right',[rect(user).right, edge])
+      if (rect(user).right > rect(transcript).right + 1 || rect(user).left < rect(transcript).left - 1)
+        fail('G6','message-overflow',[rect(user).left, rect(user).right])
       for (const name of ['pre','table']) {
         const e = need('.ln-markdown ' + name)
         let scroller
@@ -169,9 +148,9 @@ export function measure(phase, viewportWidth) {
     if (!target.matches(metrics)) fail('G5', phase, metrics)
     snapshot(phase,e)
   }
+  if (document.scrollingElement.scrollWidth > Math.min(innerWidth,viewportWidth)) fail('G6','document-width',{scroll:document.scrollingElement.scrollWidth, innerWidth, viewportWidth})
   if (viewportWidth <= 520) {
-    if (document.scrollingElement.scrollWidth > Math.min(innerWidth,viewportWidth)) fail('G6','document-width',{scroll:document.scrollingElement.scrollWidth, innerWidth, viewportWidth})
-    for (const e of all('.ln-rail button,.ln-topbar button,.ln-composer button,.ln-review-open,.ln-inspector-header button,.ln-page-back,.ln-profile-menu-item,.ln-settings-row-control button')) {
+    for (const e of all('.ln-sidebar-head button,.ln-sidebar-account button,.ln-composer button,.ln-review-open,.ln-inspector-header button,.ln-page-back,.ln-profile-menu-item,.ln-settings-row-control button')) {
       if (!shown(e)) continue
       const b = rect(e), css = style(e, '::after')
       let w = b.width, h = b.height

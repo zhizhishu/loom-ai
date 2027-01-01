@@ -159,8 +159,25 @@ describe('account views', () => {
     expect(button(security, '导出我的数据')).toBeDefined()
     const list = render(port, 'devices')
     expect(sections(list)).toEqual(['settings-auth-devices'])
+    expect(walk(list).find(row => row.props.id === 'settings-auth-devices')?.props.title).toBeUndefined()
+    expect(walk(render(port)).find(row => row.props.id === 'settings-auth-devices')?.props.title).toBe('登录设备')
     expect(walk(list).find(row => row.props.rows === devices)?.props.currentId).toBe(devices[1].deviceId)
     expect(allText(list)).not.toContain('设置密码')
+  })
+
+  it('describes the export scope without a table count and confirms before preparing files', async () => {
+    shell.reset()
+    const api = { ...port, prepareMyExport: vi.fn(async () => ({ url: 'blob:export', filename: 'data.gz', expiresAt: 10 })) }
+    render(api, 'security')
+    await shell.flush()
+    const security = render(api, 'security')
+    expect(walk(security).find(row => row.props.title === '导出我的数据')?.props.description).toBe('导出空间数据与文件清单，不含密码或登录凭据')
+    click(button(security, '导出我的数据'))
+    const confirm = render(api, 'security')
+    expect(bodyText(confirm)).toContain('超过 4 MiB 的文件只列在清单中')
+    expect(bodyText(confirm)).not.toContain('9 张数据表')
+    click(button(confirm, '取消'))
+    expect(api.prepareMyExport).not.toHaveBeenCalled()
   })
 
   it('confirms before signing out other devices and keeps only failures selected after refresh', async () => {

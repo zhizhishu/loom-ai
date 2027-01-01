@@ -23,19 +23,20 @@ const mediaBlocks = (css: string, query: string): string => {
 
 describe('large-screen conversation column', () => {
   it('aligns the transcript column with the composer and the settings track', () => {
-    expect(native).toMatch(/\.ln-results,\.ln-transcript\{[^}]*width:min\(100%,800px\);margin-inline:auto/)
-    expect(native).toMatch(/\.ln-results,\.ln-transcript\{[^}]*gap:var\(--ln-message-gap\)/)
-    expect(native).toMatch(/\.ln-composer-area\{[^}]*width:min\(100%,800px\);margin-inline:auto/)
-    expect(native).toMatch(/\.ln-settings-surface\{[^}]*width:min\(860px,100% - 40px\);height:min\(660px,100% - 40px\)/)
-    expect(settings).toMatch(/\.ln-settings-list\{[^}]*flex:0 0 232px/)
+    expect(native).toMatch(/\.ln-transcript\{[^}]*width:100%;[^}]*overflow-y:auto/)
+    expect(native).toMatch(/\.ln-transcript-inner\{[^}]*margin-inline:auto[^}]*gap:var\(--ln-message-gap\)/)
+    expect(native).toMatch(/\.ln-transcript-inner\{[^}]*padding-inline:var\(--ln-chat-inset\)/)
+    const readableWidth = (selector: string) => native.split(selector + '{')[1]?.split('}')[0].match(/(?:^|;)width:([^;]+)/)?.[1]
+    expect(readableWidth('.ln-transcript-inner')).toBeTruthy()
+    expect(readableWidth('.ln-transcript-inner')).toBe(readableWidth('.ln-composer-area'))
+    expect(native).toMatch(/\.ln-settings-surface\{[^}]*overflow:hidden/)
     expect(settings).toMatch(/\.ln-settings-content\{[^}]*overflow-wrap:anywhere/)
     // 正文与输入同列（含内边距）：桌面 24、1200 下 20、980 下 16、手机 12。
-    expect(native).toMatch(/\.ln-results,\.ln-transcript\{[^}]*padding:12px 24px 24px/)
-    expect(native).toMatch(/\.ln-composer-area\{[^}]*padding:0 24px 16px/)
-    expect(mediaBlocks(native, '@media(max-width:1200px)')).toMatch(
-      /\.ln-transcript\{padding-left:20px;padding-right:20px\}\.ln-composer-area\{padding-left:20px;padding-right:20px\}/)
-    expect(mediaBlocks(native, '@media(max-width:980px)')).toMatch(
-      /\.ln-transcript,\.ln-composer-area\{padding-left:16px;padding-right:16px\}/)
+    for (const [breakpoint, inset] of [[1200, 20], [980, 16]]) {
+      const viewport = mediaBlocks(native, `@media(max-width:${breakpoint}px)`)
+      expect(viewport).toContain(`--ln-chat-inset:${inset}px`)
+      expect(viewport).toContain(`padding-inline:${inset}px`)
+    }
   })
 
   it('keeps the full-bleed workspace and the workspace menu out of a permanent rail', () => {
@@ -67,14 +68,12 @@ describe('large-screen conversation column', () => {
 
   it('keeps the 320/390 phone and landscape rules intact', () => {
     const phone = mediaBlocks(native, '@media(max-width:520px)')
-    expect(phone).toMatch(/\.ln-transcript\{padding:8px 12px 16px;--ln-message-gap:16px\}/)
+    expect(phone).toMatch(/\.ln-transcript\{[^}]*--ln-chat-inset:12px/)
     expect(phone).toMatch(/\.ln-message\.is-user\{max-width:90%;margin-inline-start:auto\}/)
     expect(phone).toMatch(/\.ln-composer-area\{padding:0 12px;padding-bottom:max\(8px,env\(safe-area-inset-bottom\)\)\}/)
     expect(phone).toMatch(/\.ln-approval-request\{max-height:min\(46dvh,340px\);overflow:auto\}/)
-    // 390px 单行顶栏：与聊天头同为 44px 白底合并为一条，所有顶栏控件保住 44px 触达。
-    expect(phone).toMatch(/\.ln-topbar\{height:44px;flex-basis:44px;grid-template-columns:auto minmax\(0,1fr\) auto;padding-inline:4px;gap:0;overflow-x:auto;scrollbar-width:none\}/)
-    expect(product).toMatch(/\.ln-topbar\{background:var\(--ln-bg\)\}/)
-    expect(phone).toMatch(/\.ln-topbar \.ln-icon-button,\.ln-top-work,\.ln-search-trigger,\.ln-user-button,\.ln-topbar \.ln-update-badge\{min-width:44px;min-height:44px\}/)
+    expect(phone).toMatch(/\.ln-sidebar-head \.ln-icon-button\{width:44px;height:44px/)
+    expect(native).toMatch(/\.ln-conversations\{[^}]*flex:1;[^}]*overflow:auto/)
     expect(phone).toMatch(/\.ln-portal \.ln-rail \.ln-profile-menu-item\{min-height:44px\}/)
     expect(phone).toMatch(/\.ln-chat-header\{height:44px;flex-basis:44px\}/)
     for (const [, width] of phone.matchAll(/min-width\s*:\s*([0-9]*\.?[0-9]+)px/gi)) expect(Number(width)).toBeLessThanOrEqual(390)
@@ -83,8 +82,8 @@ describe('large-screen conversation column', () => {
 
 describe('sidebar row hierarchy', () => {
   it('quiets the repeated primary badge while keeping status affordances', () => {
-    expect(native).toMatch(/\.ln-primary-copy strong em\{[^}]*color:var\(--ln-muted\)/)
-    expect(native).not.toMatch(/\.ln-primary-copy strong em\{[^}]*background:/)
+    expect(native).toMatch(/\.ln-row-head em\{[^}]*color:var\(--ln-muted\)/)
+    expect(native).toMatch(/\.ln-conversation-row:is\([^)]*:focus-within[^)]*\) \.ln-conversation-more/)
     for (const selector of ['.ln-row-status', '.ln-working-dot', '.ln-unread-dot', '.ln-row-status em']) {
       expect(native).toContain(selector + '{')
     }

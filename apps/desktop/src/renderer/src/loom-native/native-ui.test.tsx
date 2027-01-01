@@ -13,6 +13,8 @@ import type {
 import type { WorkBundle, LoomArtifact, LoomCandidate, LoomTask, ConversationItem, WorkControlFacts } from './types'
 import type { PiQuestion } from './pi-questions'
 import { Sidebar } from './Sidebar'
+import { OpenBotAvatar } from '../OpenBotAvatar'
+import { defaultBotAvatar } from '../default-bot-avatar'
 import { AgentMarkdown } from './AgentMarkdown'
 import { workStatus, attentionFactsFromWork, flattenWork } from './Inspector'
 import { Inspector } from './Inspector'
@@ -60,6 +62,19 @@ describe('native reference frontend boundaries', () => {
     expect(html).toContain('Actual conversation'); expect(html).toContain('Latest actual reply')
     expect(html).toContain('aria-current="page"');expect(html).toContain('ln-unread-dot')
     expect(html).not.toMatch(/unified-sidebar|camp-nav|mission-rail|使命板|项目目录/)
+  })
+  it('uses stable organic silhouettes, unique gradient ids and a dedicated primary face', () => {
+    const face = defaultBotAvatar('agent-1')!
+    expect(defaultBotAvatar('agent-1')?.organic).toEqual(face.organic)
+    expect(defaultBotAvatar('agent-1', true)?.organic.shape).toBe('loom')
+    expect(defaultBotAvatar('other', true)?.organic.color).toBe(defaultBotAvatar('agent-1', true)?.organic.color)
+    const avatar = () => createElement(OpenBotAvatar, { definition: face.shape.definition, color: face.color, organic: face.organic, label: 'Nova' })
+    const html = renderToStaticMarkup(createElement('div', null, avatar(), avatar()))
+    expect(html).toContain(`data-organic-shape="${face.organic.shape}"`)
+    const gradients = [...html.matchAll(/<radialGradient id="([^"]+)"/g)].map(match => match[1])
+    expect(new Set(gradients).size).toBe(4)
+    expect(html.match(/<rect /g)).toHaveLength(4)
+    expect(html).not.toContain('animateTransform')
   })
   it('offers one group-chat entry and an assistant-first empty state', () => {
     const html = renderToStaticMarkup(createElement(Sidebar,{agents:[],items:[],selectedId:null,loading:false,onSelect:()=>{},onCreate:()=>{},onCollapse:()=>{}}))
@@ -378,6 +393,13 @@ describe('workspace dock empty states (Mikka empty.tsx)', () => {
     onArtifact: () => {}, onOpenConversation: () => {}, loading: false,
     onCreateWork: () => {}, onConnectDevice: () => {}
   }))
+  it('leads with a workspace heading, reachable controls and four tabs', () => {
+    const html = dock('work')
+    expect(html).toMatch(/<aside[^>]*><header class="ln-inspector-header"/)
+    expect(html).toContain('aria-label="关闭右侧面板"')
+    expect(html.match(/role="tab"/g)).toHaveLength(4)
+    expect(html).not.toContain('ln-dock-hero')
+  })
   it('gives every tab the same empty structure with a next step', () => {
     const work = dock('work')
     expect(work).toContain('data-slot="empty"')
