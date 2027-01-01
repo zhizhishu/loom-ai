@@ -202,7 +202,7 @@ export function QuickNewBotForm({ environment, agents, openConversation = true, 
 
   return <form className="ln-qc-form" onSubmit={event => { event.preventDefault(); void submit() }}>
     <label className="ln-field ln-qc-name"><span>{<UiText zh={"名字"} />}</span>
-      <input autoFocus aria-label={uiAttribute('新助手名称')} value={name} maxLength={40} disabled={busy}
+      <input autoFocus data-dialog-initial-focus aria-label={uiAttribute('新助手名称')} value={name} maxLength={40} disabled={busy}
         placeholder={uiAttribute('例如：小禾')}
         onBlur={() => setTouched(true)}
         onChange={event => { setName(event.target.value); edited() }}/>

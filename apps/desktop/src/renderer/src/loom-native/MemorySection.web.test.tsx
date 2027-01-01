@@ -180,7 +180,9 @@ async function mountSettings(request: ReturnType<typeof fixture>, readySelector 
 describe('Memory settings: single-column feed', () => {
   it('offers an empty library as a reference, not a promise to follow memory in every chat', async () => {
     const host = await mountSettings(fixture(method => method === 'memory.list' ? { memories: [], capacities: [] } : undefined), '.ln-mem-empty')
-    expect(host.querySelector('.ln-mem-empty')?.textContent).toContain('在相关对话中参考')
+    expect(host.querySelector('.ln-mem-header p')?.textContent).toBe('每位助手的记忆相互独立。')
+    expect(host.querySelector('.ln-mem-empty h3')?.textContent).toBe('还没有记忆')
+    expect(host.querySelector('.ln-mem-empty')?.textContent).toContain('写下偏好，供助手在相关对话中参考。')
     expect(host.textContent).not.toContain('每次对话都会照着做')
   })
 

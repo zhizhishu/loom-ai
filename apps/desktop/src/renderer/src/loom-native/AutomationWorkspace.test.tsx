@@ -141,13 +141,14 @@ async function type(input: HTMLInputElement | HTMLTextAreaElement, value: string
   await flush()
 }
 
-async function select(control: HTMLSelectElement, value: string): Promise<void> {
-  const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(control), 'value')?.set
-  await act(async () => {
-    setter?.call(control, value)
-    control.dispatchEvent(new Event('change', { bubbles: true }))
-  })
+async function select(control: HTMLButtonElement, value: string): Promise<void> {
+  const labels: Record<string, string> = { cron: '自定义', weekly: '每周', hourly: '每小时', monthly: '每月', days: '特定周几', once: '仅一次', closed: '已停用', manual: '手动触发' }
+  await act(async () => { control.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })) })
   await flush()
+  const option = Array.from(document.querySelectorAll<HTMLElement>('[role="menuitemradio"]'))
+    .find(item => item.textContent?.trim() === (labels[value] ?? value))
+  if (!option) throw new Error(`missing choice ${value}`)
+  await click(option)
 }
 
 async function submit(form: HTMLFormElement): Promise<void> {
@@ -212,7 +213,7 @@ describe('previewing an unsaved schedule', () => {
     return {
       client, host,
       panel: host.querySelector<HTMLElement>('.ln-automation-preview')!,
-      repeat: host.querySelector<HTMLSelectElement>('select[aria-label="重复"]')!
+      repeat: host.querySelector<HTMLButtonElement>('button[aria-label="重复"]')!
     }
   }
 
@@ -335,7 +336,7 @@ describe('previewing an unsaved schedule', () => {
     await select(repeat, 'monthly')
     await advance(250)
     expect(client.calls.at(-1)?.params).toEqual({ scheduleKind: 'cron', scheduleExpr: '30 9 1 * *', timezone: 'local' })
-    await select(host.querySelector<HTMLSelectElement>('select[aria-label="每月第几日"]')!, '15')
+    await select(host.querySelector<HTMLButtonElement>('button[aria-label="每月第几日"]')!, '15')
     await advance(250)
     expect(client.calls.at(-1)?.params).toEqual({ scheduleKind: 'cron', scheduleExpr: '30 9 15 * *', timezone: 'local' })
     await select(repeat, 'days')
@@ -381,7 +382,9 @@ describe('previewing an unsaved schedule', () => {
     await select(repeat, 'monthly')
     await advance(250)
     expect(client.calls.at(-1)?.params).toMatchObject({ scheduleKind: 'cron', timezone: 'local' })
-    expect(host.querySelector('select[aria-label="时区"]')).toBeNull()
+    expect(host.querySelector('button[aria-label="时区"]')).toBeNull()
+    expect(host.querySelector('select')).toBeNull()
+    expect(host.querySelectorAll('.ln-automation-card')).toHaveLength(3)
     expect(panel.textContent).toContain("这个时间无法运行：Automation schedules use the scheduler's local timezone")
   })
 })
@@ -404,7 +407,7 @@ describe('the 定时任务 workspace reads Core and sends the shared command pay
     await submit(searchForm)
     expect(client.calls.at(-1)).toMatchObject({ method: 'automations.list', params: { status: 'all', query: '简报' } })
 
-    const filterSelect = host.querySelector<HTMLSelectElement>('.ln-automation-filter select')!
+    const filterSelect = host.querySelector<HTMLButtonElement>('.ln-automation-filter button[aria-label="筛选定时任务"]')!
     await select(filterSelect, 'closed')
     expect(client.calls.at(-1)).toMatchObject({ method: 'automations.list', params: { status: 'closed', query: '简报' } })
   })
@@ -421,7 +424,7 @@ describe('the 定时任务 workspace reads Core and sends the shared command pay
     const detail = host.querySelector('.ln-automation-form')!
     await type(detail.querySelector<HTMLInputElement>('input')!, '新任务')
     await type(detail.querySelector<HTMLTextAreaElement>('textarea')!, '请整理今天的待办')
-    await select(detail.querySelectorAll<HTMLSelectElement>('select')[1]!, 'manual')
+    await select(detail.querySelector<HTMLButtonElement>('button[aria-label="重复"]')!, 'manual')
     await click(button(host, '保存'))
 
     const call = client.calls.find((entry) => entry.method === 'automations.create')!
@@ -589,7 +592,7 @@ describe('the 定时任务 workspace reads Core and sends the shared command pay
     const detail = host.querySelector('.ln-automation-form')!
     await type(detail.querySelector<HTMLInputElement>('input')!, '每小时巡检')
     await type(detail.querySelector<HTMLTextAreaElement>('textarea')!, '整理最新进展')
-    await select(detail.querySelectorAll<HTMLSelectElement>('select')[1]!, 'hourly')
+    await select(detail.querySelector<HTMLButtonElement>('button[aria-label="重复"]')!, 'hourly')
     await type(host.querySelector<HTMLInputElement>('input[aria-label="分钟"]')!, '30')
     await click(button(host, '保存'))
     const call = client.calls.find((entry) => entry.method === 'automations.create')!
@@ -628,7 +631,7 @@ describe('the 定时任务 workspace reads Core and sends the shared command pay
     })
     const host = await mount(createElement(AutomationWorkspace, { environment: environment(client), agents: AGENTS, onOpenThread: () => {} }))
     await click(rowButton(host, '每日简报'))
-    expect(host.querySelector<HTMLSelectElement>('select[aria-label="每月第几日"]')?.value).toBe('15')
+    expect(host.querySelector<HTMLButtonElement>('button[aria-label="每月第几日"]')?.textContent).toBe('15')
     expect(host.querySelector<HTMLInputElement>('input[aria-label="时间"]')?.value).toBe('10:00')
     await click(button(host, '保存'))
     const call = client.calls.find((entry) => entry.method === 'automations.update')!

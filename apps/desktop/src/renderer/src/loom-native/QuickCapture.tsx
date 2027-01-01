@@ -9,6 +9,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent
 } from 'react'
+import { createPortal } from 'react-dom'
 import { useUiText } from '../interface-language'
 import { FormMessage } from './Controls'
 import { Icon } from './icons'
@@ -92,6 +93,7 @@ type DragState =
   | { pointerId: number; mode: 'resize'; corner: CaptureCorner; startRect: CaptureRect; previous: CaptureRect }
 
 export type QuickCaptureProps = {
+  triggerHost?: HTMLElement | null
   onFile(file: File | null): void
   disabled?: boolean
   file: File | null
@@ -138,7 +140,7 @@ function previewSize(frame: CaptureFrameSize, availableWidth: number): CaptureFr
   }
 }
 
-export function QuickCapture({ onFile, disabled = false, file: confirmedFile, scope }: QuickCaptureProps) {
+export function QuickCapture({ onFile, disabled = false, file: confirmedFile, scope, triggerHost }: QuickCaptureProps) {
   const t = useUiText()
   const instructionsId = useId()
   const reviewTitleId = useId()
@@ -593,11 +595,14 @@ export function QuickCapture({ onFile, disabled = false, file: confirmedFile, sc
       ]
     : []
 
+  const trigger = captureAvailable && <button type="button" className="ln-qa-chip" data-testid="quick-capture-start"
+    disabled={disabled || phase === 'requesting'} onClick={() => { void startCapture() }}>
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+      <circle cx="12" cy="12" r="7.5"/><path d="M12 1v6m0 10v6M1 12h6m10 0h6"/>
+    </svg><span>{phase === 'requesting' ? t('正在选择屏幕…') : t('框选屏幕')}</span>
+  </button>
   return <div ref={captureRoot} data-testid="quick-capture">
     {file && <div data-testid="quick-capture-confirmed">
-      <p className="ln-computer-target-hint" data-testid="quick-capture-keep-hint">
-        {t('仅使用这张已确认的截图。移除附件即可清除，交给助手时只加入新对话草稿。')}
-      </p>
       <PendingAttachments files={attachments} onRemove={() => {
         if (disabled) return
         setWithdrawn(true)
@@ -675,24 +680,13 @@ export function QuickCapture({ onFile, disabled = false, file: confirmedFile, sc
             </button>
           </div>
         </section>
-      : captureAvailable
-        ? <div className="ln-computer-target">
-            <button type="button" className="ln-action" data-testid="quick-capture-start"
-              disabled={disabled || phase === 'requesting'}
-              onClick={() => { void startCapture() }}>
-              <Icon name="image" size={15}/>
-              <span>{phase === 'requesting' ? t('正在选择屏幕…') : t('框选屏幕')}</span>
-            </button>
-            {phase === 'requesting' && <>
-              <span role="status">{t('请在系统窗口中选择要截取的屏幕。')}</span>
-              <button type="button" className="ln-action" onClick={cancelPreview}>{t('取消')}</button>
-            </>}
-          </div>
-        : notice !== 'unsupported'
-          ? <p className="ln-computer-target-hint" data-testid="quick-capture-unsupported">
-              {t('当前环境不支持屏幕框选，可改用系统截图后粘贴。')}
-            </p>
-          : null}
+      : <>
+        {triggerHost ? createPortal(trigger, triggerHost) : triggerHost === undefined && trigger}
+        {phase === 'requesting' && <div className="ln-form-actions">
+          <span role="status">{t('请在系统窗口中选择要截取的屏幕。')}</span>
+          <button type="button" className="ln-action" onClick={cancelPreview}>{t('取消')}</button>
+        </div>}
+      </>}
     {noticeView && <FormMessage error={noticeView.error}>{noticeView.text}</FormMessage>}
     {review && reviewTarget && !disabled && <section role="dialog" aria-labelledby={reviewTitleId}
       data-testid="quick-capture-review-dialog">

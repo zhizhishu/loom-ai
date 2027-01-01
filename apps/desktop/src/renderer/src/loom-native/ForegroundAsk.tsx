@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import type { ThreadClient } from '../camp-client'
 import { useUiText } from '../interface-language'
+import './quick-ask.css'
 import { knownSubagentUsage, subagentUsageText } from './subagent-usage'
 import { VoiceDraft } from './VoiceDraft'
 
@@ -309,15 +310,17 @@ export function ForegroundAsk({ controller, onClose, draft, plainText, canSupple
   const durationText = typeof durationMs === 'number' && Number.isSafeInteger(durationMs) && durationMs >= 0
     ? t('实际耗时 {0} 毫秒', durationMs) : null
   const cacheText = typeof cacheReadTokens === 'number' ? subagentUsageText({ cacheReadTokens }) : null
-  return <section className="ln-composer" data-testid="foreground-ask"
+  return <section className="ln-composer ln-foreground-ask" data-testid="foreground-ask"
     aria-label={t('前台快问')} aria-busy={controller.pending || undefined}
     onKeyDown={event => {
       if (event.key !== 'Escape' || composing.current || event.nativeEvent.isComposing || event.keyCode === 229 || event.defaultPrevented) return
       event.stopPropagation(); onClose?.()
     }}>
-    <small className="ln-composer-hint">{t('使用前台配置，不存历史。')}</small>
-    <div className="ln-form-actions" role="group" aria-label={t('当前输入的去向')}>
+    <div className="ln-foreground-heading">
+      <small className="ln-composer-hint">{t('使用前台配置，不存历史。')}</small>
       {onClose && <button type="button" className="ln-action" data-testid="foreground-close" onClick={onClose}>{t('返回对话')}</button>}
+    </div>
+    <div className="ln-foreground-modes" role="group" aria-label={t('当前输入的去向')}>
       <button type="button" className="ln-action" data-testid="foreground-mode-ask"
         aria-pressed={activeMode === 'ask'} onClick={() => setSupplementChoice(null)}>{t('前台快问')}</button>
       <button type="button" className="ln-action" data-testid="foreground-mode-supplement"
@@ -334,7 +337,7 @@ export function ForegroundAsk({ controller, onClose, draft, plainText, canSupple
       <button type="button" className="ln-action is-primary" data-testid="foreground-route-confirm-button"
         onClick={confirmRoute}>{t('发送补充到当前执行')}</button>
     </div>}
-    {activeMode === 'ask' && <form className="ln-composer-footer" onSubmit={event => event.preventDefault()}>
+    {activeMode === 'ask' && <form className="ln-composer-footer ln-qa-composer" onSubmit={event => event.preventDefault()}>
       <input autoFocus={!!onClose} type="text" data-testid="foreground-ask-input" aria-label={t('前台快问问题')}
         placeholder={t('问一个短问题…')} value={controller.text} autoComplete="off"
         onCompositionStart={() => { composing.current = true }}

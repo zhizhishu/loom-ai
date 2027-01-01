@@ -1,3 +1,13 @@
 @layer components {
 .ln-form-stack { min-inline-size: 0; margin: 0; padding: 0; border: 0; }
+.ln-settings .ln-cap-block { min-width: 0; margin: 0; }
+.ln-settings .ln-cap-block .ln-cap-search { margin: 0; padding: 9px 12px; }
+.ln-settings .ln-cap-block .ln-cap-search input { min-width: 0; }
+.ln-settings .ln-cap-block .ln-review-card {
+  border: 1px solid var(--ln-soft-line, rgba(0,0,0,.08));
+  border-radius: 16px;
+  background: var(--ln-bg, #fff);
+}
+.ln-settings .ln-cap-block .ln-form-actions { margin-top: 10px; padding-top: 10px; }
+.ln-settings .ln-cap-block .ln-form-actions .ln-action { margin: 0; }
 }

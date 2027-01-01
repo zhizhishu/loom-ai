@@ -138,7 +138,8 @@ function MailForm({ port, initial, onDraftChange }: MailSettingsProps & { initia
   }
 
   return <>
-    <form className="ln-settings-rows ln-settings-inset ln-admin-panel" autoComplete="off" onSubmit={event => { event.preventDefault(); save() }}>
+    <form className="ln-settings-rows ln-settings-inset ln-admin-panel ln-admin-mail" autoComplete="off" aria-busy={busy === 'save'}
+      onSubmit={event => { event.preventDefault(); save() }}>
       <fieldset className="ln-admin-form" disabled={managed || !!busy || !port.saveAdminMailConfig}>
         <div className="ln-admin-tabs ln-admin-wide ln-segment-tabs" role="group" aria-label={t('发信方式')}>
           {(['smtp', 'http', 'auto'] as const).map(mode =>
@@ -192,14 +193,14 @@ function MailForm({ port, initial, onDraftChange }: MailSettingsProps & { initia
         </>}
         {!managed && <footer className="ln-form-actions ln-admin-wide">
           {message === '已保存' && <small role="status">{t(message)}</small>}
-          <button className="ln-action is-primary" type="submit" disabled={!dirty}>{busy === 'save' ? t('正在保存…') : t('保存发信设置')}</button>
+          <button className="ln-action is-primary" type="submit" disabled={!dirty || !!busy || !port.saveAdminMailConfig}>{busy === 'save' ? t('正在保存…') : t('保存发信设置')}</button>
         </footer>}
       </fieldset>
       {(!ready || !port.testMail) && <small>{!port.testMail ? t('暂不支持发送测试邮件')
         : dirty || saved.source === 'none' ? t('先保存发信配置后再测试')
           : !saved.originReady ? t('请先在服务器上设置公开访问地址') : t('发信服务尚未启用')}</small>}
     </form>
-    {ready && port.testMail && <form className="ln-settings-rows ln-settings-inset ln-admin-panel ln-admin-test"
+    {ready && port.testMail && <form className="ln-settings-rows ln-settings-inset ln-admin-panel ln-admin-test" aria-busy={busy === 'test'}
       onSubmit={event => { event.preventDefault(); send() }}>
       <label className="ln-field"><span>{t('收件邮箱')}</span>
         <input type="email" autoComplete="off" required value={recipient} disabled={!!busy}

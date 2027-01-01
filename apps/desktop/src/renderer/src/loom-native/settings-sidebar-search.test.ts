@@ -18,6 +18,14 @@ describe('settings search', () => {
     expect(matches('  ')).toEqual(visibleSettingsSections().map(row => row.id))
   })
 
+  it.each([
+    ['mcp', 'mcp'], ['工具连接', 'mcp'], ['skill', 'skill'], ['Rules', 'rule'], ['Hook', 'hook'],
+    ['插件市场', 'market'], ['发现市场', 'market'], ['已安装与配置', 'installed'], ['导入', 'import'], ['新建', 'create']
+  ])('makes the plugin control for %s both discoverable and addressable', (query, slot) => {
+    expect(matches(query)).toContain('connections')
+    expect(settingsSearchAnchor('connections', query)).toBe(`[data-slot="plugin-${slot}"]`)
+  })
+
   it('restricts member, invite, mail and audit targets to the owner section', () => {
     for (const [index, query] of ['member 成员', '邀请 invite', 'mail 邮箱', '审计 audit'].entries()) {
       expect(matches(query)).toEqual([])

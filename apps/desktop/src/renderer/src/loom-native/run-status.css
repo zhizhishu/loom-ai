@@ -2,6 +2,9 @@
 /* Scope this refinement to the existing LOOM material/theme tokens. */
 .ln-run-dialog{width:min(760px,calc(100vw - 32px))!important;max-width:calc(100vw - 32px)!important;max-height:calc(100dvh - 48px);overflow:auto}
 .ln-run-panel{padding:4px 22px 24px;min-width:0;overflow-wrap:anywhere}
+.ln-run-dialog .ln-field textarea,.ln-run-dialog textarea{resize:none}
+.ln-run-dialog :is(.ln-run-toolbar,.ln-run-state)[tabindex="-1"]:focus{outline:none}
+.ln-run-dialog .ln-run-toolbar button{border-radius:999px;background:var(--ln-soft-fill);padding:6px 12px}
 .ln-run-goal{padding:12px 0 20px}.ln-run-goal h2{font-size:19px;line-height:1.4;font-weight:650}
 .ln-run-line{display:flex;justify-content:space-between;align-items:baseline;gap:14px;min-width:0}
 .ln-run-line strong,.ln-run-line h2{min-width:0;overflow-wrap:anywhere}
@@ -9,7 +12,7 @@
 .ln-run-description{margin-top:8px!important;line-height:1.65}.ln-run-meta,.ln-run-hint{overflow-wrap:anywhere;font-size:13px;color:var(--ln-muted)!important;margin-top:6px!important;line-height:1.6}
 .ln-run-group{padding:18px 0;border-top:1px solid var(--ln-soft-line,var(--ln-line))}.ln-run-group h3{font-size:14px;font-weight:650;margin-bottom:8px!important}
 .ln-run-list{list-style:none;padding:0;margin:10px 0 0;display:grid;gap:10px}
-.ln-run-task,.ln-run-artifact,.ln-run-completion{background:var(--ln-soft-fill,var(--ln-card));border:1px solid color-mix(in srgb,var(--ln-text) 6%,transparent);border-radius:14px;padding:12px 14px;min-width:0}
+.ln-run-task,.ln-run-artifact,.ln-run-completion{background:var(--ln-bg,#fff);border:1px solid var(--ln-soft-line, rgba(0, 0, 0, 0.08));border-radius:14px;padding:12px 14px;min-width:0}
 .ln-run-file{display:flex;align-items:center;gap:12px;width:100%;padding:4px 0!important;text-align:left;border-radius:6px}
 .ln-run-file>span{flex:1;min-width:0}.ln-run-file strong,.ln-run-file small{display:block;overflow-wrap:anywhere}.ln-run-file small{font-size:12px;color:var(--ln-muted);margin-top:3px}
 .ln-run-facts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:14px 0 0;padding-top:10px;border-top:1px solid var(--ln-soft-line,var(--ln-line))}
@@ -39,7 +42,8 @@
 .ln-running-status>.ln-action.is-danger{flex:0 0 auto;min-height:28px;padding:2px 10px;border-radius:999px;font-size:12px}
 .ln-run-activity,.ln-run-event-line,.ln-member-system-line,.ln-subagent-line,.ln-wake-restore{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:8px;padding:8px 0;margin:0;min-width:0;color:var(--ln-muted);font-size:12px;line-height:20px;text-align:center;overflow-wrap:anywhere}
 .ln-run-event-chip{max-width:min(100%,16rem);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-button.ln-run-event-chip{padding:0;text-decoration:underline;text-underline-offset:3px}
+button.ln-run-event-chip{padding:0;text-decoration:none}
+button.ln-run-event-chip:is(:hover,:focus-visible){color:var(--ln-text)}
 .ln-subagent-pulse,.ln-subagent-state,.ln-subagent-detail{min-width:0;max-width:100%}
 .ln-subagent-detail{font:inherit}
 

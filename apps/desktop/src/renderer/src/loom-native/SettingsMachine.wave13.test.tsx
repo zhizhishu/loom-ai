@@ -7,6 +7,8 @@ import { ThreadClientProvider, type ThreadClient } from '../camp-client'
 import type { AdapterInstallation, AgentProfile, ExecutionNodeRecord } from '@contracts'
 import { nodeTime } from '../nodes-model'
 import { ConnectionsSection, DeviceSection, RuntimeSection } from './SettingsMachine'
+import { settingsSearchAnchor } from './settings-sidebar-search'
+import { SettingsPage } from './SettingsPage'
 
 vi.mock('./Controls', async original => ({
   ...await original<typeof import('./Controls')>(),
@@ -123,16 +125,93 @@ afterEach(() => {
 
 it('opens Skills without a filesystem scan and switches global libraries in place', async () => {
   await act(async () => root.render(<ConnectionsSection {...props}/>))
-  const tabs = Array.from(host.querySelectorAll('[data-testid^="plugins-"]'))
-  expect(tabs.map(tab => tab.getAttribute('data-testid'))).toEqual([
-    'plugins-skill', 'plugins-mcp', 'plugins-rule', 'plugins-hook', 'plugins-market', 'plugins-import'
-  ])
+  const labels = (selector: string) => Array.from(host.querySelectorAll(selector), el => el.textContent)
+  expect(labels('.ln-capability-tabs button')).toEqual(['发现市场', '已安装与配置', '工具连接'])
+  expect(button('已安装与配置').getAttribute('aria-pressed')).toBe('true')
+  expect(labels('.ln-plugin-filters button')).toEqual(['技能 Skill', '规则 Rules', '钩子 Hooks', '已配 MCP'])
+  expect(labels('.ln-plugin-actions button')).toEqual(['新建', '从本机导入'])
+  for (const query of ['mcp', 'skill', 'rule', 'hook', '插件市场', '导入']) {
+    expect(host.querySelectorAll(settingsSearchAnchor('connections', query)!)).toHaveLength(1)
+  }
+  expect(request).not.toHaveBeenCalled()
   expect(host.querySelector('[data-hub="skill"]')).not.toBeNull()
   for (const kind of ['rule', 'hook']) {
     await click(host.querySelector<HTMLButtonElement>(`[data-testid="plugins-${kind}"]`)!)
     expect(host.querySelector(`[data-hub="${kind}"]`)).not.toBeNull()
+    expect(host.querySelector('.ln-plugin-filters [aria-pressed=true]')?.getAttribute('data-slot')).toBe(`plugin-${kind}`)
   }
   expect(catalog).not.toHaveBeenCalled()
+  await click(button('从本机导入'))
+  expect(catalog).toHaveBeenCalledTimes(1)
+  await click(button('已安装与配置'))
+  expect(host.querySelector('[data-hub="hook"]')).not.toBeNull()
+})
+
+it('keeps one phone heading and highlights search results without activating them', async () => {
+  const media = vi.spyOn(window, 'matchMedia').mockImplementation(query => ({
+    matches: query === '(max-width:760px)', media: query, onchange: null,
+    addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {}, dispatchEvent: () => true
+  }))
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    await act(async () => root.render(<SettingsPage section="connections" environment={owner} theme="day" agents={[]}
+      onTheme={() => {}} onSection={() => {}} onManageAssistants={() => {}} onChanged={() => {}} onStartWorkspace={() => {}}/>))
+    const toggle = host.querySelector<HTMLButtonElement>('header .ln-settings-toggle')!
+    const panel = host.querySelector<HTMLElement>('[data-settings-panel]')!
+    expect(host.querySelectorAll('h1')).toHaveLength(1)
+    expect(toggle.parentElement?.querySelector('h1')?.textContent).toBe('插件与扩展')
+    expect(host.querySelector('main h1')).toBeNull()
+    expect(panel.hidden).toBe(true)
+    await click(toggle)
+    expect(panel.hidden).toBe(false)
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    const input = panel.querySelector('input')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '插件市场')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await click(panel.querySelector<HTMLButtonElement>('[data-settings-section="connections"]')!)
+    expect(panel.hidden).toBe(true)
+    const result = host.querySelector('[data-slot="plugin-market"]')!
+    expect(result.classList.contains('is-search-highlight')).toBe(true)
+    expect(result.getAttribute('aria-pressed')).toBe('false')
+    expect(document.activeElement).toBe(result)
+    expect(request).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(1599)
+    expect(result.classList.contains('is-search-highlight')).toBe(true)
+    vi.advanceTimersByTime(1)
+    expect(result.classList.contains('is-search-highlight')).toBe(false)
+  } finally { vi.useRealTimers(); media.mockRestore() }
+})
+
+it('does not discard a dirty MCP draft on a filter search or before confirming an import switch', async () => {
+  request.mockResolvedValue({ exists: true, configDigest: 'revision', permissionIssue: false, servers: [] })
+  const dirty = vi.fn()
+  const render = (searchJump?: { selector: string }) => act(async () => root.render(
+    <ConnectionsSection {...props} environment={owner} onDirtyChange={dirty} searchJump={searchJump}/>))
+  await render()
+  await click(button('已配 MCP'))
+  await click(button('新建'))
+  const input = host.querySelector<HTMLInputElement>('[aria-label="MCP 连接名称"]')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'draft')
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  expect(dirty).toHaveBeenLastCalledWith(true)
+  const selector = settingsSearchAnchor('connections', 'rule')!
+  await render({ selector })
+  expect(host.querySelector(selector)?.textContent).toBe('规则 Rules')
+  expect(host.querySelector('[role="dialog"]')).toBeNull()
+  await click(button('规则 Rules'))
+  await click(button('继续编辑'))
+  expect(input.isConnected).toBe(true)
+  expect(input.value).toBe('draft')
+  await click(button('从本机导入'))
+  expect(catalog).not.toHaveBeenCalled()
+  await click(button('放弃并切换'))
+  expect(catalog).toHaveBeenCalledTimes(1)
+  expect(dirty).toHaveBeenLastCalledWith(false)
+  expect(input.isConnected).toBe(false)
 })
 
 it('keeps a rejected home change editable; only a confirmed change triggers a rescan', async () => {
@@ -348,7 +427,8 @@ it('binds HTTP detection to the verified owner and drops it on permission loss',
   const render = (owner: boolean, userId = 'owner') => act(async () => root.render(<ConnectionsSection {...props}
     environment={{ ...environment, admin: owner ? { viewer: { role: 'owner', userId } } : undefined } as BusinessEnvironment}/>))
   await render(false)
-  await click(button('工具 MCP'))
+  await click(button('工具连接'))
+  expect(button('新建').disabled).toBe(true)
   await click(host.querySelector<HTMLElement>('[data-mcp-detail] > summary')!)
   expect(host.querySelector<HTMLDetailsElement>('[data-mcp-detail]')?.open).toBe(true)
   expect(host.querySelector('[data-mcp-assign]')).toBeNull()
@@ -519,6 +599,7 @@ it('offers the matching loom-node kit download on the first pairing step', async
   await mountNodes(list, vi.fn())
   await click(button('连接新电脑'))
   const dialog = host.querySelector('[role="dialog"]')!
+  expect(dialog.querySelector('.ln-device-progress strong')?.textContent).toBe('选择系统')
   const link = dialog.querySelector('a')!
   expect(link.getAttribute('href')).toBe('https://github.com/zhizhishu/loom-ai/releases')
   expect(link.getAttribute('target')).toBe('_blank')

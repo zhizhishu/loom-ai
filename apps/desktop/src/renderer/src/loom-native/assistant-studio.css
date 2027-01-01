@@ -87,15 +87,17 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.ln-studio .ln-segment-tabs { padding: 4px 2px; }
+.ln-studio .ln-segment-tabs { padding: 4px; border-radius: 999px; }
+.ln-studio .ln-segment-tabs button, .ln-studio .ln-form-actions .ln-action { border-radius: 999px; }
+.ln-studio :is(.ln-field, .ln-settings-card) textarea, .ln-studio textarea { resize: none; }
 .ln-studio .ln-studio-tabs {
   max-width: calc(100% - 2 * var(--studio-pad));
   margin: 0 var(--studio-pad);
-  background: transparent;
-  gap: 6px;
+  background: var(--ln-soft-fill);
+  gap: 4px;
 }
 .ln-studio .ln-studio-tabs button { border-radius: 999px; padding: 7px 12px; }
-.ln-studio .ln-studio-tabs button.is-selected { background: var(--ln-soft-fill); box-shadow: none; }
+.ln-studio .ln-studio-tabs button.is-selected { background: var(--ln-bg, #fff); box-shadow: 0 1px 3px #00000012; }
 .ln-portal .ln-studio .ln-segment-tabs button:focus-visible {
   outline: none;
   box-shadow: inset 0 0 0 2px var(--ln-focus);
@@ -112,7 +114,7 @@
 .ln-studio .ln-qc-form > .ln-form-actions { margin-inline: calc(-1 * var(--studio-pad)); padding-inline: var(--studio-pad); }
 .ln-studio .ln-studio-main > .ln-form-message { margin-inline: var(--studio-pad); }
 .ln-studio .ln-runtime-zone.is-builtin > .ln-runtime-select-grid { grid-template-columns: minmax(0, 326px); }
-.ln-studio .ln-settings-card { border-color: transparent; background: var(--ln-soft-fill); box-shadow: none; }
+.ln-studio .ln-settings-card { border: 1px solid var(--ln-soft-line, rgba(0, 0, 0, 0.08)); border-radius: 14px; background: var(--ln-bg, #fff); box-shadow: 0 1px 4px #00000004; }
 .ln-studio .ln-settings-card-stack { gap: 12px; }
 
 @media (max-width: 800px) {
