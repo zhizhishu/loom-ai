@@ -3,7 +3,7 @@ import type { ExecutionNodePairing, ExecutionNodeRecord } from '@contracts'
 import type { DeviceFilter } from './nodes-model'
 import {
   canConfirmRevoke, currentRevokeTarget, deviceMatchesFilter, deviceScreenCapability,
-  formatRemaining, newOnlineNodes, pairingCommand, remoteNodes
+  formatRemaining, newOnlineNodes, nodeTime, pairingCommand, remoteNodes
 } from './nodes-model'
 
 const ticket: ExecutionNodePairing = {
@@ -44,6 +44,27 @@ describe('node kit pairing', () => {
     expect(formatRemaining(61_000, 0)).toBe('01:01')
     expect(formatRemaining(61_000, 60_999)).toBe('00:01')
     expect(formatRemaining(61_000, 61_100)).toBe('00:00')
+  })
+})
+
+describe('node timestamps', () => {
+  it('renders valid ISO in local time and keeps the original ISO for time dateTime', () => {
+    const iso = '2026-11-03T12:00:00Z'
+    const view = nodeTime(iso)
+    expect(view.dateTime).toBe(iso)
+    expect(view.text).toBe(new Date(iso).toLocaleString('zh-CN', {
+      year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false
+    }))
+    expect(view.text).not.toBe(iso)
+    expect(nodeTime('2026-10-01').dateTime).toBe('2026-10-01')
+  })
+
+  it('falls back for empty, null and invalid timestamps without emitting an invalid dateTime', () => {
+    for (const value of ['', '   ', null, undefined, 'not-a-date', '2026-13-40', '2026-02-30T12:00:00Z']) {
+      const view = nodeTime(value)
+      expect(view.text).toBe('时间未知')
+      expect(view.dateTime).toBeUndefined()
+    }
   })
 })
 

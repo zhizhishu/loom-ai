@@ -3,7 +3,7 @@ import { createElement } from 'react'
 import { readFileSync } from 'node:fs'
 import { Writable } from 'node:stream'
 import { renderToPipeableStream, renderToStaticMarkup } from 'react-dom/server'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { changeInterfaceLanguage } from '../interface-language'
 import { languageTestApi } from '../interface-language-test-api'
 import { SETTINGS_NAV_PANEL_ID, SettingsSidebar, settingsItemUpToSearch, settingsNavEscape, settingsSearchKeyAction } from './SettingsSidebar'
@@ -145,7 +145,7 @@ describe('settings page parts', () => {
 import type { BusinessEnvironment } from '../business-environment'
 import { ConnectionsSection, RUNTIMES } from './SettingsMachine'
 import { McpBadges } from './CapabilityLibrary'
-import { chooseSettingsSection, guardSettingsLeave, SectionErrorBoundary, SettingsPage, type SettingsPageProps } from './SettingsPage'
+import { chooseSettingsSection, guardSettingsLeave, highlightSettingsTarget, SectionErrorBoundary, SettingsPage, type SettingsPageProps } from './SettingsPage'
 import type { SettingsSectionId } from './settings-sections'
 
 // SSR runs render only (no effects), so the Host is a stub whose every call resolves.
@@ -219,6 +219,48 @@ function renderPageStreamed(section: SettingsSectionId, environment: BusinessEnv
     })
   })
 }
+
+describe('settings search navigation', () => {
+  afterEach(() => { vi.useRealTimers() })
+
+  it('renders searchable targets without opening a tab, generating a pairing code or checking an engine', () => {
+    expect(page('account')).toContain('id="settings-profile"')
+    expect(page('connections')).toContain('data-slot="plugin-mcp"')
+    expect(page('devices')).toContain('id="settings-pair"')
+    expect(page('runtime')).toContain('id="settings-model-help"')
+    expect(page('users', adminEnvironment())).toContain('ln-cloud-accounts')
+    expect(page('users')).not.toContain('ln-cloud-accounts')
+    expect(sidebar('邮箱 invite')).toContain('data-settings-section="users"')
+    const member = renderToStaticMarkup(createElement(SettingsSidebar, {
+      sections: visibleSettingsSections(), current: 'account', query: '邮箱 invite', onQuery() {}, onSelect() {}
+    }))
+    expect(member).toContain('没有匹配的设置')
+    expect(member).not.toContain('data-settings-section="users"')
+  })
+
+  it.each([true, false])('centers the hit for 1600ms and clears it on early navigation (reduce: %s)', reduced => {
+    vi.useFakeTimers()
+    const target = {
+      tabIndex: reduced ? 0 : -1, hasAttribute: () => false, removeAttribute: vi.fn(),
+      classList: { add: vi.fn(), remove: vi.fn() }, scrollIntoView: vi.fn(), focus: vi.fn(), click: vi.fn()
+    }
+    const highlight = () => highlightSettingsTarget(target as unknown as HTMLElement, reduced)
+    highlight()
+    expect(target.scrollIntoView).toHaveBeenCalledWith({ block: 'center', behavior: reduced ? 'auto' : 'smooth' })
+    expect(target.focus).toHaveBeenCalledWith({ preventScroll: true })
+    expect(target.click).not.toHaveBeenCalled()
+    expect(target.classList.add).toHaveBeenCalledWith('is-search-highlight')
+    vi.advanceTimersByTime(1599)
+    expect(target.classList.remove).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(1)
+    expect(target.classList.remove).toHaveBeenCalledWith('is-search-highlight')
+    expect(target.removeAttribute).toHaveBeenCalledTimes(reduced ? 0 : 1)
+    const leave = highlight()
+    leave()
+    expect(vi.getTimerCount()).toBe(0)
+    expect(target.classList.remove).toHaveBeenCalledTimes(2)
+  })
+})
 
 describe('settings page', () => {
   it('keeps local profiles on one page and only offers web tabs for available ports', () => {

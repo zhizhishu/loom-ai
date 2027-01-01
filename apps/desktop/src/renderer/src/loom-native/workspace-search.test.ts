@@ -1,4 +1,7 @@
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
+import { WorkspaceSearch } from './WorkspaceSearch'
 import { searchWorkspace } from './workspace-search'
 import type { AgentProfile, ConversationItem, WorkBundle } from './types'
 
@@ -18,6 +21,15 @@ const bundles = [{
 }] as unknown as WorkBundle[]
 
 describe('workspace search from Core read projections', () => {
+  it('labels blank-query projections as quick open, not usage history', () => {
+    const html = renderToStaticMarkup(createElement(WorkspaceSearch, {
+      query: ' ', results: searchWorkspace(' ', conversations, [], []), onQuery() {}, onClose() {},
+      onDestination() {}, onConversation() {}, onAssistant() {}, onWork() {}, onArtifact() {}
+    }))
+    expect(html).toContain('role="status">快速打开</p>')
+    expect(html).not.toContain('最近使用')
+    expect(html).toContain('Website launch')
+  })
   it('finds work by title and description across the workspace', () => {
     const found = searchWorkspace('LANDING keyboard', conversations, agents, bundles)
     expect(found.work.map(row => row.task.taskId)).toEqual(['task'])

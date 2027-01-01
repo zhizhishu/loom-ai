@@ -28,7 +28,15 @@ describe('workspace navigation destinations', () => {
     expect(hits('Data & diagnostics', 'en')).toEqual(['settings:diagnostics'])
   })
 
-  it('keeps blank searches for recents and does not offer executable shortcuts', () => {
+  it('excludes management by default and only includes it for explicit admin visibility', () => {
+    for (const query of ['invite 成员', '审计 audit', 'mail 邮箱']) {
+      expect(hits(query)).toEqual([])
+      expect(searchWorkspaceDestinations(query, key => key, { admin: false })).toEqual([])
+      expect(searchWorkspaceDestinations(query, key => key, { admin: true }).map(hit => hit.id)).toEqual(['users'])
+    }
+  })
+
+  it('keeps blank searches for quick open and does not offer executable shortcuts', () => {
     expect(hits('   ')).toEqual([])
     expect(hits('new thread')).toEqual([])
     expect(hits('run automation')).toEqual([])

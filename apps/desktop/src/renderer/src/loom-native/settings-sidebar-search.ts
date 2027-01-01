@@ -1,66 +1,84 @@
-// LOOM 设置导航的检索规则（自有实现）。
-//
-// 搜索只决定“哪些分区还留在列表里”：不改分区顺序、不改分组、不触发任何读取，也不缓存结果。
-// 命中范围固定为一组分区的全部文字——分组英文名、分组中文名、分区名、分区的可访问名、
-// 分区关键词、跨语言别名——在这一个函数里算，侧栏与将来任何搜索结果都不会各算一套。
+// 设置搜索只读分区表和固定别名。不从用户输入构造选择器，也不加载任何分区数据。
 import type { SettingsSectionId } from './settings-sections'
 
-/** 分区名之外的跨语言别名：英文界面下也能用 mcp / model 这类词找到中文标题的分区，
- *  旧的分区名（notification / shortcut）并进偏好设置后仍然能找到原来那一页。 */
-export const SETTINGS_SECTION_KEYWORDS: Partial<Record<SettingsSectionId, readonly string[]>> = {
-  users: ['member', 'invite', 'permission', 'admin', 'role', 'audit', 'mail', 'login'],
-  preferences: ['notification', 'notify', 'shortcut', 'keyboard', 'language', 'theme', 'enter', 'send', '回车发送'],
-  connections: ['mcp', 'skill', 'tool', 'hook', 'rule', 'import'],
-  runtime: ['claude', 'codex', 'dsh', 'pi', 'model'],
-  devices: ['node', 'pair', 'device'],
-  workspace: ['project', 'directory', 'root', 'folder']
+// AdminConsole 的四个标签始终挂载；只定位标签，不代替用户切换（切换会读取数据）。
+const adminTab = (index: number) => `.ln-cloud-accounts [role="tablist"] > [role="tab"]:nth-child(${index})`
+
+// 别名与落点放在一起。具体控件排在泛称前，例如「插件 MCP」应指向 MCP 而不是技能。
+const anchors: Record<SettingsSectionId, readonly [string, string][]> = {
+  users: [
+    ['invite 邀请', adminTab(2)], ['mail 邮箱 邮件 发信', adminTab(3)], ['audit 审计', adminTab(4)],
+    ['login 登录', '.ln-cloud-accounts .ln-admin-hero'], ['owner member permission admin role 成员 权限 多用户', adminTab(1)]
+  ],
+  account: [
+    ['avatar 头像 资料 profile display name 显示名', '#settings-profile'],
+    ['connection 连接', '#settings-connection'], ['logout signout 退出', '#settings-signout']
+  ],
+  preferences: [
+    ['notification notify 通知 提醒', '#settings-notifications'],
+    ['shortcut keyboard 快捷键 键盘 按键 组合键', '#settings-shortcuts'],
+    ['language english 语言 中文', '#settings-language'], ['theme appearance 外观 主题 浅色 深色', '#settings-appearance'],
+    ['enter send 回车 发送 回车发送', '[data-slot="composer-send-preference"]'],
+    ['window 窗口', '#settings-window'], ['权限', '#settings-owner-permissions']
+  ],
+  memory: [['memory 记忆 建议 待确认', '.ln-memory-library']],
+  diagnostics: [
+    ['backup 备份 重装', '#settings-data-backup'], ['diagnostic log export 诊断 日志 导出', '#diagnostics-summary']
+  ],
+  about: [['automatic 自动检查', '#about-automatic-check'], ['version update 版本 更新', '.about-identity']],
+  runtime: [
+    ['claude', '[data-runtime="claude-code-cli"]'], ['codex', '[data-runtime="codex-cli"]'],
+    ['dsh deepseek', '[data-runtime="deepseek-harness"]'], ['pi', '#settings-pi'],
+    ['model 模型', '#settings-model, #settings-model-help'], ['engine 引擎 安装 检查', '#settings-engines']
+  ],
+  connections: [
+    ['mcp connection 连接', '[data-slot="plugin-mcp"]'], ['rule 规则', '[data-slot="plugin-rule"]'],
+    ['hook 钩子', '[data-slot="plugin-hook"]'], ['market 市场', '[data-slot="plugin-market"]'],
+    ['import 导入', '[data-slot="plugin-import"]'], ['skill 技能', '[data-slot="plugin-skill"]'],
+    ['plugin tool 插件 扩展 工具', '.ln-capability-tabs']
+  ],
+  workspace: [
+    ['default root 默认 根', '.ln-workspace-choice'], ['project directory folder 项目 目录 工作区 收藏', '.ln-workspace-registered']
+  ],
+  devices: [
+    ['session 登录会话 登录设备', '#settings-sessions'], ['pair 配对', '#settings-pair'],
+    ['node device computer remote 节点 设备 电脑 被控端', '#settings-computers']
+  ]
 }
 
-/** Navigate to an existing control without opening its menu or committing a change. */
+export const SETTINGS_SECTION_KEYWORDS: Partial<Record<SettingsSectionId, readonly string[]>> = Object.fromEntries(
+  Object.entries(anchors).map(([id, rows]) => [id, rows.flatMap(([words]) => words.split(' '))])
+)
+
+const normalize = (text: string) => text.normalize('NFKC').trim().toLowerCase()
+
+/** Used only after the leave guard accepts a navigation, never while typing. */
+export function settingsSearchAnchor(section: SettingsSectionId, query: string): string | null {
+  const text = normalize(query)
+  return anchors[section].find(([words]) => words.split(' ').some(word => text.includes(word)))?.[1] ?? null
+}
+
 export function preferenceAnchor(query: string): string | null {
-  const term = query.trim().toLowerCase()
-  if (!term) return null
-  if (/通知|提醒|notif/.test(term)) return '#settings-notifications'
-  if (/快捷键|键盘|组合键|shortcut|keyboard/.test(term)) return '#settings-shortcuts'
-  if (/语言|中文|english|language/.test(term)) return '#settings-language'
-  if (/外观|主题|浅色|深色|theme/.test(term)) return '#settings-appearance'
-  if (/回车|发送|enter|send/.test(term)) return '[data-slot="composer-send-preference"]'
-  return null
+  return settingsSearchAnchor('preferences', query)
 }
 
-/** 一次判定需要的字段：全部由调用方从分区表里取，这里不自己读表。 */
 type SettingsItemSearchFields = {
-  /** 用户输入的原始查询，前后空白会被忽略。 */
   query: string
-  /** 分组英文名，例如 "Machine"。 */
   groupTitle: string
-  /** 分组中文名（已过界面语言目录）。 */
   groupLabel: string
-  /** 分区中文名。 */
   itemTitle: string
-  /** 分区在界面上的可访问名。 */
   label: string
-  /** 分区自己的检索词，空格分隔。 */
   keywords?: string
-  /** 用来补跨语言别名；缺省表示这个分区没有别名表。 */
   section?: SettingsSectionId
 }
 
-/** 被匹配的那份文字：固定顺序，空字段直接略过，不会拼出一串连续空格。 */
-function searchableText({ groupTitle, groupLabel, itemTitle, label, keywords = '', section }: Omit<SettingsItemSearchFields, 'query'>): string {
+/** 侧栏和全局搜索共享同一套多词匹配；调用方先按角色限定可见分区。 */
+export function settingsItemVisible({ query, groupTitle, groupLabel, itemTitle, label, keywords, section }: SettingsItemSearchFields): boolean {
+  const terms = normalize(query).split(/\s+/).filter(Boolean)
+  if (!terms.length) return true
   const aliases = section ? SETTINGS_SECTION_KEYWORDS[section] ?? [] : []
-  return [groupTitle, groupLabel, itemTitle, label, keywords, ...aliases]
-    .filter(part => part.length > 0)
-    .join(' ')
-    .toLowerCase()
+  const text = normalize([groupTitle, groupLabel, itemTitle, label, keywords, ...aliases].join(' '))
+  return terms.every(term => text.includes(term))
 }
 
-/** 查询为空时所有分区都留下；否则对这个分区的那份文字做一次不区分大小写的包含匹配。 */
-export function settingsItemVisible(fields: SettingsItemSearchFields): boolean {
-  const query = fields.query.trim().toLowerCase()
-  if (!query) return true
-  return searchableText(fields).includes(query)
-}
-
-/** 没有任何分区命中时那一行字；同一个键既给侧栏空态，也留给将来的搜索结果用。 */
 export const SETTINGS_SEARCH_EMPTY = '没有匹配的设置'

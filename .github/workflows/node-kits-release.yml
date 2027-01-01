@@ -1,0 +1,142 @@
+name: LOOM Node kits release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Release tag (e.g. v0.1.0-preview); leave blank for artifacts only'
+        type: string
+        required: false
+        default: ''
+      publish_release:
+        description: 'Upload the kits to a GitHub release when a tag is supplied'
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.event_name != 'push' || !github.event.deleted
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-latest
+            archive: loom-node-windows-x64.zip
+          - runner: ubuntu-latest
+            archive: loom-node-linux-x64.tar.gz
+            script: Connect-LoomNode.sh
+            readme: README-linux.md
+          - runner: macos-15
+            archive: loom-node-macos-arm64.tar.gz
+            script: Connect-LoomNode-macOS.sh
+            readme: README-macos.md
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    env:
+      ARCHIVE: ${{ matrix.archive }}
+      RUSTUP_TOOLCHAIN: '1.97.1'
+      CARGO_PROFILE_RELEASE_STRIP: symbols
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Build both release binaries from this commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update
+          rustup default "$RUSTUP_TOOLCHAIN"
+          cargo build --release -p loom-node --bins --locked
+          # The companion loom CLI is a separate binary target of loom-core.
+          cargo build --release -p loom-core --bin loom --locked
+
+      - name: Package Windows x64
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:RUNNER_ARCH -ne 'X64') { throw 'Expected x64' }
+          New-Item -ItemType Directory kit | Out-Null
+          Copy-Item target/release/loom-node.exe, target/release/loom.exe, scripts/node/Connect-LoomNode.ps1, scripts/node/README.md -Destination kit
+          $files = @(Get-ChildItem kit -File)
+          if ($files.Count -ne 4 -or ($files | Where-Object Length -eq 0)) { throw 'Invalid four-file kit' }
+          $null = [scriptblock]::Create((Get-Content -Raw kit/Connect-LoomNode.ps1))
+          Compress-Archive -Path kit/* -DestinationPath $env:ARCHIVE -CompressionLevel Optimal
+
+      - name: Package Linux x64 or macOS arm64
+        if: runner.os != 'Windows'
+        shell: bash
+        env:
+          SCRIPT: ${{ matrix.script }}
+          README: ${{ matrix.readme }}
+        run: |
+          set -euo pipefail
+          [[ "$RUNNER_OS:$RUNNER_ARCH" == Linux:X64 || "$RUNNER_OS:$RUNNER_ARCH" == macOS:ARM64 ]]
+          mkdir kit
+          cp target/release/loom-node target/release/loom kit/
+          cp "scripts/node/$SCRIPT" kit/Connect-LoomNode.sh
+          cp "scripts/node/$README" kit/README.md
+          chmod +x kit/loom-node kit/loom kit/Connect-LoomNode.sh
+          bash -n kit/Connect-LoomNode.sh
+          tar -czf "$ARCHIVE" -C kit loom-node loom Connect-LoomNode.sh README.md
+          test "$(tar -tzf "$ARCHIVE" | wc -l)" -eq 4
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: kit-${{ matrix.archive }}
+          path: ${{ matrix.archive }}
+          if-no-files-found: error
+          compression-level: 0
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    concurrency:
+      group: node-kits-${{ github.event_name == 'push' && github.ref_name || inputs.release_tag || github.run_id }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: kit-loom-node-*
+          merge-multiple: true
+          path: kits
+      - name: Checksum all three required archives
+        working-directory: kits
+        run: |
+          set -euo pipefail
+          sha256sum loom-node-windows-x64.zip loom-node-linux-x64.tar.gz loom-node-macos-arm64.tar.gz > SHA256SUMS.txt
+          sha256sum --check SHA256SUMS.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: node-kit-checksums
+          path: kits/SHA256SUMS.txt
+          if-no-files-found: error
+
+      - name: Publish only the three kits and their checksums
+        if: github.event_name == 'push' || (inputs.publish_release && inputs.release_tag != '')
+        working-directory: kits
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^[A-Za-z0-9][A-Za-z0-9._+-]*$ ]] && git check-ref-format "refs/tags/$TAG" || { echo 'Invalid release tag' >&2; exit 1; }
+          refs=$(gh api "repos/$GH_REPO/git/matching-refs/tags/$TAG" --jq '.[].ref')
+          if grep -Fxq "refs/tags/$TAG" <<< "$refs"; then
+            # The commits endpoint also resolves annotated tags.
+            test "$(gh api "repos/$GH_REPO/commits/tags/$TAG" --jq .sha)" = "$GITHUB_SHA" || { echo 'Tag does not match this build' >&2; exit 1; }
+          elif [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            echo 'Pushed tag no longer exists' >&2; exit 1
+          fi
+          gh release view "$TAG" >/dev/null || gh release create "$TAG" --prerelease --target "$GITHUB_SHA" \
+            --title "LOOM $TAG" --notes "Standalone LOOM Node kits for Windows x64, Linux x64 and macOS arm64. Verify downloads with SHA256SUMS.txt."
+          gh release upload "$TAG" loom-node-windows-x64.zip loom-node-linux-x64.tar.gz loom-node-macos-arm64.tar.gz SHA256SUMS.txt --clobber
