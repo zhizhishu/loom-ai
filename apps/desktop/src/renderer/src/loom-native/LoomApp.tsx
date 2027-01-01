@@ -41,6 +41,9 @@ import { readWorkspaceDefault } from './workspace-defaults'
 import { readMcpConnections } from './mcp-service'
 import { normalizeRoomName, resolveRoomPermission, ROOM_NAME_MAX_LENGTH, roomPort, type RoomPort } from './room-service'
 import { useInterfaceLanguage, useUiText } from '../interface-language'
+import { useCurrentUserProfile } from '../CurrentUserProfile'
+import { isActiveRootRun } from './progress-question'
+import { resolveDualBrainSendAction, useDualBrainSidecar } from './dual-brain-sidecar'
 import { formatThreadTitle } from '../camp-title'
 import { displayAgentCopy } from '../seed-copy'
 import { useAppUpdates } from '../useAppUpdates'
@@ -347,6 +350,10 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
   const t = useUiText()
   const interfaceLanguage = useInterfaceLanguage()
   const railLabel = (chinese: string, english: string) => interfaceLanguage === 'en' ? english : chinese
+  const { profile: currentUserProfile } = useCurrentUserProfile()
+  const resolvedUserDisplayName = currentUserProfile.displayName.trim()
+    || environment.cloudPeople?.current?.displayName?.trim()
+    || null
   const data = useLoomData(environment)
   const shellUpdates = useAppUpdates(updateApiForShell(environment))
   const piQuestions = usePiQuestions(environment.client)
@@ -695,6 +702,13 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
     ? runtimeAgents.find(row => row.agentId === quickAskSingleAgentId && !row.removedAt && row.presence !== 'removed') : undefined
   const quickAskContextRef = useRef({ client: environment.client, threadId: quickAskSingleAgentId ? active?.threadId ?? null : null, agentId: quickAskSingleAgentId })
   quickAskContextRef.current = { client: environment.client, threadId: quickAskSingleAgentId ? active?.threadId ?? null : null, agentId: quickAskSingleAgentId }
+  const dualBrainSidecar = useDualBrainSidecar({
+    client: environment.client,
+    threadId: quickAskSingleAgentId ? active?.threadId ?? null : null,
+    agentId: quickAskSingleAgentId,
+    userDisplayName: resolvedUserDisplayName,
+    onSettled: () => { void data.refresh().catch(() => undefined) }
+  })
   // 群里叠成员头像用的是「已经读过的」成员名单：挂一行不发请求（Mikka CachedGroupAvatar，
   // `components/nav/group-avatar.tsx:44-47`）。没读过的群仍退回标题首字母。
   const [groupRosters, setGroupRosters] = useState<Record<string, readonly string[]>>({})
@@ -1018,7 +1032,59 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
       }
     })
   }
-  const send = (recipients?: SendRecipients, explicitRetry = false) => { void submit(draftKey, draft, recipients, true, { explicitRetry }) }
+  const send = (recipients?: SendRecipients, explicitRetry = false) => {
+    if (!explicitRetry && composerRef.current.drafts.get(draftKey) === draft) {
+      const snapshot = data.snapshot
+      const threadMatches = Boolean(active?.threadId && snapshot?.thread.id === active.threadId)
+      const activeThreadRuns = threadMatches
+        ? snapshot!.agentRuns.filter(run => (run.status === 'running' || run.status === 'queued')
+            && isActiveRootRun(run) && !run.waitReason && run.cancelRequestedAt === null
+            && !stoppingRunIds.includes(run.id))
+        : []
+      const hasPendingGate = threadMatches && (
+        snapshot!.approvals.some(approval => approval.status === 'pending')
+        || piQuestions.questions.some(question => question.threadId === snapshot!.thread.id)
+      )
+      const hasActiveSingleRun = Boolean(
+        quickAskSingleAgentId && activeThreadRuns.length > 0
+        && activeThreadRuns.every(run => run.agentId === quickAskSingleAgentId)
+        && !hasPendingGate
+      )
+      const canSteer = Boolean((recipients as { steerTargets?: readonly SteerTarget[] } | undefined)?.steerTargets?.length)
+      const action = resolveDualBrainSendAction({
+        text: draft.text,
+        isGroup: quickAskActiveMembers.length > 1,
+        hasFiles: draft.files.length > 0,
+        hasQuote: Boolean(draft.quote),
+        hasActiveRun: hasActiveSingleRun,
+        canSteer,
+        hasClient: Boolean(environment.client)
+      })
+      if (action === 'sidecar' && !dualBrainSidecar.sendingSidecar) {
+        const sidecarText = draft.text
+        updateComposer({ type: 'edit', key: draftKey, patch: { text: '' } })
+        updateComposer({ type: 'clear-error', key: draftKey })
+        void dualBrainSidecar.sendSidecar(sidecarText).then(ok => {
+          if (!ok) {
+            updateComposer({
+              type: 'fail',
+              key: draftKey,
+              failure: { message: t('请求失败，请稍后重试。'), diagnostic: null },
+              recovery: { text: sidecarText, files: [] }
+            })
+          }
+        })
+        return
+      }
+      if (action === 'abort' && activeThreadRuns[0]) {
+        updateComposer({ type: 'edit', key: draftKey, patch: { text: '' } })
+        updateComposer({ type: 'clear-error', key: draftKey })
+        void stopRun(activeThreadRuns[0])
+        return
+      }
+    }
+    void submit(draftKey, draft, recipients, true, { explicitRetry })
+  }
   /** 失败块里的「重试」：把上一条用户消息再发一次（Mikka 失败块同样是重新发起这一轮，不是只换个按钮）。
    *  输入框里的草稿不属于这次重试，因此不清空。 */
   /** 重试的收件人从**当前**这条正文与**当前**成员名册重算：不带跨线程 ref，刷新/切会话都不会拿别的群收件人。 */
@@ -1422,7 +1488,7 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
           }}/>}{sidebarOpen && <PanelResizeHandle side="sidebar" frame={frameRef} widths={panelWidths} sidebarOpen={sidebarOpen} inspectorOpen={inspectorOpen} onResize={resizePanel}/>}
         {automationsOpen && !sidebarOpen && <IconButton className="ln-surface-return" icon="panel" label={railLabel('展开会话列表', 'Show conversations')} onClick={() => setSidebarOpen(true)}/>}
         {automationsOpen ? <Suspense fallback={surfaceLoading}><AutomationWorkspace theme={theme} environment={environment} agents={data.agents} onDirtyChange={setAutomationDirty} onOpenThread={id => openConversationById(id)}/></Suspense> : <>
-        <ConversationView {...startNewTaskProps} reviewExpanded={Boolean(inspectorOpen && detail && !detail.file)} onToggleReview={toggleReview} onBatchApprove={()=>void decidePending('approve')} onBatchReject={()=>void decidePending('reject')} onOpenDelivery={showDetail} client={environment.client} runtimeCatalog={runtimeCatalog?.client === environment.client ? runtimeCatalog.value : null} onModelCatalogRetry={() => setModelCatalogEpoch(value => value + 1)} onRuntimeSaved={onRuntimeSaved} onCapabilitiesChanged={onCapabilitiesChanged} firstRunThreadId={data.firstRunThreadId} item={active} agents={runtimeAgents} snapshot={data.snapshot} bundles={data.bundles} loading={data.loading} sending={sending} draft={draft.text} files={draft.files} quote={draft.quote ?? null} onRemoveQuote={() => patchDraft({ quote: null })} error={composerError?.message ?? piQuestions.error} errorDiagnostic={composerError?.diagnostic ?? null} questions={piQuestions.questions} onAnswerQuestion={piQuestions.answer} onDraft={text => patchDraft({ text })} onFiles={files => patchDraft({ files })} outgoing={visibleOutgoing} pendingConfirmationIds={pendingConfirmationIds} errorRecovery={composerError?.recovery ?? null} onRecoverFailed={recoverBlocked ? undefined : () => updateComposer({ type: 'recover', key: draftKey })} onRetryFailed={() => retryFailed(draftKey)} onSend={(recipients, explicitRetry) => { void send(recipients, explicitRetry) }} onPrompt={sendPrompt} onRetryRun={retryLastRun} onStopRun={run => { void stopRun(run) }} stoppingRunIds={stoppingRunIds} onConfigureRuntime={() => manageAssistant(activeAgent?.agentId)} onOpenRuntimeSetup={() => openSettings('runtime')} onProfile={() => manageAssistant(activeAgent?.agentId)} onWorkspaceManager={() => openSettings('workspace')} theme={theme} onEditAssistant={manageAssistant} onManageMembers={showMembers} onArtifact={openArtifact}
+        <ConversationView {...startNewTaskProps} sidecarPreview={dualBrainSidecar.activePreview} reviewExpanded={Boolean(inspectorOpen && detail && !detail.file)} onToggleReview={toggleReview} onBatchApprove={()=>void decidePending('approve')} onBatchReject={()=>void decidePending('reject')} onOpenDelivery={showDetail} client={environment.client} runtimeCatalog={runtimeCatalog?.client === environment.client ? runtimeCatalog.value : null} onModelCatalogRetry={() => setModelCatalogEpoch(value => value + 1)} onRuntimeSaved={onRuntimeSaved} onCapabilitiesChanged={onCapabilitiesChanged} firstRunThreadId={data.firstRunThreadId} item={active} agents={runtimeAgents} snapshot={data.snapshot} bundles={data.bundles} loading={data.loading} sending={sending} draft={draft.text} files={draft.files} quote={draft.quote ?? null} onRemoveQuote={() => patchDraft({ quote: null })} error={composerError?.message ?? piQuestions.error} errorDiagnostic={composerError?.diagnostic ?? null} questions={piQuestions.questions} onAnswerQuestion={piQuestions.answer} onDraft={text => patchDraft({ text })} onFiles={files => patchDraft({ files })} outgoing={visibleOutgoing} pendingConfirmationIds={pendingConfirmationIds} errorRecovery={composerError?.recovery ?? null} onRecoverFailed={recoverBlocked ? undefined : () => updateComposer({ type: 'recover', key: draftKey })} onRetryFailed={() => retryFailed(draftKey)} onSend={(recipients, explicitRetry) => { void send(recipients, explicitRetry) }} onPrompt={sendPrompt} onRetryRun={retryLastRun} onStopRun={run => { void stopRun(run) }} stoppingRunIds={stoppingRunIds} onConfigureRuntime={() => manageAssistant(activeAgent?.agentId)} onOpenRuntimeSetup={() => openSettings('runtime')} onProfile={() => manageAssistant(activeAgent?.agentId)} onWorkspaceManager={() => openSettings('workspace')} theme={theme} onEditAssistant={manageAssistant} onManageMembers={showMembers} onArtifact={openArtifact}
           onSourceQuote={(selection, value) => openArtifact(selection, 'chat', value)} onShowSidebar={() => setSidebarOpen(true)} sidebarHidden={!sidebarOpen} onShowWork={() => openWork()} inspectorHidden={!inspectorOpen} onAttachment={(messageId,attachmentId) => { void openAttachment(messageId,attachmentId) }} onPreviewAttachment={previewAttachment} approvalBusy={approvalBusy} onResolveApproval={(approvalId,optionId) => { void resolveApproval(approvalId,optionId) }} onOpenTaskCitation={openTaskCitation} computerAgents={environment.workbench?.computer.agents ?? null}/>
         {showInspector && <PanelResizeHandle side="inspector" frame={frameRef} widths={panelWidths} sidebarOpen={sidebarOpen} inspectorOpen={inspectorOpen} onResize={resizePanel}/>}
         {showInspector && <Inspector key={capabilityEpoch} detail={detail} reader={readerDocked ? reader : null}
