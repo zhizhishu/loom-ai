@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { classifyMidturn, isActiveRootRun, isProgressQuestion } from './progress-question'
+import { classifyDualBrainInterjection, classifyMidturn, isActiveRootRun, isProgressQuestion } from './progress-question'
+import type { DualBrainInterjectionKind } from './progress-question'
 
 const progressCases: ReadonlyArray<readonly [string, boolean]> = [
   ['目前进度呢', true], ['做到哪了', true], ['现在做到哪一步了？', true],
@@ -107,5 +108,120 @@ describe('classifyMidturn', () => {
     expect(classifyMidturn('另外帮我查个东西', false)).toEqual({ kind: 'separate' })
     expect(classifyMidturn('今天心情不太好', false)).toEqual({ kind: 'chat' })
     expect(Object.keys(classifyMidturn('做到哪里了', false) ?? {})).toEqual(['kind'])
+  })
+})
+
+const dualBrainAbortCases: ReadonlyArray<readonly [string, boolean, DualBrainInterjectionKind]> = [
+  ['停', false, 'abort'], ['停', true, 'abort'], ['停！', true, 'abort'],
+  ['停一下', true, 'abort'], ['停一下。', false, 'abort'],
+  ['别跑了', true, 'abort'], ['取消', true, 'abort'], ['取消。', false, 'abort'],
+  ['停止', true, 'abort'], ['算了别做了', true, 'abort'], ['算了，别做了！', false, 'abort'],
+  ['stop', true, 'abort'], ['STOP?', false, 'abort'], ['cancel', true, 'abort'], ['abort', false, 'abort'],
+  // Long instructions that merely start with a stop word must never be swallowed as abort.
+  ['停一下，改成查 B', true, 'steer'], ['停一下，改成查 B', false, 'queue'],
+  ['停止当前任务', true, 'steer'], ['停止，然后帮我新建一个文件', true, 'steer'],
+  ['取消订单', true, 'steer'], ['停止测试', false, 'queue'],
+  ['stop the build', true, 'steer'], ['abort the build', true, 'steer'], ['stop and fix the build', true, 'steer']
+]
+
+const dualBrainStatusCases: ReadonlyArray<readonly [string, boolean, DualBrainInterjectionKind]> = [
+  ['到哪了', false, 'sidecar_status'], ['到哪了？', true, 'sidecar_status'],
+  ['现在进展到哪了', false, 'sidecar_status'], ['现在进展到哪了？', true, 'sidecar_status'],
+  ['进展', false, 'sidecar_status'], ['进展如何', true, 'sidecar_status'],
+  ['做好了吗', false, 'sidecar_status'], ['还在跑吗', true, 'sidecar_status'],
+  ['卡住了吗', false, 'sidecar_status'], ['在干嘛', true, 'sidecar_status'],
+  ['在干嘛呢', false, 'sidecar_status'], ['你在干嘛？', true, 'sidecar_status'],
+  ['还要多久', false, 'sidecar_status'], ['跑完了吗', true, 'sidecar_status'],
+  ['测试跑完了吗？', false, 'sidecar_status'], ['测试还在跑吗', true, 'sidecar_status'],
+  ['你现在在干嘛', false, 'sidecar_status'], ['好了吗？', true, 'sidecar_status'],
+  ['帮我看下进度', true, 'sidecar_status'], ['are you stuck?', false, 'sidecar_status'],
+  ['status', false, 'sidecar_status'], ['status?', true, 'sidecar_status'], ['status please', false, 'sidecar_status'],
+  ["how's it going", false, 'sidecar_status'], ["how's it going?", true, 'sidecar_status'],
+  ['how is it going?', false, 'sidecar_status'],
+  ['what step', false, 'sidecar_status'], ['what step are you on?', true, 'sidecar_status'],
+  ["what's the status?", false, 'sidecar_status'], ['what are you doing?', true, 'sidecar_status'],
+  ['目前进度呢？', false, 'sidecar_status'], ['any updates?', true, 'sidecar_status'],
+  // Mixed status + task intents stay on the task path.
+  ['到哪了？顺便把测试跑了', true, 'steer'], ['到哪了？顺便把测试跑了', false, 'queue'],
+  ['进展如何，顺便改主题', true, 'steer'], ['进展如何，顺便改主题', false, 'queue'],
+  ['到哪了，记得用中文注释', false, 'queue'], ['进展如何，还要兼容 Safari', true, 'steer'],
+  ['现在进展到哪了？帮我新建一个文件', true, 'steer'],
+  ['还在跑吗？记得用中文注释', false, 'queue'],
+  ['测试跑完了吗？顺便改主题', true, 'steer'],
+  ['status and fix the build', true, 'steer'],
+  ['what step are you on? also change theme', true, 'steer'],
+  ['目前\n进度呢', true, 'steer'], ['目前\n进度呢', false, 'queue']
+]
+
+const dualBrainChatCases: ReadonlyArray<readonly [string, boolean, DualBrainInterjectionKind]> = [
+  ['你是谁', false, 'sidecar_chat'], ['你是谁？', true, 'sidecar_chat'],
+  ['那我是谁', true, 'sidecar_chat'], ['我是谁', false, 'sidecar_chat'],
+  ['你叫什么', true, 'sidecar_chat'], ['你叫什么名字？', false, 'sidecar_chat'],
+  ['你好', true, 'sidecar_chat'], ['你好呀', false, 'sidecar_chat'],
+  ['在吗', true, 'sidecar_chat'], ['谢谢', false, 'sidecar_chat'],
+  ['辛苦了', true, 'sidecar_chat'], ['哈哈', false, 'sidecar_chat'],
+  ['什么意思', true, 'sidecar_chat'], ['这是什么意思？', false, 'sidecar_chat'],
+  ['解释一下', true, 'sidecar_chat'], ['解释一下这段代码', false, 'sidecar_chat'],
+  ['解释一下什么是闭包？', true, 'sidecar_chat'], ['解释一下为什么报错', false, 'sidecar_chat'],
+  ['解释一下怎么改这个文件', true, 'sidecar_chat'],
+  ['今天几号', false, 'sidecar_chat'], ['今天星期几？', true, 'sidecar_chat'],
+  ['几点了', false, 'sidecar_chat'], ['现在几点？', true, 'sidecar_chat'],
+  ['who are you', false, 'sidecar_chat'], ['who are you?', true, 'sidecar_chat'],
+  ['who am i', false, 'sidecar_chat'], ['Who am I?', true, 'sidecar_chat'],
+  ['hi', false, 'sidecar_chat'], ['thanks!', true, 'sidecar_chat'],
+  // Generic <=60-character short questions without execution/file-modification verbs.
+  ['为什么天空是蓝色的？', false, 'sidecar_chat'], ['什么是闭包？', true, 'sidecar_chat'],
+  ['今天天气怎么样？', false, 'sidecar_chat'], ['1+1等于几？', true, 'sidecar_chat'],
+  ['你觉得呢？', false, 'sidecar_chat'], ['你多大了？', true, 'sidecar_chat'],
+  ['测试是什么？', false, 'sidecar_chat'], ['这个改动是什么意思？', true, 'sidecar_chat'],
+  ['改天一起吃饭吗？', false, 'sidecar_chat'],
+  ['what is 1+1?', true, 'sidecar_chat'], ['why is the sky blue?', false, 'sidecar_chat'],
+  ['how are you?', true, 'sidecar_chat'], ['can you explain this?', false, 'sidecar_chat'],
+  ['what does this mean?', true, 'sidecar_chat'],
+  ['explain how a build works', false, 'sidecar_chat'], ['什么是 HTTP 请求', true, 'sidecar_chat'],
+  ['can you run npm test?', false, 'queue'], ['please create a file', true, 'steer'],
+  ['explain this and fix the bug', true, 'steer'], ['解释一下再运行命令', false, 'queue'],
+  ['为'.repeat(57) + '什么？', true, 'sidecar_chat'],
+  // Append markers, concrete actions, mixed questions, newlines and over-long text stay on task path.
+  ['顺便改', true, 'steer'], ['顺便改', false, 'queue'],
+  ['再加', true, 'steer'], ['把那个', false, 'queue'],
+  ['帮我把', true, 'steer'], ['记得要', false, 'queue'], ['补充', true, 'steer'],
+  ['顺便把测试也跑一下', true, 'steer'], ['顺便把测试也跑一下', false, 'queue'],
+  ['记得用中文注释', true, 'steer'], ['还要兼容 Safari', true, 'steer'], ['还要兼容 Safari', false, 'queue'],
+  ['帮我新建一个文件', true, 'steer'], ['帮我新建一个文件', false, 'queue'],
+  ['顺便把按钮改成黑色', true, 'steer'], ['顺便把按钮改成黑色', false, 'queue'],
+  ['为什么测试失败了，帮我修一下', true, 'steer'],
+  ['你是谁，能帮我改文件吗？', true, 'steer'], ['你是谁？顺便改主题', false, 'queue'],
+  ['解释一下然后帮我改文件', true, 'steer'], ['解释一下，顺便把文件改了', false, 'queue'],
+  ['解释一下并把文件改了', true, 'steer'],
+  ['这个怎么改？', true, 'steer'], ['怎么修？', false, 'queue'],
+  ['能帮我测试吗', true, 'steer'], ['能帮我写吗', false, 'queue'],
+  ['为什么\n天空是蓝色', true, 'steer'], ['为什么\n天空是蓝色', false, 'queue'],
+  ['为'.repeat(58) + '什么？', true, 'steer'],
+  ['', true, 'steer'], ['', false, 'queue'], ['   ', false, 'queue']
+]
+
+describe('classifyDualBrainInterjection', () => {
+  it.each(dualBrainAbortCases)('routes abort/stop boundary %j (canSteer=%s) -> %s', (text, canSteer, kind) => {
+    expect(classifyDualBrainInterjection(text, canSteer)).toBe(kind)
+  })
+
+  it.each(dualBrainStatusCases)('routes status boundary %j (canSteer=%s) -> %s', (text, canSteer, kind) => {
+    expect(classifyDualBrainInterjection(text, canSteer)).toBe(kind)
+  })
+
+  it.each(dualBrainChatCases)('routes chat/action boundary %j (canSteer=%s) -> %s', (text, canSteer, kind) => {
+    expect(classifyDualBrainInterjection(text, canSteer)).toBe(kind)
+  })
+
+  it('uses canSteer only for the actionable fallback path', () => {
+    expect(classifyDualBrainInterjection('顺便改', true)).toBe('steer')
+    expect(classifyDualBrainInterjection('顺便改', false)).toBe('queue')
+    expect(classifyDualBrainInterjection('停', true)).toBe('abort')
+    expect(classifyDualBrainInterjection('停', false)).toBe('abort')
+    expect(classifyDualBrainInterjection('到哪了', true)).toBe('sidecar_status')
+    expect(classifyDualBrainInterjection('到哪了', false)).toBe('sidecar_status')
+    expect(classifyDualBrainInterjection('你是谁', true)).toBe('sidecar_chat')
+    expect(classifyDualBrainInterjection('你是谁', false)).toBe('sidecar_chat')
   })
 })
