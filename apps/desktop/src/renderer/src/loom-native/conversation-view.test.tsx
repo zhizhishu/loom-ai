@@ -455,7 +455,7 @@ describe('thinking bubbles: 助手消息里的思考过程（默认折叠）', (
   })
 
   it('运行中默认折叠，保留状态脉冲与可打开的脱敏正文', () => {
-    const html = view(threadWith({ agentRuns: [thinkingRun()], messages: [reply()], executionEvidence: [thoughtRow()] }))
+    const html = view(threadWith({ agentRuns: [thinkingRun()], messages: [reply({ body: '' })], executionEvidence: [thoughtRow()] }))
     const toggle = html.match(/<button[^>]*class="ln-thinking-toggle"[^>]*>/)?.[0] ?? ''
     expect(toggle).toContain('aria-expanded="false"')
     const target = toggle.match(/aria-controls="([^"]+)"/)?.[1]
@@ -616,7 +616,7 @@ describe('thinking bubbles: 助手消息里的思考过程（默认折叠）', (
     expect(html).not.toContain('HIDDEN_REASONING')
   })
 
-  it('跨执行轮次的同名 itemId 各自一个气泡（epoch 隔离）', () => {
+  it('跨执行轮次的同名 itemId 合并为同一折叠块且保留两轮正文（epoch 不丢内容）', () => {
     const html = view(threadWith({
       agentRuns: [thinkingRun()],
       messages: [reply()],
@@ -625,7 +625,7 @@ describe('thinking bubbles: 助手消息里的思考过程（默认折叠）', (
         thoughtRow({ sequence: 2, executionEpoch: 2, payload: { itemId: 'item-1', text: '第二轮思考' } })
       ]
     }))
-    expect(occurrences(html, 'ln-thinking-bubble')).toBe(2)
+    expect(occurrences(html, 'ln-thinking-bubble')).toBe(1)
     expect(html).toContain('第一轮思考')
     expect(html).toContain('第二轮思考')
   })
@@ -715,23 +715,19 @@ describe('live thinking: 运行中的整段正文按稳定 key 并回思考块',
     expect(html).not.toContain('>这是一段已遮蔽的思考</pre>')
   })
 
-  it('还没有封口行的新 block 接在这个 run 的末尾（跨执行轮次也不串）', () => {
+  it('还没有封口行的新 block 接在这个 run 的末尾（合并为单个折叠块且跨执行轮次不串）', () => {
     const html = view(optionalThread({
       agentRuns: [thinkingRun()], messages: [reply()], executionEvidence: [thoughtRow()],
       liveThinking: [liveUpdate({ itemId: 'item-2', text: '第二块还在写' })]
     }))
-    expect(bubbles(html)).toBe(2)
+    expect(bubbles(html)).toBe(1)
     expect(html.indexOf('这是一段已遮蔽的思考')).toBeLessThan(html.indexOf('第二块还在写'))
     const toggles = html.match(/<button[^>]*class="ln-thinking-toggle"[^>]*>/g) ?? []
-    expect(toggles).toHaveLength(2)
-    const targets = toggles.map(button => {
-      expect(button).toContain('aria-expanded="false"')
-      const id = button.match(/aria-controls="([^"]+)"/)?.[1]
-      expect(id).toBeTruthy()
-      expect(html).toContain(`<div class="ln-thinking-body" id="${id}" hidden="" data-open="false">`)
-      return id
-    })
-    expect(new Set(targets).size).toBe(2)
+    expect(toggles).toHaveLength(1)
+    const id = toggles[0]?.match(/aria-controls="([^"]+)"/)?.[1]
+    expect(toggles[0]).toContain('aria-expanded="false"')
+    expect(id).toBeTruthy()
+    expect(html).toContain(`<div class="ln-thinking-body" id="${id}" hidden="" data-open="false">`)
   })
 
   it('更短的一段绝不盖掉已有正文（运行期快照不乱改历史）', () => {

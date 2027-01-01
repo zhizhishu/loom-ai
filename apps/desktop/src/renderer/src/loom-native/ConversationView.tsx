@@ -14,7 +14,8 @@ import { AgentMarkdown } from './AgentMarkdown'
 import { AgentOpenUiProvider, type AgentOpenUiHost } from './AgentOpenUiButton'
 import { PiQuestionCard } from './PiQuestionCard'
 import { questionKey, type PiAnswer, type PiQuestion } from './pi-questions'
-import { Avatar } from './Avatar'
+import { Avatar, type BotLivingState } from './Avatar'
+import { TaskCapsule } from './TaskCapsule'
 import { GroupAvatar } from './GroupAvatar'
 import { ContextActionMenu, type ContextActionItem } from './ContextActionMenu'
 import { useSortableList } from './useSortableList'
@@ -26,11 +27,11 @@ import { useComposerSendPreference } from './ComposerSendPreference'
 import { Icon, IconButton } from './icons'
 import { MessageAttachments, PendingAttachments, addPickedAttachments, pasteAttachments, type AttachmentPreviewLoader } from './UserAttachments'
 import { USER_ATTACHMENT_ACCEPT } from './user-attachments'
-import { RunEventLine, RunProgress, ThinkingLoader, showRunEvent } from './RunningActivity'
+import { RunEventLine, RunProgress, ThinkingLoader, showRunEvent, type RunProgressSource } from './RunningActivity'
 import { ThinkingBubbles, ThinkingShell } from './ThinkingBubble'
 import { snapshotThinkingByRun, toolEvidenceRevision } from './useLoomData'
 export { mergeLiveThinking, snapshotLiveThinking, type LiveThinkingUpdate } from './useLoomData'
-import { chatThinkingAnchors } from './thinking-projection'
+import { chatThinkingAnchors, type ChatThinkingEntry } from './thinking-projection'
 import { manualRetryUx } from './retry-ux'
 import { formatExecutionDuration } from '../execution-run-summary'
 import { agentRunPresentation, buildLiveExecutionProgress, liveRuntimeEventFromExecutionEvidence } from '../../../shared/execution-presentation'
@@ -91,10 +92,79 @@ const EMPTY_MESSAGE_IDS: readonly string[] = []
 
 type ChatAnnouncement = { id: string; text: string }
 
-/** run 仍在「可能产出聊天活动」的阶段：工具行自动出现、思考块自动展开。 */
 const CHAT_ACTIVE_RUN_STATUSES = new Set(['queued', 'running', 'waiting'])
-/** 只有真正在跑的 run 才出状态脉冲/自动展开；排队与等待不算「正在思考」。 */
-const CHAT_LIVE_RUN_STATUSES = new Set(['running'])
+const runIsLive = (run: AgentRunView): boolean => run.status === 'running'
+
+/** A steer can reuse a run id. Each thought belongs to the next reply from that run, never its input. */
+function placeThinking(messages: readonly ThreadMessageView[], entriesByRun: ReadonlyMap<string, ChatThinkingEntry[]>,
+  runs: ReadonlyMap<string, AgentRunView>) {
+  const replies = new Map<string, ThreadMessageView[]>()
+  const byMessage = new Map<string, ChatThinkingEntry[]>()
+  const pending = new Map<string, ChatThinkingEntry[]>()
+  let lastSequence = -Infinity
+  for (const message of messages) {
+    lastSequence = Math.max(lastSequence, message.sequence)
+    const id = message.sourceAgentRunId
+    if (message.authorType !== 'agent' || !id || !entriesByRun.has(id)) continue
+    const group = replies.get(id)
+    if (group) group.push(message)
+    else replies.set(id, [message])
+  }
+  for (const [id, entries] of entriesByRun) {
+    const run = runs.get(id)
+    if (!run) continue
+    const group = replies.get(id)
+    // Borrow immutable projections for unchanged history instead of rejoining all of it on each delta.
+    if (!group) { pending.set(id, entries); continue }
+    const terminal = !CHAT_ACTIVE_RUN_STATUSES.has(run.status)
+    if (terminal && group.length === 1) { byMessage.set(group[0].id, entries); continue }
+    group.sort((a, b) => a.sequence - b.sequence)
+    const last = group[group.length - 1]
+    const fallback = terminal || (last.sequence === lastSequence && !last.body.trim()) ? last : undefined
+    const boundaries = group.map(message => Date.parse(message.createdAt) + 50)
+    for (const entry of entries) {
+      const at = Date.parse(entry.occurredAt)
+      // Tolerate timestamp rounding and retain the original first-reply fallback for undated evidence.
+      const reply = group.find((_, index) => !(at > boundaries[index])) ?? fallback
+      const target = reply ? byMessage : pending
+      const key = reply?.id ?? id
+      const bucket = target.get(key)
+      if (bucket) bucket.push(entry)
+      else target.set(key, [entry])
+    }
+  }
+  return { byMessage, pending, lastSequence }
+}
+
+type LiveRunFace = { runId: string; epoch: number; state: 'streaming' | 'thinking' | 'working' }
+
+function streamingEvidence(row: ThreadSnapshot['executionEvidence'][number] | undefined) {
+  return row?.eventType === 'agent.text.delta' || (row?.kind === 'narration' && (row.phase === 'started' || row.phase === 'updated'))
+}
+
+function useHeaderLivingState(run: AgentRunView | undefined, waiting: boolean, streaming: boolean,
+  latestRun: AgentRunView | null, snapshot: ThreadSnapshot | null, observed: LiveRunFace | null): BotLivingState {
+  // A past failure should not leave a conversation permanently cross-eyed after reopening it.
+  const failedAt = latestRun?.status === 'failed' ? latestRun.endedAt ?? latestRun.updatedAt : null
+  const [expired, setExpired] = useState<string | null>(null)
+  useEffect(() => {
+    if (!failedAt) return
+    const remaining = Date.parse(failedAt) + 5000 - Date.now()
+    if (!(remaining > 0)) return
+    const timer = window.setTimeout(() => setExpired(failedAt), Math.min(remaining, 5000))
+    return () => window.clearTimeout(timer)
+  }, [failedAt])
+  if (waiting) return 'waiting'
+  if (streaming) return 'streaming'
+  if (!run) return failedAt && expired !== failedAt && Date.parse(failedAt) + 5000 > Date.now() ? 'failed' : 'idle'
+  if (run.status === 'queued') return 'spawning'
+  if (runIsLive(run) && observed?.runId === run.id && observed.epoch === run.executionEpoch) return observed.state
+  const latest = snapshot?.executionEvidence?.findLast(row => row.agentRunId === run.id && row.executionEpoch === run.executionEpoch)
+  if (streamingEvidence(latest)) return 'streaming'
+  if (latest?.kind === 'reasoning_summary') return 'thinking'
+  if (latest?.kind === 'tool_call' || latest?.kind === 'command' || run.waitReason === 'action_execution' || (run.executionToolCount ?? 0) > 0) return 'working'
+  return 'thinking'
+}
 
 /** DomainEventView.payload 是 unknown：只有能在 payload 里归属到 agentId 的事件才出系统行，不做猜测。 */
 function memberEventPayloadAgentId(payload: unknown): string | null {
@@ -333,23 +403,33 @@ function runActivityStatusShape(status: AgentRunView['status']): 'running' | 'wa
 }
 
 /**
- * 一次 run 在聊天里的活动区：**运行中自动展开**（既有工具组自己显示当前在跑的那一步），
+ * 一次 run 在聊天里的活动区：工具只挂一个分页窗口。摘要的 live 属于回复，读取生命周期属于 run。
  * 收尾后自动收成一行（状态字形 + 「工具调用」+ 总耗时），展开才第一次读分页 API
  * （历史 run 不做零成本预读）。读者一旦自己点过这一行，就一直以读者的选择为准
  * （Mikka `reply-activity.tsx:38-48` 的 useFollowedOpen）。
  * 与思考块同位置（该 run 自己的助手回复，或同款气泡壳），一个 run 只挂一处，绝不双份。
  */
-export function RunChatActivity({ threadId, run, live, liveRevision }: {
+export function RunChatActivity({ threadId, run, live, liveRevision, onLiveFace }: {
   threadId: string; run: AgentRunView; live: boolean; liveRevision: unknown
+  onLiveFace?(value: LiveRunFace | null): void
 }) {
   const t = useUiText()
   const bodyId = useId()
   const [expanded, chooseExpanded] = useFollowedDisclosure(false)
   // 展开过一次就把正文常驻：收起时只改 `hidden`，折叠动画才有内容可动。
-  const [openedOnce, setOpenedOnce] = useState(live)
-  useEffect(() => { if (expanded) setOpenedOnce(true) }, [expanded])
-  // 终态 run 收起时 enabled=false：一次分页读取都不发生；运行中与展开过的窗口才读。
-  const reading = useExecutionWindow(live || expanded || openedOnce, threadId, run, liveRevision, run.executionEvidenceChangeSequence, true)
+  const watchTail = runIsLive(run)
+  const [openedOnce, setOpenedOnce] = useState(watchTail)
+  useEffect(() => { if (expanded || watchTail) setOpenedOnce(true) }, [expanded, watchTail])
+  // Do not lose tail updates when an earlier reply settles, or start a second reader for a steer.
+  const reading = useExecutionWindow(watchTail || expanded || openedOnce, threadId, run, liveRevision, run.executionEvidenceChangeSequence, true)
+  // Feed the existing one-block reader back to the header, without polling or exposing any evidence text.
+  const latest = reading.blocks.at(-1)?.evidence.at(-1)
+  const face: LiveRunFace['state'] | null = streamingEvidence(latest) ? 'streaming' : reading.runtimePhase === 'thinking' ? 'thinking'
+    : reading.runtimePhase === 'executing' || (latest?.kind === 'tool_call' && (latest.phase === 'started' || latest.phase === 'updated'))
+      ? 'working' : null
+  useEffect(() => {
+    if (watchTail && onLiveFace) onLiveFace(face ? { runId: run.id, epoch: run.executionEpoch, state: face } : null)
+  }, [onLiveFace, watchTail, run.id, run.executionEpoch, face])
   const groups = useMemo(() => reading.blocks.filter(
     (block): block is AgentRunExecutionBlock => block.kind === 'toolGroup' && block.toolCount > 0
   ), [reading.blocks])
@@ -362,23 +442,24 @@ export function RunChatActivity({ threadId, run, live, liveRevision }: {
   // 旧快照没有新字段：退回证据总数，保持原来保守的判断。
   const toolCount = typeof run.executionToolCount === 'number' ? run.executionToolCount : run.executionEvidenceCount ?? 0
   // 终态 run 只有真的工具证据才出这一行；纯聊天证据（思考/正文/计划）不画空盒子。
-  if (!live && toolCount <= 0) return null
-  // 运行中只有看到真实工具行才出壳；读取失败时保留错误行。
-  if (live && visible.length === 0 && !reading.error) return null
+  if (!watchTail && toolCount <= 0) return null
+  // An old host's total evidence count isn't proof of tool calls during a live tail read.
+  if (watchTail && !visible.length && !reading.error && (live || !run.executionToolCount)) return null
   const bodyMounted = expanded || openedOnce
-  const status = runActivityStatusShape(run.status)
+  const settled = watchTail && !live
+  const status = settled ? 'completed' : runActivityStatusShape(run.status)
   const duration = run.endedAt ? formatExecutionDuration(run.startedAt ?? run.createdAt, run.endedAt) : null
   const label = [t('工具调用'), duration].filter(Boolean).join(' · ')
   return <section className="ln-chat-tools-shell" data-slot="run-tools-shell" data-run-id={run.id} data-state={status}>
     <button type="button" className="ln-chat-tools-toggle" aria-expanded={expanded} aria-controls={bodyId}
-      aria-label={t('{0}：{1}', agentRunPresentation(run).label, label)} onClick={() => chooseExpanded(!expanded)}>
+      aria-label={t('{0}：{1}', settled ? t('已完成') : agentRunPresentation(run).label, label)} onClick={() => chooseExpanded(!expanded)}>
       <span className="ln-chat-tools-glyph" data-state={status} aria-hidden="true"><ExecutionStatusGlyph status={status}/></span>
       <span className="ln-chat-tools-label">{label}</span>
       <span className="ln-chat-tools-chevron" aria-hidden="true"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" focusable="false"><path d="m4.75 6.25 3.25 3.5 3.25-3.5"/></svg></span>
     </button>
     <div className="ln-chat-tools-body" id={bodyId} hidden={!expanded} data-open={expanded ? 'true' : 'false'}>
       <div className="ln-collapse-inner">
-        {bodyMounted && <RunChatTools threadId={threadId} run={run} live={live} visible={visible} reading={reading}/>}
+        {bodyMounted && <RunChatTools threadId={threadId} run={run} live={watchTail} visible={visible} reading={reading}/>}
       </div>
     </div>
   </section>
@@ -470,7 +551,9 @@ function OptimisticUserMessage({ send, pending, group, onCopy, feedback }: {
   </article>
 }
 
-export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, onRuntimeSaved, onCapabilitiesChanged, item, snapshot, agents, bundles, loading, sending, draft, files, error, errorDiagnostic = null, quote = null, onRemoveQuote, onDraft, onFiles, onSend, onPrompt, onProfile, onArtifact, onSourceQuote, onShowSidebar, sidebarHidden, onShowWork, inspectorHidden, onAttachment, onPreviewAttachment, onResolveApproval, approvalBusy, reviewExpanded, onToggleReview, onBatchApprove, onBatchReject, onOpenDelivery, onMembers, onEditAssistant, onManageMembers, theme = 'day', onWorkspaceManager, onRetryRun, onConfigureRuntime, onOpenRuntimeSetup, hostPlatform = null, questions = [], onAnswerQuestion, onStopRun, stoppingRunIds = [], onOpenTaskCitation, computerAgents = null, firstRunThreadId = null, outgoing = EMPTY_OUTGOING, pendingConfirmationIds = EMPTY_MESSAGE_IDS, errorRecovery = null, onRecoverFailed, onRetryFailed, onStartNewTask }: {
+export type ConversationViewProps = {
+  /** Scoped and cleared by the foreground controller. Never enters the delivery/steer queue. */
+  sidecarPreview?: { sidecarId: string; userText: string; streamingText: string; agentId: string | null } | null
   item: ConversationItem | null; snapshot: ThreadSnapshot | null; agents: AgentProfile[]; bundles: WorkBundle[]; loading: boolean; sending: boolean
   draft: string; files: File[]; error: string | null; errorDiagnostic?: string | null
   /** Optimistic user rows accepted by the shell; reconciled by threadMessageId, never by body. */
@@ -505,7 +588,9 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
   computerAgents?: ComputerAgentPort | null
   /** Durable onboarding checkpoint id; never inferred from a user room's title text. */
   firstRunThreadId?: string | null
-}) {
+}
+
+export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, onRuntimeSaved, onCapabilitiesChanged, item, snapshot, agents, bundles, loading, sending, draft, files, error, errorDiagnostic = null, quote = null, onRemoveQuote, onDraft, onFiles, onSend, onPrompt, onProfile, onArtifact, onSourceQuote, onShowSidebar, sidebarHidden, onShowWork, inspectorHidden, onAttachment, onPreviewAttachment, onResolveApproval, approvalBusy, reviewExpanded, onToggleReview, onBatchApprove, onBatchReject, onOpenDelivery, onMembers, onEditAssistant, onManageMembers, theme = 'day', onWorkspaceManager, onRetryRun, onConfigureRuntime, onOpenRuntimeSetup, hostPlatform = null, questions = [], onAnswerQuestion, onStopRun, stoppingRunIds = [], onOpenTaskCitation, computerAgents = null, firstRunThreadId = null, outgoing = EMPTY_OUTGOING, pendingConfirmationIds = EMPTY_MESSAGE_IDS, errorRecovery = null, onRecoverFailed, onRetryFailed, onStartNewTask, sidecarPreview = null }: ConversationViewProps) {
   const t = useUiText()
   const interfaceLanguage = useInterfaceLanguage()
   const scroll = useRef<HTMLDivElement>(null)
@@ -596,6 +681,11 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
   const messages = useMemo(() => snapshot?.messages.filter(message => !message.withdrawn) ?? [], [snapshot?.messages])
   const visibleMessages = useMemo(() => messages.filter(message => message.authorType !== 'system'), [messages])
   const systemMessages = useMemo(() => messages.filter(message => message.authorType === 'system'), [messages])
+  const tail = visibleMessages.at(-1)
+  const preview = sidecarPreview?.streamingText && tail?.authorType === 'agent' && tail.body === sidecarPreview.streamingText
+    && (!sidecarPreview.agentId || tail.authorId === sidecarPreview.agentId) ? null : sidecarPreview
+  const previewAgent = preview?.agentId ? displayAgents.find(agent => agent.agentId === preview.agentId) : activeAgent
+  const previewName = previewAgent?.displayName || uiAttribute('助手')
   const runById = useMemo(() => new Map(snapshot?.agentRuns.map(run => [run.id, run])), [snapshot?.agentRuns])
   const [chatAnnouncements, setChatAnnouncements] = useState<ChatAnnouncement[]>([])
   const announcementCursor = useRef({ threadId: null as string | null, through: 0, waiting: new Set<string>() })
@@ -645,6 +735,10 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
       .sort((left, right) => (left.startedAt ?? left.createdAt).localeCompare(right.startedAt ?? right.createdAt))
     return runs[runs.length - 1] ?? null
   }, [snapshot?.agentRuns])
+  const leadRun = running.find(runIsLive) ?? running[0]
+  const [liveFace, setLiveFace] = useState<LiveRunFace | null>(null)
+  const needsInput = waitingRuns.size > 0 || running.some(run => run.waitReason === 'approval' || run.waitReason === 'user_input')
+  const headerLivingState = useHeaderLivingState(leadRun, needsInput, Boolean(preview?.streamingText), endedRun, snapshot, liveFace)
   // Mikka approval-card `:573-576`：处理完的授权不整块消失，交互区收起后降级成一条结论行。
   // 这里只留最近一次已处理的请求，避免历史授权把输入区顶走。
   const resolvedApproval = useMemo(() => {
@@ -740,27 +834,16 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
   // 运行中的可选 `liveThinking`（Core 已遮蔽的**整段**正文，不是 delta）按同一个稳定 key 并回来：
   // 已有封口行只换正文不新增气泡，新块接在 run 末尾；run 收尾后一律以 Core 封口行为准。
   const thinkingByRun = useMemo(() => snapshot ? snapshotThinkingByRun(snapshot) : new Map<string, never[]>(), [snapshot])
-  // 有聊天活动的 run（思考块 / 工具证据 / 还在跑）按 run 先后排：同一条助手消息被多个 run 锚定时，
-  // 块序与工具行序就是 run 序。旧快照缺 executionEvidenceCount 时按思考块判定，不猜其它的。
-  const chatActivityRuns = useMemo(() => (snapshot?.agentRuns ?? [])
-    .filter(run => CHAT_ACTIVE_RUN_STATUSES.has(run.status) || (run.executionEvidenceCount ?? 0) > 0 || thinkingByRun.has(run.id))
-    .sort((left, right) => (left.startedAt ?? left.createdAt).localeCompare(right.startedAt ?? right.createdAt) || left.id.localeCompare(right.id)),
-    [snapshot?.agentRuns, thinkingByRun])
-  // 活动挂在**助手消息**里：runId → 该 run 的第一条助手回复（口径见 chatThinkingAnchors 的注释）。
-  const thinkingAnchors = useMemo(() => chatThinkingAnchors(chatActivityRuns, visibleMessages), [chatActivityRuns, visibleMessages])
-  const thinkingByMessage = useMemo(() => {
-    const byMessage = new Map<string, AgentRunView[]>()
-    for (const run of chatActivityRuns) {
-      const messageId = thinkingAnchors.get(run.id)
-      if (!messageId) continue
-      const anchored = byMessage.get(messageId)
-      if (anchored) anchored.push(run)
-      else byMessage.set(messageId, [run])
-    }
-    return byMessage
-  }, [chatActivityRuns, thinkingAnchors])
+  // Tools keep their unique run-level anchor. Thoughts are partitioned at each reply boundary.
+  const toolAnchors = useMemo(() => chatThinkingAnchors(snapshot?.agentRuns ?? [], visibleMessages), [snapshot?.agentRuns, visibleMessages])
+  const thoughts = useMemo(() => placeThinking(visibleMessages, thinkingByRun, runById), [visibleMessages, thinkingByRun, runById])
   const threadId = snapshot?.thread.id ?? null
   const deliveryThreadId = threadId && item?.threadId === threadId ? threadId : null
+  const progress: RunProgressSource = {
+    runs: running, waitingRuns, pendingApprovalRunIds, stoppingRunIds,
+    nameFor: agentId => displayAgents.find(agent => agent.agentId === agentId)?.displayName || uiAttribute('助手'),
+    onStopRun: deliveryThreadId ? onStopRun : undefined
+  }
   const activeRun = running.length === 1 ? running[0] : undefined
   const composerReady = Boolean(deliveryThreadId && canConfigure && !loading && !approvalBusy
     && !files.length && !quote && !error && !errorRecovery)
@@ -926,7 +1009,6 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
 
   // Only a new authorized read invalidates tools. Masked text patches retain its token.
   const snapshotLiveRevision = snapshot ? toolEvidenceRevision(snapshot) : null
-  const runIsLive = (run: AgentRunView): boolean => CHAT_LIVE_RUN_STATUSES.has(run.status)
   // 「这个 run 在聊天里有东西可画」：思考块，或 Core 已经记账的工具证据计数。
   // 只有非工具证据的收尾 run 不出壳/不加气泡样式——绝不用一个空助手气泡占位。
   // 旧快照没有 executionToolCount 时退回证据总数。
@@ -935,27 +1017,27 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
   const runDurationText = (run: AgentRunView): string | null => run.endedAt
     ? formatExecutionDuration(run.startedAt ?? run.createdAt, run.endedAt)
     : null
-  // 回复还没落地的 run（运行中、或回复缺失/被撤回）用同款助手气泡壳占位：思考块与工具行同壳；
-  // 已锚进消息的一律返回 null，不双份；没东西可画就不出壳（不画空气泡）。
+  const toolActivity = (run: AgentRunView, live: boolean) => threadId && <RunChatActivity key={`tools:${run.id}`}
+    threadId={threadId} run={run} live={live} liveRevision={snapshotLiveRevision}
+    onLiveFace={run.id === leadRun?.id ? setLiveFace : undefined}/>
+  // A continuation may need a new thinking shell even though the first reply owns the run's tools.
   const thinkingShell = (run: AgentRunView) => {
-    if (thinkingAnchors.has(run.id)) return null
-    const entries = thinkingByRun.get(run.id)
-    const hasThinking = Boolean(entries && entries.length > 0)
-    if (!hasThinking && !runHasChatSurface(run)) return null
-    const inChat = chatActivityRuns.some(candidate => candidate.id === run.id)
+    const entries = thoughts.pending.get(run.id)
+    const needsTools = !toolAnchors.has(run.id) && runHasChatSurface(run)
+    if (!entries?.length && !needsTools) return null
     return <ThinkingShell key={run.id} runId={run.id} entries={entries}
       live={runIsLive(run)} runDuration={runDurationText(run)}
       agent={displayAgents.find(agent => agent.agentId === run.agentId) ?? null}
       authorName={displayAgents.find(agent => agent.agentId === run.agentId)?.displayName || uiAttribute('助手')}
       showAuthor={Boolean(snapshot && snapshot.members.length > 1)}>
-      {inChat && threadId && <RunChatActivity threadId={threadId} run={run} live={runIsLive(run)} liveRevision={snapshotLiveRevision}/>}
+      {needsTools && toolActivity(run, runIsLive(run))}
     </ThinkingShell>
   }
   // 还在跑、但快照还没记到任何证据的 run：工具行先裸挂在「正在处理」上方（不借空气泡壳），
   // 一旦有思考块/证据就改由壳或消息承载，两条分支互斥，因此永远只有一份。
   const runLiveToolRow = (run: AgentRunView) => {
-    if (!runIsLive(run) || !threadId || thinkingAnchors.has(run.id) || runHasChatSurface(run)) return null
-    return <RunChatActivity key={`tools:${run.id}`} threadId={threadId} run={run} live liveRevision={snapshotLiveRevision}/>
+    if (!runIsLive(run) || !threadId || toolAnchors.has(run.id) || runHasChatSurface(run)) return null
+    return toolActivity(run, true)
   }
   // 子代理审计行（可选投影；缺字段的旧快照零节点）：按 child call 折成一行紧凑活动行。
   const subagentLines = useMemo(() => subagentActivityLines(snapshotSubagentActivity(snapshot), snapshot?.agentRuns ?? []), [snapshot])
@@ -980,7 +1062,7 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
   }, [visibleMessages, memberLines, subagentLines, terminalRuns, outgoing])
   const lastId = flowEntries[flowEntries.length - 1]?.key
   const hasFailedRun = (snapshot?.agentRuns ?? []).some(run => run.status === 'failed')
-  const showStarterEmpty = !loading && !flowEntries.length && !hasFailedRun
+  const showStarterEmpty = !loading && !flowEntries.length && !hasFailedRun && !preview && !running.length
   // 换会话就是换候选范围：上一轮的候选和光标区间一律丢掉。
   useEffect(() => { mentionToken.current = null; setMention(null); setMentionIndex(0); setSegment('chat'); setProgressExpanded(false); setAskMode(false) }, [item?.id, snapshot?.thread.id])
   const [chatMenu, setChatMenu] = useState<{ id: string; point: { x: number; y: number } } | null>(null)
@@ -1008,7 +1090,7 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
     if (pinned.current && scroll.current) {
       if (!readingFind.current) scroll.current.scrollTop = scroll.current.scrollHeight
     } else if (lastId) setShowLatest(true)
-  }, [lastId, item?.id, snapshot?.throughGlobalSequence, activeSegment])
+  }, [lastId, item?.id, snapshot?.throughGlobalSequence, activeSegment, preview?.sidecarId, preview?.streamingText])
   useEffect(() => {
     if (!input.current) return
     if (returnToComposer.current) { returnToComposer.current = false; input.current.focus() }
@@ -1168,12 +1250,17 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
           <svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12.5 4 6.5 10l6 6"/></svg>
         </button>
       </div>
-      <button type="button" className="ln-identity-pill" {...bindItem(headerMenuId)} aria-haspopup="menu" aria-expanded={chatMenu?.id === headerMenuId}
-        onClick={event => openHeaderMenu(headerMenuId, event.currentTarget)}>
-        {isGroup ? <GroupAvatar title={title} members={activeMembers} size={24}/> : <Avatar agent={activeAgent} name={title} size={24}/>}
-        <strong>{title}</strong>{isGroup && <small>{uiAttribute('{0} 位助手', members.length)}</small>}
-        {activeSegment === 'results' && <small>{t('成果')}</small>}<Icon name="down" size={12}/>
-      </button>
+      <div className="ln-chat-center">
+        <button type="button" className="ln-identity-pill" {...bindItem(headerMenuId)} aria-haspopup="menu" aria-expanded={chatMenu?.id === headerMenuId}
+          data-live-state={running.length ? headerLivingState : undefined} onClick={event => openHeaderMenu(headerMenuId, event.currentTarget)}>
+          {isGroup ? <GroupAvatar title={title} members={activeMembers} size={24}/>
+            : <Avatar agent={activeAgent} name={title} size={24} livingState={headerLivingState} idleAnimated
+                showRunningDot={running.length > 0 && headerLivingState !== 'waiting'} showPendingDot={headerLivingState === 'waiting'}/>}
+          <strong>{title}</strong>{isGroup && <small>{uiAttribute('{0} 位助手', members.length)}</small>}
+          {activeSegment === 'results' && <small>{t('成果')}</small>}<Icon name="down" size={12}/>
+        </button>
+        {activeSegment === 'chat' && running.length > 0 && <TaskCapsule key={threadId} {...progress}/>}
+      </div>
       <div ref={headerActions} className="ln-chat-end">
         {activeSegment === 'chat' && snapshot && threadId && item?.threadId === threadId && <ThreadFindBar key={threadId}
           threadId={threadId} messages={snapshot.messages} transcript={scroll} pauseFollowing={pauseFollowing}/>}
@@ -1198,6 +1285,7 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
           onKeyDown={handleTabKeyDown}>{t('成果')}</button>
       </div>
     </div>}
+    {activeSegment === 'chat' && <div aria-hidden="true" className="ln-transcript-fade-overlay"/>}
     <div ref={scroll} className="ln-transcript"
       role={hasResults ? 'tabpanel' : undefined} id={hasResults ? chatPanelId : undefined}
       aria-labelledby={hasResults ? chatTabId : undefined} tabIndex={hasResults ? 0 : undefined}
@@ -1213,7 +1301,7 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
       }
     }}>
       {activeSegment === 'chat' && <div className="ln-transcript-inner">
-      {loading && !flowEntries.length && <div className="ln-chat-loading" role="status" aria-label="正在读取对话…"><span className="ln-sr-only">正在读取对话…</span><i/><i/><i/></div>}
+      {loading && !flowEntries.length && !preview && <div className="ln-chat-loading" role="status" aria-label="正在读取对话…"><span className="ln-sr-only">正在读取对话…</span><i/><i/><i/></div>}
       {showStarterEmpty && <Empty className="ln-chat-empty"><EmptyHeader><EmptyMedia>{isGroup ? <GroupAvatar title={title} members={activeMembers} size={56}/> : <Avatar agent={activeAgent} name={title} size={56}/>}</EmptyMedia><h1 className="ln-empty__title" data-slot="empty-title">{title}</h1><EmptyDescription>{item?.threadId ? t('发条消息，开始对话') : t('今天想一起做点什么？')}</EmptyDescription></EmptyHeader><EmptyContent><div className="ln-empty-starters" aria-label={t('试试这些例子')}>{[
         { icon:'board' as const, title:t('制定项目计划'), detail:t('列出每个阶段要做的事'), prompt:t('帮我把一个新项目拆解成清晰的阶段、交付物和可执行任务。') },
         { icon:'files' as const, title:t('整理任务清单'), detail:t('排一排哪些事要先做'), prompt:t('帮我整理接下来要做的事，按优先级生成一份任务清单。') },
@@ -1259,9 +1347,13 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
         const quoted = splitQuote(message.body)
         const sourceQuote = quoted.quote
         const source = sourceQuote && deliveryThreadId && !loading && onSourceQuote ? findQuotedSource(sourceQuote) : null
-        const messageRuns = user ? [] : (thinkingByMessage.get(message.id) ?? [])
-          .filter(run => runHasChatSurface(run) || runIsLive(run))
-        const messageThinking = messageRuns.filter(run => thinkingByRun.has(run.id))
+        const run = !user && message.sourceAgentRunId ? runById.get(message.sourceAgentRunId) : undefined
+        // Compare against the maximum sequence once per snapshot instead of scanning the transcript per bubble.
+        const messageSettled = Boolean(message.body.trim()) || thoughts.lastSequence > message.sequence
+        const live = !!run && runIsLive(run) && !messageSettled
+        const entries = thoughts.byMessage.get(message.id)
+        const ownsTools = run && toolAnchors.get(run.id) === message.id && (runHasChatSurface(run) || runIsLive(run))
+        const hasActivity = Boolean(entries?.length || ownsTools)
         const messageContent = handoff
           ? <details className="ln-execution-record"><summary><Icon name="branch" size={14}/><span><strong>{t('执行记录')}</strong><small>{t('查看分工和工具使用情况')}</small></span><Icon name="right" size={12}/></summary><AgentMarkdown text={message.body}/></details>
           : <CollapsibleMessage>{sourceQuote && <ArtifactQuoteLine quote={sourceQuote}
@@ -1297,11 +1389,10 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
           <div className="ln-message-body">
             {!user && !groupedWithPrevious && <div className="ln-message-header ln-message-author"><span>{senderName}</span><time dateTime={message.createdAt}>{timeText}</time></div>}
             {/* 思考、工具行与回复共用一个气泡背景；只有该 run 自己的封口块才能进入这个容器。 */}
-            {handoff && messageRuns.length === 0 ? messageContent
-              : <div className={`ln-message-content${messageRuns.length ? ' ln-message-with-thinking' : ''}`}>
-                {messageThinking.map(run => <ThinkingBubbles key={`thinking:${run.id}`} entries={thinkingByRun.get(run.id)}
-                  live={runIsLive(run)} runDuration={runDurationText(run)}/>)}
-                {threadId && messageRuns.map(run => <RunChatActivity key={`tools:${run.id}`} threadId={threadId} run={run} live={runIsLive(run)} liveRevision={snapshotLiveRevision}/>)}
+            {handoff && !hasActivity ? messageContent
+              : <div className={`ln-message-content${hasActivity ? ' ln-message-with-thinking' : ''}`}>
+                {entries && <ThinkingBubbles entries={entries} live={live}/>}
+                {ownsTools && run && toolActivity(run, live)}
                 {messageContent}
               </div>}
             {message.authorType==='agent' && !handoff && deliveryThreadId && client && onOpenDelivery &&
@@ -1320,14 +1411,23 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
         {runLiveToolRow(run)}
         {thinkingShell(run)}
       </Fragment>)}
+      {preview && <Fragment key={preview.sidecarId}>
+        {!(tail?.authorType === 'user' && tail.body === preview.userText) && <article className="ln-message is-user" data-sidecar-id={preview.sidecarId}>
+          <div className="ln-message-body"><div className="ln-message-content ln-sidecar-text">{preview.userText}</div></div>
+        </article>}
+        <article className="ln-message is-assistant" data-sidecar-id={preview.sidecarId} aria-busy="true">
+          <span className="ln-message-avatar" aria-hidden="true"><Avatar agent={previewAgent} name={previewName} size={28}
+            livingState={preview.streamingText ? 'streaming' : 'thinking'}/></span>
+          <div className="ln-message-body">
+            <div className="ln-message-header ln-message-author"><span>{previewName}</span></div>
+            <div className="ln-message-content ln-sidecar-text">{preview.streamingText ||
+              <span role="status" aria-label={t('思考中…')} className="ln-sidecar-pulse"><i/><i/><i/></span>}</div>
+          </div>
+        </article>
+      </Fragment>}
       {deliveryThreadId && running.length > 0 && <div ref={progressHost}>
-        <RunProgress
-          runs={running}
-          nameFor={agentId => displayAgents.find(agent => agent.agentId === agentId)?.displayName || uiAttribute('助手')}
-          waitingRuns={waitingRuns}
-          pendingApprovalRunIds={pendingApprovalRunIds}
-          stoppingRunIds={stoppingRunIds}
-          onStopRun={onStopRun}
+        <RunProgress {...progress}
+          leadAgent={displayAgents.find(agent => agent.agentId === leadRun?.agentId) ?? null}
           expanded={progressExpanded}
           onExpandedChange={open => { setProgressExpanded(open); if (!open) setAskMode(false) }}
           questionHint={progressQuestionHint && !progressExpanded}/>

@@ -1,0 +1,48 @@
+@layer components {
+/* Keep this wrapper static: the full header, not the tiny stopwatch, bounds the popover. */
+.ln-task-capsule { --task-tone:#1db780; display:flex; flex:none; min-width:0; pointer-events:auto; }
+.ln-task-capsule[data-pending] { --task-tone:#e59a1a; }
+.ln-task-capsule-trigger, .ln-task-capsule-popover {
+  box-sizing:border-box; color:var(--ln-text); border:1px solid var(--ln-soft-line);
+  background:color-mix(in srgb,var(--ln-bg) 91%,transparent);
+  -webkit-backdrop-filter:blur(16px) saturate(1.2); backdrop-filter:blur(16px) saturate(1.2);
+}
+.ln-task-capsule-trigger {
+  display:inline-flex; align-items:center; gap:6px; min-width:0; max-width:224px; min-height:36px;
+  padding:0 10px; border-radius:999px; font-size:12px; font-weight:500; line-height:18px; white-space:nowrap;
+  box-shadow:0 3px 15px #0000000a; animation:ln-menu-in 180ms var(--ln-ease-spring);
+}
+.ln-task-capsule[data-pending] .ln-task-capsule-trigger, .ln-task-capsule-trigger:is(:hover,[aria-expanded=true]) {
+  background:color-mix(in srgb,var(--task-tone) 9%,var(--ln-bg));
+  border-color:color-mix(in srgb,var(--task-tone) 40%,var(--ln-soft-line));
+}
+.ln-task-capsule-dot { flex:none; width:7px; height:7px; border-radius:50%; background:var(--task-tone); animation:ln-living-pulse 1.4s ease-in-out infinite; }
+.ln-task-capsule-label { min-width:0; overflow:hidden; text-overflow:ellipsis; }
+.ln-task-capsule-clock { flex:none; color:var(--ln-muted); font-size:11px; line-height:16px; font-variant-numeric:tabular-nums; white-space:nowrap; }
+.ln-task-capsule-popover {
+  position:absolute; inset:calc(100% + 4px) 0 auto; margin-inline:auto; z-index:1; pointer-events:auto;
+  width:min(328px,calc(100% - 24px)); max-height:min(60dvh,420px); overflow-y:auto; overscroll-behavior:contain;
+  padding:14px; border-radius:18px; font-size:13px; overflow-wrap:anywhere; box-shadow:0 12px 36px #0002;
+  transform-origin:50% 0; -webkit-app-region:no-drag;
+}
+.ln-task-capsule-popover ul { list-style:none; padding:0; margin:8px 0; }
+.ln-task-capsule-popover li { display:flex; align-items:center; gap:10px; min-height:44px; padding-block:4px; }
+.ln-task-capsule-popover li + li { border-top:1px solid var(--ln-soft-line); }
+.ln-task-capsule-who { display:grid; flex:1; min-width:0; gap:2px; }
+.ln-task-capsule-who small, .ln-task-capsule-popover p { margin:0; color:var(--ln-muted); font-size:12px; line-height:1.55; }
+.ln-task-capsule-stop {
+  flex:none; padding:4px 10px; font-size:12px; font-weight:500; border-radius:999px; color:var(--ln-danger);
+  background:color-mix(in srgb,var(--ln-danger) 10%,transparent);
+}
+.ln-task-capsule-stop:enabled:hover { background:color-mix(in srgb,var(--ln-danger) 17%,transparent); }
+/* Also compact when desktop side panes leave only a phone-sized chat column. */
+@container (max-width:620px) {
+  .ln-task-capsule-label { display:none; }
+  .ln-task-capsule-trigger { padding-inline:8px; gap:5px; max-width:80px; }
+  .ln-task-capsule-trigger .ln-task-capsule-clock { min-width:0; flex:1; overflow:hidden; text-overflow:ellipsis; }
+}
+@media (prefers-reduced-motion:reduce) {
+  :root .ln-task-capsule * { animation:none; transition:none; }
+}
+:root[data-motion-preference="reduce"] .ln-task-capsule * { animation:none; transition:none; }
+}

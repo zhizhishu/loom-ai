@@ -45,6 +45,10 @@
   background: none;
   box-shadow: none;
 }
+/* A fixed, short disclosure label must participate in intrinsic grid sizing, not be cropped to a JS estimate. */
+.ln-thinking-toggle > .ln-thinking-pulse { width:max-content; max-width:none; }
+.ln-thinking-pulse .ui-tlc__text { height:auto; overflow:visible; padding-inline-end:2px; }
+.ln-thinking-pulse .ui-tlc__label:not(.ui-tlc__label--out) { position:relative; display:block; }
 
 /* Spinner and check share one square and swap with a little scale */
 .ui-tlc__icon {
@@ -166,7 +170,15 @@
   .ui-tlc__spinner line { animation: none; opacity: 0.6; }
   .ui-tlc__shine::after { animation: none; display: none; }
   .ui-tlc[data-done] .ui-tlc__check path { animation: none; stroke-dashoffset: 0; }
-  /* Let the departing label finish so its animationend still unmounts it. */
-  .ui-tlc__label--in, .ui-tlc__label--out { animation-duration: 1ms; }
+  .ui-tlc__label--in, .ui-tlc__label--out { animation: none; }
+  .ui-tlc__label--out { display: none; }
 }
+:root[data-motion-preference="reduce"] .ui-tlc__text,
+:root[data-motion-preference="reduce"] .ui-tlc__icon svg { transition: none; }
+:root[data-motion-preference="reduce"] .ui-tlc__spinner line { animation: none; opacity: 0.6; }
+:root[data-motion-preference="reduce"] .ui-tlc__shine::after { animation: none; display: none; }
+:root[data-motion-preference="reduce"] .ui-tlc[data-done] .ui-tlc__check path { animation: none; stroke-dashoffset: 0; }
+:root[data-motion-preference="reduce"] .ui-tlc__label--in,
+:root[data-motion-preference="reduce"] .ui-tlc__label--out { animation: none; }
+:root[data-motion-preference="reduce"] .ui-tlc__label--out { display: none; }
 }

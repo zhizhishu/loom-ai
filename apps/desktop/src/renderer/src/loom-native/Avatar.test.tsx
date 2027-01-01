@@ -54,6 +54,17 @@ describe('Avatar personal identity', () => {
     expect(html).toContain('--ln-avatar-size:34px')
   })
 
+  it('forwards every optional living control together with the trusted primary marker', () => {
+    mockedMemberAvatar.mockClear()
+    const living = { livingState: 'searching' as const, thinking: false, showRunningDot: true,
+      showPendingDot: false, idleAnimated: true, pokeable: true }
+    const html = renderToStaticMarkup(createElement(Avatar, {
+      agent: { ...agent, isBuiltinPiPrimary: true }, size: 26, ...living
+    }))
+    expect(mockedMemberAvatar.mock.calls[0][0]).toMatchObject({ ...living, builtinPiPrimary: true, avatarRef: agent.avatarRef })
+    expect(html).toContain('--ln-avatar-size:26px')
+  })
+
   it('keeps the initials fallback when no member is selected', () => {
     mockedMemberAvatar.mockClear()
     const named = renderToStaticMarkup(createElement(Avatar, { agent: null, name: 'Nova' }))

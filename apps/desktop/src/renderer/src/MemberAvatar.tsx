@@ -5,7 +5,7 @@ import { firstGrapheme } from './member-identity'
 import { identityColorToken } from './theme'
 import { avatarDisplayStyle } from './member-avatar-crop'
 import { useManagedAvatarUrl } from './use-managed-avatar'
-import { OpenBotAvatar } from './OpenBotAvatar'
+import { LivingAvatarFrame, OpenBotAvatar, type LivingAvatarProps } from './OpenBotAvatar'
 import { openBotAvatarShape } from './open-bot-avatar-catalog'
 import { avatarInkFor, defaultBotAvatar, defaultBotAvatarColor } from './default-bot-avatar'
 
@@ -22,7 +22,7 @@ const MEMBER_AVATAR_PIXEL_SIZE: Readonly<
   profile: 50
 }
 
-export interface MemberAvatarProps {
+export interface MemberAvatarProps extends LivingAvatarProps {
   agentId: string
   avatarRef: string | null
   displayName: string
@@ -40,7 +40,8 @@ export function MemberAvatar({
   size = 'list',
   decorative = false,
   className,
-  builtinPiPrimary = false
+  builtinPiPrimary = false,
+  ...living
 }: MemberAvatarProps): React.JSX.Element {
   const parsed = avatarRef ? parseControlledMemberAvatarRef(avatarRef) : null
   const managed = useManagedAvatarUrl(avatarRef, 'icon')
@@ -71,9 +72,15 @@ export function MemberAvatar({
     '--member-avatar-fallback': fallbackColor,
     '--member-avatar-fallback-ink': avatarInkFor(fallbackColor)
   } as CSSProperties
-  const semanticProps = decorative
+  // A poke button must not be hidden by an ancestor with decorative image semantics.
+  const semanticProps = living.pokeable ? {} : decorative
     ? { 'aria-hidden': true }
     : { role: 'img', 'aria-label': uiAttribute("{0}的头像", String(displayName)) }
+  const picture = botAvatar ? null : hasManagedImage
+    ? <img className="member-avatar-image" src={managed.url ?? undefined}
+        style={managed.image?.displayCrop ? avatarDisplayStyle(managed.image.displayCrop, managed.image.width, managed.image.height) : undefined}
+        alt="" draggable={false} onError={() => setFailedRenditionKey(renditionKey)}/>
+    : <span className="member-avatar-fallback" aria-hidden="true">{firstGrapheme(displayName)}</span>
 
   return (
     <span
@@ -86,8 +93,10 @@ export function MemberAvatar({
       aria-busy={!decorative && managed.loading ? true : undefined}
       {...semanticProps}
     >
-      {botAvatar && (
+      {botAvatar ? (
         <OpenBotAvatar
+          {...living}
+          agentId={agentId}
           definition={botAvatar.shape.definition}
           color={botAvatar.color}
           organic={generated?.organic}
@@ -95,22 +104,9 @@ export function MemberAvatar({
           label=""
           className="member-avatar-bot"
         />
-      )}
-      {hasManagedImage && (
-        <img
-          className="member-avatar-image"
-          src={managed.url ?? undefined}
-          style={managed.image?.displayCrop ? avatarDisplayStyle(managed.image.displayCrop, managed.image.width, managed.image.height) : undefined}
-          alt=""
-          draggable={false}
-          onError={() => setFailedRenditionKey(renditionKey)}
-        />
-      )}
-      {!hasManagedImage && !botAvatar && (
-        <span className="member-avatar-fallback" aria-hidden="true">
-          {firstGrapheme(displayName)}
-        </span>
-      )}
+      ) : living.livingState || living.thinking || living.pokeable || living.showRunningDot || living.showPendingDot
+        ? <LivingAvatarFrame {...living}>{picture}</LivingAvatarFrame>
+        : picture}
     </span>
   )
 }

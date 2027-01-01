@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 /**
- * 思考块生命周期：运行中展开 + 「思考中…」脉冲，收尾自动折叠成「已思考 n 秒」，按钮可再展开。
+ * 思考块生命周期：默认收起 + 「思考中…」脉冲，收尾自动折叠成「已思考 n 秒」，按钮可再展开；
+ * 一个 entries 锚点里的多条证据合并成唯一一块，按 sequence 顺序以 `\n\n───\n\n` 拼接。
  *
  * 静态形状用 `renderToStaticMarkup` 钉（历史数据 = 没有任何新字段时折叠、时长未知）；
  * 展开/折叠与计时必须真实挂载才看得见，因此这里用 `createRoot` + `act` 在 happy-dom 里跑同一份
@@ -10,7 +11,9 @@ import { act, createElement, type ReactElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ThinkingBubble, ThinkingBubbles, thinkingBubbleOpen } from './ThinkingBubble'
+import { ThreadClientProvider, type ThreadClient } from '../camp-client'
+import { ConversationView, type ConversationViewProps } from './ConversationView'
+import { ThinkingBubble, ThinkingBubbles, ThinkingShell, thinkingBubbleOpen } from './ThinkingBubble'
 import type { ChatThinkingEntry } from './thinking-projection'
 
 // React 19 的 `act` 需要这个全局声明（与 AgentChart.test.tsx 同一做法）。
@@ -273,5 +276,208 @@ describe('live lifecycle: 运行中按需展开，收尾自动折叠成「已思
     expect(button?.getAttribute('aria-expanded')).toBe('false')
     expect(button?.textContent).toBe('已思考')
     view.unmount()
+  })
+})
+
+describe('steer: a reply settles independently of its run', () => {
+  const at = (ms: number) => new Date(Date.UTC(2026, 0, 1) + ms).toISOString()
+  const reply = { id: 'first', authorType: 'agent', authorId: 'a', body: 'answer one', version: 1,
+    sourceAgentRunId: 'run-1', sequence: 1, createdAt: at(1000), withdrawn: false, attachments: [] }
+  const followUp = { ...reply, id: 'question', authorId: 'me', authorType: 'user', body: 'follow up',
+    sourceAgentRunId: null, sequence: 2, createdAt: at(1051) }
+  const second = { ...reply, id: 'second', body: 'answer two', sequence: 3, createdAt: at(3000) }
+  const chat = (messages: unknown[], sidecarPreview?: ConversationViewProps['sidecarPreview']) => {
+    const snapshot = {
+      thread: { id: 'th', title: 'Test', defaultLeadAgentId: 'a' }, messages, members: [], timeline: [], approvals: [],
+      agentRuns: [{ id: 'run-1', agentId: 'a', status: 'running', executionEpoch: 1, executionToolCount: 1,
+        executionEvidenceCount: 4, startedAt: at(0), createdAt: at(0), endedAt: null, cancelRequestedAt: null }],
+      executionEvidence: [900, 1050, 1052].map((ms, index) => ({ agentRunId: 'run-1', executionEpoch: 1,
+        eventType: 'agent.thought.block', occurredAt: at(ms), sequence: index + 1, payload: { itemId: String(ms), text: `thought-${ms}` } }))
+    } as unknown as ConversationViewProps['snapshot']
+    return renderToStaticMarkup(<ThreadClientProvider client={{} as ThreadClient}>
+      <ConversationView item={{ id: 'th', threadId: 'th', agentId: 'a', missionId: null, title: 'Test', subtitle: '', unread: false, updatedAt: null }}
+        snapshot={snapshot} sidecarPreview={sidecarPreview} agents={[]} bundles={[]} loading={false} sending={false} draft="" files={[]} error={null}
+        onDraft={vi.fn()} onFiles={vi.fn()} onSend={vi.fn()} onProfile={vi.fn()} onArtifact={vi.fn()} onShowSidebar={vi.fn()} sidebarHidden={false}
+        onShowWork={vi.fn()} inspectorHidden={false} onAttachment={vi.fn()} onResolveApproval={vi.fn()} approvalBusy={false}/>
+    </ThreadClientProvider>)
+  }
+
+  it('seals nonempty replies and older empty replies; only later evidence moves to the live shell', () => {
+    for (const messages of [[reply], [reply, followUp], [{ ...reply, body: '' }, followUp]]) {
+      const html = chat(messages)
+      const first = html.split('data-message-id="first"')[1].split('</article>')[0]
+      expect(first).toContain('data-slot="thinking-bubble" data-state="done"')
+      expect(first).toContain('thought-900\n\n───\n\nthought-1050')
+      expect(first).not.toContain('thought-1052')
+      expect(first).toContain('class="ln-chat-tools-glyph" data-state="completed"')
+      const pending = html.split('data-slot="thinking-shell"')[1].split('</article>')[0]
+      expect(pending).toContain('data-state="thinking"')
+      expect(pending).toContain('thought-1052')
+      expect(pending).not.toContain('run-tools-shell')
+    }
+    const after = chat([reply, followUp, second])
+    expect(after).not.toContain('data-slot="thinking-shell"')
+    expect(after.split('data-message-id="second"')[1]).toContain('thought-1052')
+    expect(after.match(/class="ln-thinking-toggle"/g)).toHaveLength(2)
+    expect(after.match(/data-slot="run-tools-shell"/g)).toHaveLength(1)
+  })
+
+  it('shows a plain-text sidecar pair only until the matching latest reply lands', () => {
+    const preview = { sidecarId: 'sc', agentId: 'a', userText: 'quick question', streamingText: '' }
+    expect(chat([reply], preview)).toContain('ln-sidecar-pulse')
+    const stream = chat([reply], { ...preview, streamingText: '<partial>' })
+    expect(stream.match(/data-sidecar-id="sc"/g)).toHaveLength(2)
+    expect(stream).toContain('data-live-state="streaming"')
+    expect(stream).toContain('&lt;partial&gt;')
+    expect(chat([reply, second], { ...preview, streamingText: second.body })).not.toContain('data-sidecar-id')
+  })
+})
+
+describe('multiple entries: 一个 entries 锚点至多一块折叠气泡', () => {
+  it('多条条目只画一个气泡、一个按钮；按 sequence 升序用分隔行拼接，正文保持纯文本转义', () => {
+    // 故意打乱数组顺序：拼接顺序按 sequence，而不是调用方数组顺序。
+    const entries = [
+      entry({ key: 'k-3', itemId: 'i-3', sequence: 3, text: '第三段 <b>*不是加粗*</b>' }),
+      entry({ key: 'k-1', itemId: 'i-1', sequence: 1, text: '第一段' }),
+      entry({ key: 'k-2', itemId: 'i-2', sequence: 2, text: '第二段' })
+    ]
+    const html = renderToStaticMarkup(createElement(ThinkingBubbles, { entries, live: true }))
+    expect(html.split('ln-thinking-bubble').length - 1).toBe(1)
+    expect(html.split('class="ln-thinking-toggle"').length - 1).toBe(1)
+    expect(html).toContain('data-slot="thinking-bubble" data-state="thinking"')
+    expect(html).toContain('<pre>第一段\n\n───\n\n第二段\n\n───\n\n第三段 &lt;b&gt;*不是加粗*&lt;/b&gt;</pre>')
+    expect(html).not.toContain('<b>')
+  })
+
+  it('同一个按钮展开/收起全部合并正文；追加条目保持展开（key 固定取序列首条，不重挂载）', () => {
+    const entries = [
+      entry({ key: 'k-1', itemId: 'i-1', sequence: 1, text: '第一段' }),
+      entry({ key: 'k-2', itemId: 'i-2', sequence: 2, text: '第二段' }),
+      entry({ key: 'k-3', itemId: 'i-3', sequence: 3, text: '第三段' })
+    ]
+    const view = mount(createElement(ThinkingBubbles, { entries, live: true }))
+    expect(view.host.querySelectorAll('[data-slot="thinking-bubble"]')).toHaveLength(1)
+    expect(view.host.querySelectorAll('button.ln-thinking-toggle')).toHaveLength(1)
+    const button = view.host.querySelector<HTMLButtonElement>('button.ln-thinking-toggle')!
+    expect(button.getAttribute('aria-expanded')).toBe('false')
+    act(() => button.click())
+    expect(button.getAttribute('aria-expanded')).toBe('true')
+    expect(view.host.querySelector('.ln-thinking-body')?.hasAttribute('hidden')).toBe(false)
+    expect(view.host.querySelector('pre')?.textContent).toBe('第一段\n\n───\n\n第二段\n\n───\n\n第三段')
+
+    // 追加第 4 条：仍只有一块、同一实例，用户点开的展开状态不被重置。
+    view.render(createElement(ThinkingBubbles, {
+      entries: [...entries, entry({ key: 'k-4', itemId: 'i-4', sequence: 4, text: '第四段' })], live: true
+    }))
+    expect(view.host.querySelectorAll('[data-slot="thinking-bubble"]')).toHaveLength(1)
+    expect(button.getAttribute('aria-expanded')).toBe('true')
+    expect(view.host.querySelector('pre')?.textContent).toBe('第一段\n\n───\n\n第二段\n\n───\n\n第三段\n\n───\n\n第四段')
+
+    act(() => button.click())
+    expect(button.getAttribute('aria-expanded')).toBe('false')
+    expect(view.host.querySelector('.ln-thinking-body')?.hasAttribute('hidden')).toBe(true)
+    view.unmount()
+  })
+
+  it('任一条 truncated=true 就只多一行截断小字；全为 false 不出', () => {
+    const truncated = renderToStaticMarkup(createElement(ThinkingBubbles, {
+      entries: [
+        entry({ key: 'k-1', itemId: 'i-1', sequence: 1, text: '甲' }),
+        entry({ key: 'k-2', itemId: 'i-2', sequence: 2, text: '乙', truncated: true })
+      ]
+    }))
+    expect(truncated.split('内容已按上限截断').length - 1).toBe(1)
+    expect(truncated).toContain('<p class="ln-thinking-truncated">内容已按上限截断</p>')
+    const plain = renderToStaticMarkup(createElement(ThinkingBubbles, {
+      entries: [
+        entry({ key: 'k-1', itemId: 'i-1', sequence: 1, text: '甲' }),
+        entry({ key: 'k-2', itemId: 'i-2', sequence: 2, text: '乙' })
+      ]
+    }))
+    expect(plain).not.toContain('ln-thinking-truncated')
+  })
+
+  it('live/done：运行中一块脉冲，收尾一块结算；计时起点取最早有效 occurredAt（跳过非法/缺失）', () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-11-27T10:00:01.000Z'))
+    const entries = [
+      // 首条（也是 sequence 最小）时间较晚；真正最早的有效时间是 sequence 2 的 10:00:01。
+      entry({ key: 'k-1', itemId: 'i-1', sequence: 1, text: '前段', occurredAt: '2026-11-27T10:00:05.000Z' }),
+      entry({ key: 'k-4', itemId: 'i-4', sequence: 4, text: '坏时间', occurredAt: 'not-a-date' }),
+      entry({ key: 'k-2', itemId: 'i-2', sequence: 2, text: '后段', occurredAt: '2026-11-27T10:00:01.000Z' }),
+      entry({ key: 'k-3', itemId: 'i-3', sequence: 3, text: '无时间', occurredAt: '' })
+    ]
+    const view = mount(createElement(ThinkingBubbles, { entries, live: true }))
+    expect(view.host.querySelectorAll('.ln-thinking-bubble')).toHaveLength(1)
+    expect(view.host.querySelectorAll('button.ln-thinking-toggle')).toHaveLength(1)
+    const button = view.host.querySelector<HTMLButtonElement>('button.ln-thinking-toggle')!
+    expect(button.getAttribute('aria-expanded')).toBe('false')
+    expect(button.textContent).toContain('思考中…')
+    expect(view.host.querySelector('.ln-thinking-pulse')).not.toBeNull()
+    expect(view.host.querySelector('[data-slot="thinking-bubble"]')?.getAttribute('data-state')).toBe('thinking')
+    act(() => button.click())
+    expect(view.host.querySelector('pre')?.textContent)
+      .toBe('前段\n\n───\n\n后段\n\n───\n\n无时间\n\n───\n\n坏时间')
+
+    // 10:00:04.400 - 10:00:01.000 = 3.4s，向上取整 4s；若错用首条 10:00:05 则会得到 0s。
+    vi.setSystemTime(new Date('2026-11-27T10:00:04.400Z'))
+    view.render(createElement(ThinkingBubbles, { entries, live: false }))
+    expect(view.host.querySelectorAll('.ln-thinking-bubble')).toHaveLength(1)
+    expect(view.host.querySelector('[data-slot="thinking-bubble"]')?.getAttribute('data-state')).toBe('done')
+    expect(button.getAttribute('aria-expanded')).toBe('false')
+    expect(button.textContent).toContain('已思考 4 秒')
+    expect(view.host.querySelector('.ln-thinking-pulse')).toBeNull()
+    expect(view.host.querySelector('.ln-thinking-body')?.hasAttribute('hidden')).toBe(true)
+    view.unmount()
+  })
+
+  it('多条都没有有效 occurredAt 时从第一次运行中渲染开始计时，不拿 0 或非法值伪造起点', () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-11-27T10:00:00.000Z'))
+    const entries = [
+      entry({ key: 'k-1', itemId: 'i-1', sequence: 1, text: '甲', occurredAt: '' }),
+      entry({ key: 'k-2', itemId: 'i-2', sequence: 2, text: '乙', occurredAt: 'not-a-date' })
+    ]
+    const view = mount(createElement(ThinkingBubbles, { entries, live: true }))
+    vi.setSystemTime(new Date('2026-11-27T10:00:02.200Z'))
+    view.render(createElement(ThinkingBubbles, { entries, live: false }))
+    expect(view.host.querySelector('button')?.textContent).toContain('已思考 3 秒')
+    view.unmount()
+  })
+
+  it('空/缺失正文不丢段（保留空位与分隔行）；全为空正文仍不出空壳', () => {
+    const html = renderToStaticMarkup(createElement(ThinkingBubbles, {
+      entries: [
+        entry({ key: 'k-1', itemId: 'i-1', sequence: 1, text: '甲' }),
+        entry({ key: 'k-2', itemId: 'i-2', sequence: 2, text: '' }),
+        entry({ key: 'k-3', itemId: 'i-3', sequence: 3, text: undefined as unknown as string }),
+        entry({ key: 'k-4', itemId: 'i-4', sequence: 4, text: '丁' })
+      ]
+    }))
+    expect(html).toContain('<pre>甲\n\n───\n\n\n\n───\n\n\n\n───\n\n丁</pre>')
+    expect(renderToStaticMarkup(createElement(ThinkingBubbles, { entries: [entry({ text: '' })] }))).toBe('')
+    expect(renderToStaticMarkup(createElement(ThinkingBubbles, {
+      entries: [entry({ key: 'k-a', sequence: 1, text: '' }), entry({ key: 'k-b', sequence: 2, text: '   ' })]
+    }))).toBe('')
+    expect(renderToStaticMarkup(createElement(ThinkingBubbles, { entries: null }))).toBe('')
+    expect(renderToStaticMarkup(createElement(ThinkingBubbles, { entries: [] }))).toBe('')
+  })
+
+  it('ThinkingShell 兼容多条 entries 与既有 API：壳里仍只有一个气泡，不展示 runDuration', () => {
+    const html = renderToStaticMarkup(createElement(ThinkingShell, {
+      runId: 'run-1',
+      entries: [
+        entry({ key: 'k-1', itemId: 'i-1', sequence: 1, text: '甲' }),
+        entry({ key: 'k-2', itemId: 'i-2', sequence: 2, text: '乙' })
+      ],
+      authorName: 'Nova', showAuthor: false, live: true, runDuration: '9 秒'
+    }))
+    expect(html).toContain('data-slot="thinking-shell" data-thinking-run-id="run-1"')
+    expect(html).toContain('class="ln-message-content ln-message-with-thinking"')
+    expect(html.split('ln-thinking-bubble').length - 1).toBe(1)
+    expect(html).toContain('data-state="thinking"')
+    expect(html).toContain('<pre>甲\n\n───\n\n乙</pre>')
+    expect(html).not.toContain('9 秒')
+    expect(renderToStaticMarkup(createElement(ThinkingShell, { runId: 'run-1', authorName: 'Nova', showAuthor: false }))).toBe('')
   })
 })
