@@ -387,15 +387,13 @@ describe('Porcelain Day + Steel Night theme tokens', () => {
     expect(css).not.toContain('.pinned-navigation .camp-marker-slot')
   })
 
-  it('uses one transparent-gutter 8px scrollbar thumb across visible scrollers', () => {
-    const gutterSize = Number.parseFloat(day['--scrollbar-gutter-size'])
-    const thumbInset = Number.parseFloat(day['--scrollbar-thumb-inset'])
-
-    expect(gutterSize - (thumbInset * 2)).toBe(8)
-    expect(css).toMatch(/\*::-webkit-scrollbar\s*\{[^}]*width: var\(--scrollbar-gutter-size\)[^}]*height: var\(--scrollbar-gutter-size\)[^}]*background: transparent/)
-    expect(css).toMatch(/\*::-webkit-scrollbar-track,\s*\*::-webkit-scrollbar-corner\s*\{[^}]*background: transparent/)
-    expect(css).toMatch(/\*::-webkit-scrollbar-thumb\s*\{[^}]*border: var\(--scrollbar-thumb-inset\) solid transparent[^}]*border-radius: 999px[^}]*background: var\(--scrollbar-thumb\)/)
-    expect(css).not.toContain('scrollbar-width: thin')
+  it('uses thin, auto-hiding scrollbars inside the native workspace and portals', () => {
+    const native = readFileSync(new URL('./loom-native/native.css', import.meta.url), 'utf8')
+    expect(native).toMatch(/::-webkit-scrollbar\s*\{[^}]*width:\s*5px;[^}]*height:\s*5px/)
+    expect(native).toMatch(/::-webkit-scrollbar-button\s*\{[^}]*display:\s*none/)
+    expect(native).toMatch(/::-webkit-scrollbar-thumb\s*\{[^}]*background:\s*transparent/)
+    expect(native).toMatch(/\.ln-scrolling[^{}]*::-webkit-scrollbar-thumb\{[^}]*color-mix/)
+    expect(native).toContain('::-webkit-scrollbar-thumb:horizontal')
   })
 
   it('gives every page a controlled drag region and compacts only the Windows sidebar inset', () => {
@@ -410,11 +408,12 @@ describe('Porcelain Day + Steel Night theme tokens', () => {
     expect(css).not.toContain('html[data-loom-platform="win32"] *')
   })
 
-  it('keeps the Windows menu projection on the rail token outside page layout', () => {
-    expect(css).toMatch(/html\[data-loom-platform="win32"\] #root\s*\{[^}]*grid-template-columns: minmax\(0, 1fr\)[^}]*grid-template-rows: env\(titlebar-area-height, 32px\) minmax\(0, 1fr\)[^}]*overflow: hidden[^}]*background: var\(--rail\)/)
-    expect(css).toMatch(/html\[data-loom-platform="win32"\] \.windows-application-menu\s*\{[^}]*width: env\(titlebar-area-width, calc\(100% - 138px\)\)[^}]*max-width: calc\(100vw - 138px\)[^}]*background: var\(--rail\)[^}]*-webkit-app-region: drag/)
-    expect(css).toMatch(/\.windows-application-menu-item\s*\{[^}]*font: 400 12px\/1 "Segoe UI", sans-serif[^}]*-webkit-app-region: no-drag/)
-    expect(css).toMatch(/html\[data-loom-platform="win32"\] \.app-shell\s*\{[^}]*grid-row: 2[^}]*width: 100%[^}]*min-width: 0[^}]*height: auto/)
+  it('keeps the Windows keyboard menu out of the layout and desktop controls clickable', () => {
+    expect(css).not.toMatch(/#root\s*\{[^}]*grid-template-rows:\s*env\(titlebar-area-height/)
+    expect(css).toMatch(/\.windows-menu-popup\s*\{[^}]*position:\s*fixed/)
+    expect(css).toMatch(/\.windows-menu-popup\[hidden\]\s*\{[^}]*display:\s*none/)
+    expect(css).toMatch(/html\[data-loom-platform\][^{}]*\.ln-sidebar-head[^{}]*\.ln-chat-header[^{}]*\{[^}]*-webkit-app-region: drag/)
+    expect(css).toMatch(/html\[data-loom-platform\][^{}]*button[^{}]*input[^{}]*\.ln-identity-pill[^{}]*\{[^}]*-webkit-app-region: no-drag/)
   })
 
   it('keeps selection and unread state visible in Windows Forced Colors', () => {

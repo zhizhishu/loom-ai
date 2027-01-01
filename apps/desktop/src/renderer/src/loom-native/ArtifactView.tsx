@@ -512,7 +512,7 @@ export function ArtifactView({ selection, dock, onClose, onRefresh, fallbackFocu
   useLayoutEffect(() => {
     if (!docked || !screen.full) return
     const app = screen.host.current?.closest('.ln-app')
-    const siblings = app?.querySelectorAll<HTMLElement>('.ln-topbar, .ln-frame > :not(.ln-inspector)')
+    const siblings = app?.querySelectorAll<HTMLElement>('.ln-frame > :not(.ln-inspector)')
     const locked = Array.from(siblings ?? []).filter(node => !node.hasAttribute('inert'))
     for (const node of locked) node.setAttribute('inert', '')
     return () => { for (const node of locked) node.removeAttribute('inert') }

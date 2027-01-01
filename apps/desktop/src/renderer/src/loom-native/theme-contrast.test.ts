@@ -53,22 +53,18 @@ const nightCheckbox = uncheckedRules.filter(r => r.selector.includes('data-theme
 
 describe('native.css theme contrast and control affordances', () => {
   for (const [name, tokens] of Object.entries({ day, night })) {
-    it(`${name}: text, muted and focus tokens >= 4.5:1; white on fill >= 4.5:1; checkbox border solid muted >= 3:1`, () => {
-      const surfaces = ['bg', 'card', 'side', 'hover', 'chrome', 'selected'].map(s => resolve(tokens[`--ln-${s}`]!, tokens))
+    it(`${name}: copy, primary actions and focus meet 4.5:1; control borders meet 3:1`, () => {
+      const surfaces = ['bg', 'card', 'side', 'hover', 'chrome', 'selected', 'elevated', 'bubble'].map(s => resolve(tokens[`--ln-${s}`]!, tokens))
       for (const key of ['text', 'muted', 'accent', 'focus']) {
         const fg = resolve(tokens[`--ln-${key}`]!, tokens)
         for (const bg of surfaces) expect(contrast(fg, bg), `${name} --ln-${key} on ${bg}`).toBeGreaterThanOrEqual(4.5)
       }
-      expect(contrast('#ffffff', resolve(tokens['--ln-blue']!, tokens)), `${name} white on --ln-blue`).toBeGreaterThanOrEqual(4.5)
+      expect(contrast(resolve(tokens['--ln-primary-text']!, tokens), resolve(tokens['--ln-primary']!, tokens)), `${name} action label`).toBeGreaterThanOrEqual(4.5)
       // 用户气泡深石墨白字、助手气泡浅灰，日夜都保持高对比且不与纸面同色。
       expect(contrast(resolve(tokens['--ln-user-bubble-text']!, tokens), resolve(tokens['--ln-user-bubble']!, tokens)), `${name} user bubble text`).toBeGreaterThanOrEqual(4.5)
       expect(resolve(tokens['--ln-bubble']!, tokens)).not.toBe(resolve(tokens['--ln-bg']!, tokens))
       expect(resolve(tokens['--ln-user-bubble']!, tokens)).not.toBe(resolve(tokens['--ln-bubble']!, tokens))
-      // 头像鲜明（用户头像蓝底白字）：与纸面区分且白字对比 >= 4.5。
-      const userAvatar = [...css.matchAll(/\.ln-user-button\{([^}]*)\}/g)].map(m => m[1]!).find(b => /background:#[0-9a-f]{6}/i.test(b))!
-      const avatarBg = /background:(#[0-9a-f]{6})/i.exec(userAvatar)![1]!
-      expect(contrast('#ffffff', avatarBg)).toBeGreaterThanOrEqual(4.5)
-      expect(contrast(avatarBg, resolve(tokens['--ln-side']!, tokens)), `${name} avatar on sidebar`).toBeGreaterThanOrEqual(2)
+      expect(contrast(resolve(tokens['--ln-text']!, tokens), resolve(tokens['--ln-selected']!, tokens)), `${name} profile initial`).toBeGreaterThanOrEqual(4.5)
       expect(baseCheckbox.body).toMatch(/\bborder\s*:\s*[^;]*\bsolid\b/)
       const baseColor = borderColor(baseCheckbox.body, '')
       const nightColor = nightCheckbox.reduce((color, rule) => borderColor(rule.body, color), baseColor)
@@ -79,6 +75,13 @@ describe('native.css theme contrast and control affordances', () => {
     })
   }
 
+  it('pairs the primary fill and ink for both actions and checked switches', () => {
+    const product = readFileSync('apps/desktop/src/renderer/src/loom-native/product.css', 'utf8')
+    expect(product).toMatch(/\.ln-action\.is-primary[^{]*\{[^}]*background:var\(--ln-primary\)[^}]*color:var\(--ln-primary-text\)/)
+    expect(product).toMatch(/\.ln-toggle\[aria-checked=true\][^{]*\{[^}]*background:var\(--ln-primary\)/)
+    expect(product).toMatch(/\.ln-toggle\[aria-checked=true\]>i[^{]*\{[^}]*background:var\(--ln-primary-text\)/)
+  })
+
   it('ordinary button :focus-visible paints a solid --ln-focus outer ring', () => {
     const focusRules = rules.filter(r => r.selector.includes('button:focus-visible'))
     expect(focusRules.some(r => solidFocusRing(r.body))).toBe(true)
@@ -87,8 +90,8 @@ describe('native.css theme contrast and control affordances', () => {
   it('keeps composer focus and message actions visible in the night theme', () => {
     const composerFocus = rules.find(r => r.selector === '.ln-composer:focus-within')
     expect(composerFocus).toBeTruthy()
-    expect(composerFocus!.body).toMatch(/box-shadow:[^;]*0 0 0 2px var\(--ln-focus\)/)
-    expect(composerFocus!.body).not.toMatch(/color-mix|transparent/)
+    expect(borderColor(composerFocus!.body, '')).toBe('var(--ln-focus)')
+    expect(rules.some(r => r.selector.includes('.ln-search-field:focus-within') && r.body.includes('inset'))).toBe(false)
     const actions = rules.find(r => r.selector.includes('.ln-message:focus-within .ln-message-actions'))
     expect(actions?.body).toMatch(/opacity\s*:\s*1/)
     const nightFocus = resolve(night['--ln-focus']!, night)
@@ -100,6 +103,6 @@ describe('native.css theme contrast and control affordances', () => {
     expect(contrast('#777777', '#888888')).toBeLessThan(4.5)
     expect(contrast('#000000', '#ffffff')).toBeCloseTo(21, 5)
     expect(solidFocusRing('box-shadow:0 0 0 4px color-mix(in srgb,var(--ln-focus) 55%,transparent)')).toBe(false)
-    expect(solidFocusRing('box-shadow:0 0 0 2px var(--ln-bg),0 0 0 4px var(--ln-focus)')).toBe(true)
+    expect(solidFocusRing('outline:2px solid var(--ln-focus)')).toBe(true)
   })
 })

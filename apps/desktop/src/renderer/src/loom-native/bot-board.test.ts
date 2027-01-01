@@ -17,7 +17,6 @@ import { BotBoard, subscribeBoardRefresh } from './BotBoard'
 import { BOARD_WAIT_SUMMARY_MAX, botBoardBucket, botBoardTargets, botBoardWait, boardWaitSummary, deriveTaskStatusLine, type BoardTarget } from './bot-board'
 import { markViewed, readSeen, readSeenIds } from './bot-board-seen'
 import { collaborationCards } from './collaboration-board'
-import { RailBottom } from './LoomApp'
 
 // 渲染用例一律用真实 missions/bundles 走真实 collaborationCards 投影；
 // 不再用 mock 的卡代替投影，避免只证明夹具形状。
@@ -110,19 +109,13 @@ function observedControl(missionId: string): WorkControlFacts {
   }
 }
 
-it('renders inbox, badge and profile in one bottom rail',()=>{
- const html=renderToStaticMarkup(createElement(RailBottom,{children:[createElement('button',{key:'inbox'},'待发送'),createElement('small',{key:'badge'},'2'),createElement('button',{key:'profile'},'设置')]}))
- expect(html.match(/class="ln-rail-bottom"/g)).toHaveLength(1)
- const source=readFileSync(new URL('./LoomApp.tsx',import.meta.url),'utf8')
- expect(source.match(/<RailBottom>/g)).toHaveLength(1)
- expect(source.match(/className="ln-rail-bottom"/g)).toHaveLength(1)
- expect(html).toContain('待发送');expect(html).toContain('<small>2</small>');expect(html).toContain('设置')
-})
-
-it('closes the board before opening the assistant studio',()=>{
- const source=readFileSync(new URL('./LoomApp.tsx',import.meta.url),'utf8')
- expect(source).toContain('onDetails={row=>{setBoardOpen(false);manageAssistant(row.key,false)}}')
- expect(source).toContain('onCreate={()=>{setBoardOpen(false);manageAssistant(undefined,true)}}')
+it('keeps account and pending-inbox navigation outside the board and does not create on mount', () => {
+  const onCreate = vi.fn()
+  const html = render({ onCreate })
+  expect(html).toContain('新建助手')
+  expect(html).not.toContain('sidebar-account-trigger')
+  expect(html).not.toContain('workspace-apps-toggle')
+  expect(onCreate).not.toHaveBeenCalled()
 })
 
 it('renders exactly three work-item columns, collapsed idle rows, and an honest read failure', () => {

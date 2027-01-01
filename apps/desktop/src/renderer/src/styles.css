@@ -99,32 +99,58 @@ button:where(:not(.ln-app *):not(.ln-portal *)):active:not(:disabled) { transfor
 @layer base {
 button:disabled { opacity: 0.52; cursor: default; }
 }
-@layer legacy {
-.windows-application-menu { display: none; }
-
-html[data-loom-platform="win32"] #root {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: env(titlebar-area-height, 32px) minmax(0, 1fr);
-  overflow: hidden;
-  background: var(--rail);
+@layer components {
+/* Only desktop renderers opt into native drag regions. Never reserve Web chrome. */
+html[data-loom-platform]:not([data-loom-surface="web"]) .ln-app :is(.ln-sidebar-head, .ln-chat-header, .ln-inspector-header, .ln-automation-header, .ln-canvas-topbar) {
+  -webkit-app-region: drag;
 }
-
+html[data-loom-platform] :is(.ln-app,.ln-portal) :is(button, a, input, select, textarea, summary, [contenteditable], [role="button"], [role="menuitem"], .ln-identity-pill, .ln-thread-find-panel, .ln-panel-resize, .ln-canvas-boards, .ln-modal-backdrop, .ln-dialog, .ln-surface-dialog, .ln-settings-surface) {
+  -webkit-app-region: no-drag;
+}
+html[data-loom-platform="darwin"] .ln-frame { --ln-return-left: 82px; }
+html[data-loom-platform="darwin"] .ln-sidebar-head { padding-left: 82px; }
+html[data-loom-platform="darwin"] .ln-frame[data-sidebar-open="false"] .ln-chat-sidebar-toggle { left: 82px; }
+html[data-loom-platform="darwin"] .ln-frame[data-sidebar-open="false"] .ln-chat-header { padding-left: 124px; }
+@container sidebar (max-width: 228px) {
+  html[data-loom-platform="darwin"] .ln-sidebar-head { padding-inline: 78px 4px; }
+  html[data-loom-platform="darwin"] .ln-sidebar-head .ln-icon-button { width: min(28px, calc((100cqw - 82px) / 4)); }
+  html[data-loom-platform="darwin"] .ln-sidebar-tools { gap: 0; }
+}
+html[data-loom-platform="win32"] .ln-frame {
+  --ln-caption-inset: clamp(138px, calc(100vw - env(titlebar-area-width, 100vw)), 180px);
+}
+html[data-loom-platform="win32"] .ln-frame:not(:has(>.ln-inspector)) .ln-chat-header { padding-right: calc(var(--ln-caption-inset) + 44px); }
+html[data-loom-platform="win32"] .ln-frame:not(:has(>.ln-inspector)) .ln-chat-work-toggle { right: calc(var(--ln-caption-inset) + 6px); }
+html[data-loom-platform="win32"] .ln-frame :is(.ln-inspector-header,.ln-automation-header,.ln-canvas-topbar) { padding-right: calc(var(--ln-caption-inset) + 6px); }
+@media(max-width:800px) {
+  html[data-loom-platform="win32"] .ln-sidebar-head { padding-right: calc(var(--ln-caption-inset) + 6px); }
+}
+@container inspector (max-width: 396px) {
+  html[data-loom-platform="win32"] .ln-workspace-dock .ln-inspector-header { padding-right: 8px; margin-top: env(titlebar-area-height, 44px); }
+}
+/* A full-viewport settings dialog must not put its close action under native captions. */
+@media(max-width:760px), (max-height:740px) {
+  html[data-loom-platform="win32"] .ln-settings-surface { top: env(titlebar-area-height, 44px); max-height: calc(100% - env(titlebar-area-height, 44px)); }
+}
+}
+@layer legacy {
+.windows-menu-popup[hidden] { display: none; }
+.windows-menu-popup { position: fixed; left: 8px; top: 5px; z-index: 150; }
+.windows-application-menu { display: none; }
 html[data-loom-platform="win32"] .windows-application-menu {
   display: flex;
-  grid-row: 1;
-  width: env(titlebar-area-width, calc(100% - 138px));
-  max-width: calc(100vw - 138px);
-  height: env(titlebar-area-height, 32px);
-  min-width: 0;
   align-items: center;
-  justify-self: start;
-  margin-left: env(titlebar-area-x, 0px);
+  height: 34px;
+  max-width: calc(100vw - 154px);
+  overflow: auto;
   padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  box-shadow: var(--shadow-float);
   color: var(--ink);
-  background: var(--rail);
+  background: var(--surface-raised);
   user-select: none;
-  -webkit-app-region: drag;
+  -webkit-app-region: no-drag;
 }
 
 .windows-application-menu-item {
@@ -138,7 +164,8 @@ html[data-loom-platform="win32"] .windows-application-menu {
   cursor: default;
   -webkit-app-region: no-drag;
 }
-.windows-application-menu-item:hover { background: var(--surface-selected); }
+.windows-application-menu-item:is(:hover, :focus-visible) { background: var(--surface-selected); }
+.windows-application-menu-item:focus-visible { outline: 2px solid var(--muted); outline-offset: -2px; }
 
 .app-shell {
   display: grid;
@@ -187,7 +214,6 @@ html:not([data-loom-platform="win32"]) .navigation-resize-handle::after { top: -
 @layer legacy {
 .authoritative-workspace { display: flex; flex-direction: column; height: 100%; min-width: 0; min-height: 0; overflow: hidden; }
 .authoritative-workspace > .app-shell { flex: 1; min-height: 0; height: auto; }
-html[data-loom-platform="win32"] .authoritative-workspace { grid-row: 2; height: auto; }
 .core-subsystem-notice { flex: none; max-height: 30%; overflow: auto; padding: 10px 18px; border-top: 1px solid var(--line-strong); color: var(--ink); background: var(--surface-raised); font-size: 12px; -webkit-app-region: no-drag; }
 .core-subsystem-notice-summary { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; }
 .core-subsystem-notice p { margin: 0; }
@@ -198,11 +224,9 @@ html[data-loom-platform="win32"] .authoritative-workspace { grid-row: 2; height:
 .core-subsystem-notice [role="alert"] { margin-top: 8px; color: var(--danger); }
 
 html[data-loom-platform="win32"] .app-shell {
-  grid-row: 2;
   width: 100%;
   min-width: 0;
   min-height: 0;
-  height: auto;
 }
 
 .topbar {
@@ -776,11 +800,6 @@ html[lang="en"] .settings-app-update-badge svg { display: none; }
   grid-template-rows: 50px minmax(0, 1fr);
   overflow: hidden;
   background: var(--canvas);
-}
-html[data-loom-platform="win32"] .bootstrap-shell {
-  grid-row: 2;
-  min-height: 0;
-  height: auto;
 }
 .bootstrap-shell .window-drag-strip { grid-column: 1; }
 .bootstrap-shell-brand {

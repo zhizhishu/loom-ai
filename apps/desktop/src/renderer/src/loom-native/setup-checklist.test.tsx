@@ -79,10 +79,10 @@ describe('setup checklist', () => {
   })
   it('renders the required count, optional tag and real settings deep-link targets', () => {
     stubCompact(false)
-    const html = renderToStaticMarkup(createElement(SetupChecklist, {
-      agents: [], hasWorkspaceDefault: false, hasMcpConnection: false,
-      onOpenSettings: () => {}, onCreateAssistant: () => {}
-    }))
+    const { host, root } = mountChecklist()
+    act(() => host.querySelector<HTMLButtonElement>('.ln-setup-toggle')!.click())
+    const html = host.innerHTML
+    act(() => { root.unmount() })
     expect(html).toContain('还剩 3 项')
     expect(html).toContain('建立一位助手')
     expect(html).toContain('连接外部工具')
@@ -127,14 +127,14 @@ describe('setup checklist', () => {
     expect(host.querySelector('.ln-setup-checklist')).toBeNull()
     act(() => { root.unmount() })
   })
-  it('keeps the full checklist open by default on desktop', () => {
+  it('starts folded on desktop, with an independently reachable dismiss button', () => {
     stubCompact(false)
     const html = renderToStaticMarkup(createElement(SetupChecklist, {
       agents: [], hasWorkspaceDefault: false, hasMcpConnection: false,
       onOpenSettings: () => {}, onCreateAssistant: () => {}
     }))
-    expect(html).not.toContain('ln-setup-toggle')
+    expect(html).toContain('aria-expanded="false"')
     expect(html).toContain('aria-label="关闭引导"')
-    expect(html).toContain('<ol')
+    expect(html).not.toContain('<ol')
   })
 })

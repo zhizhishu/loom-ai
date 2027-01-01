@@ -54,7 +54,7 @@
 .ln-app .ln-settings-body{animation:var(--ln-entry,ln-pane-in 180ms var(--ease-out))}
 @keyframes ln-pane-in{from{opacity:0;transform:translateY(5px)}}
 /* 消息气泡随行出现；已在列表里的行不重播。 */
-.ln-app .ln-transcript>.ln-message{animation:ln-rise var(--dur-base) var(--ease-out)}
+.ln-app :is(.ln-transcript,.ln-transcript-inner)>.ln-message{animation:ln-rise var(--dur-base) var(--ease-out)}
 /* 首屏会话列表：最多 6 项错峰，每项 30ms，总延迟 150ms 封顶。 */
 .ln-app .ln-conversations>.ln-conversation-row{animation:ln-rise var(--dur-base) var(--ease-out) backwards}
 .ln-app .ln-conversations>.ln-conversation-row:nth-child(2){animation-delay:30ms}

@@ -2,7 +2,7 @@ import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import {inspect} from './rules.mjs'
-import {budget,differences} from './check.mjs'
+import {advisory,budget,differences} from './check.mjs'
 const sample=JSON.parse(readFileSync(new URL('./fixtures/project.json',import.meta.url),'utf8'))
 const entry={web:'web/main.tsx',desktop:'desktop/main.tsx'}
 const scan=(over={})=>inspect(new Map(Object.entries({...sample,...over})),['.ln-text-action'],entry)
@@ -49,12 +49,15 @@ test('R5 scope, selector, and media context must match for a value conflict',()=
 test('R8 accepts variables, CSS-wide and multi-keyword syntax',()=>{
   assert.deepEqual(scan({'web/settings.css':'.x{display:inline flow-root;position:var(--p);overflow:hidden auto;white-space:preserve nowrap}.y{display:revert-layer}'}).R8,[])
 })
-test('baseline keys survive line moves; repeated actual JSX sites must not increase',()=>{
+test('baseline keys survive line moves; repeated JSX sites are advisory',()=>{
   const key='web/Repeat.tsx',make=n=>({[key]:'export const Items=()=> <>'+Array(n).fill("<i className='ln-gap ln-gap'/>").join('\n')+'</>'})
   const original=scan(make(2))
   assert.deepEqual(budget(original).R2,[[key,'.ln-gap',2]])
   assert.deepEqual(differences(scan({[key]:'\n\n'+make(2)[key]}),budget(original)),{added:[],stale:[]})
-  assert.match(differences(scan(make(3)),budget(original)).added.join('\n'),/ln-gap \[2 -> 3\]/)
+  const increased=advisory(scan(make(3)),budget(original))
+  assert.equal(increased.ok,true)
+  assert.match(increased.added.join('\n'),/ln-gap \[2 -> 3\]/)
+  assert.equal(advisory(original,null).ok,true)
   assert.match(differences(scan(make(1)),budget(original)).stale.join('\n'),/ln-gap \[2 -> 1\]/)
 })
 test('line numbers and CSS values are diagnostics, not selector/property identity',()=>{

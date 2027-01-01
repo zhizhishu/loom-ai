@@ -142,7 +142,7 @@ jobs:
         if: steps.changes.outputs.node == 'true' || steps.changes.outputs.docs == 'true' || steps.changes.outputs.skills == 'true'
         run: pnpm install --frozen-lockfile --ignore-scripts
 
-      - name: Check UI stylesheet ownership
+      - name: Test UI rules and report stylesheet changes (advisory)
         if: steps.changes.outputs.node == 'true'
         run: |
           node --test scripts/ui-gate

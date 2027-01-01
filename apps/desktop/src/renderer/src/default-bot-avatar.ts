@@ -1,23 +1,25 @@
 import {
   OPEN_BOT_AVATAR_COLORS,
   OPEN_BOT_AVATAR_SHAPES,
+  ORGANIC_AVATAR_COLORS,
   openBotAvatarShape,
-  type OpenBotAvatarShape
+  type OpenBotAvatarShape,
+  type OrganicAvatar
 } from './open-bot-avatar-catalog'
 
-/**
- * The built-in primary assistant keeps one recognizable face: the catalog cat in
- * a bright body color. Nothing is stored — the display layer only decides what an
- * assistant without a saved avatar looks like.
- */
+/** Legacy catalog fallback. Never reinterpret a user's saved cat as a LOOM face. */
 export const BUILTIN_PRIMARY_BOT_AVATAR = {
   shapeId: 'cat',
   color: '#f4c026'
 } as const
 
+const SILHOUETTES = ['squircle', 'pebble', 'cloud', 'flower', 'clover', 'sparkle', 'tile', 'blob'] as const
+
 export interface DefaultBotAvatar {
+  /** Legacy shape and color remain valid for consumers of the upstream engine. */
   shape: OpenBotAvatarShape
   color: string
+  organic: OrganicAvatar
 }
 
 /** FNV-1a over code points: the same agentId always lands on the same avatar. */
@@ -44,18 +46,24 @@ export function defaultBotAvatar(
   agentId: string,
   isBuiltinPiPrimary?: boolean | null
 ): DefaultBotAvatar | null {
+  const blinkDelay = (stableAvatarHash(`blink:${agentId}`) % 3200) / 1000
   if (isBuiltinPrimaryAssistant(isBuiltinPiPrimary)) {
     const primary = openBotAvatarShape(BUILTIN_PRIMARY_BOT_AVATAR.shapeId)
-    if (primary) return { shape: primary, color: BUILTIN_PRIMARY_BOT_AVATAR.color }
+    if (primary) return { shape: primary, color: BUILTIN_PRIMARY_BOT_AVATAR.color,
+      organic: { shape: 'loom', color: '#4b4d76', blinkDelay } }
   }
   if (OPEN_BOT_AVATAR_SHAPES.length === 0) return null
   const shape = OPEN_BOT_AVATAR_SHAPES[
     stableAvatarHash(`shape:${agentId}`) % OPEN_BOT_AVATAR_SHAPES.length
   ]
-  return { shape, color: defaultBotAvatarColor(agentId) }
+  // Fold both halves so consecutive ids vary without sharing the palette's low-bit cycle.
+  const seed = stableAvatarHash(`organic:${agentId}`)
+  const silhouette = SILHOUETTES[((seed ^ (seed >>> 16)) >>> 0) % SILHOUETTES.length]
+  const color = ORGANIC_AVATAR_COLORS[stableAvatarHash(`body:${agentId}`) % ORGANIC_AVATAR_COLORS.length]
+  return { shape, color: defaultBotAvatarColor(agentId), organic: { shape: silhouette, color, blinkDelay } }
 }
 
-/** Body color from the same palette and the same agentId hash. */
+/** Legacy engine and resource-failure initial color, never written to the profile. */
 export function defaultBotAvatarColor(agentId: string): string {
   return OPEN_BOT_AVATAR_COLORS[
     stableAvatarHash(`color:${agentId}`) % OPEN_BOT_AVATAR_COLORS.length
@@ -67,10 +75,10 @@ export function avatarInkFor(color: string): string {
   const match = /^#([0-9a-f]{6})$/i.exec(color)
   if (!match) return '#ffffff'
   const value = Number.parseInt(match[1], 16)
-  const luminance = (
-    0.299 * ((value >> 16) & 0xff)
-    + 0.587 * ((value >> 8) & 0xff)
-    + 0.114 * (value & 0xff)
-  ) / 255
-  return luminance > 0.62 ? '#16181d' : '#ffffff'
+  const channel = (n: number) => {
+    const c = (n & 0xff) / 255
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
+  }
+  const luminance = 0.2126 * channel(value >> 16) + 0.7152 * channel(value >> 8) + 0.0722 * channel(value)
+  return luminance > 0.215 ? '#16181d' : '#ffffff'
 }

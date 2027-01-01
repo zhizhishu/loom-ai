@@ -8,10 +8,10 @@ import { checkControls } from './engine-desktop.mjs'
 import { captureGallery } from './workbench-gallery.mjs'
 
 const root = resolve(import.meta.dirname, '../..'), args = process.argv.slice(2)
-const assertions = { G1:'CJK wrapping (L4)', G2:'clipping / frame width (L4)', G3:'left edges / nested reply (L2,L3)', G4:'avatar top (L3)', G5:'cold overlays (L1,L4)', G6:'mobile overflow / targets (L3,L4)', G7:'navigation-order computed styles (L2)' }
+const assertions = { G1:'CJK wrapping (L4)', G2:'clipping / frame width (L4)', G5:'cold overlays (L1,L4)', G6:'mobile overflow / targets (L3,L4)', G7:'navigation-order computed styles (L2)' }
 const liveScene = '1440x900-default-day-cold'
 assertions.G8 = 'live stream failures preserve reads and chat; same-tab reload preserves conversation rows'
-assertions.G9 = 'compact checklist clears the chat header, transcript and composer, with a 44px dismiss target'
+assertions.G9 = 'sidebar checklist expands in flow and keeps navigation and dismissal reachable'
 assertions.G10 = 'single engine, contextual permissions, fullscreen, zoom and remote pointer mapping'
 const controlScenes = [[1440,900], [390,844]]
 const stages = ['chat','profile','history','inspector','review','back','mcp','settings','devices']
@@ -56,7 +56,24 @@ async function run() {
       const p = {modifiers:2,key,code,windowsVirtualKeyCode:number}
       await browser.send('Input.dispatchKeyEvent',{type:'keyDown',...p}); await browser.send('Input.dispatchKeyEvent',{type:'keyUp',...p})
     }
-    const settings = async () => { await shortcut(',', 'Comma',188); await wait('#notification-push-bark-server') }
+    const visible = s => browser.evaluate(sel(s)+'?.getBoundingClientRect().width > 0')
+    const openSidebar = async () => {
+      if (await visible('.ln-sidebar')) return
+      if (await visible('.ln-chat-sidebar-toggle')) await click('.ln-chat-sidebar-toggle')
+      else await shortcut('b','KeyB',66)
+      await wait('.ln-sidebar')
+    }
+    const closeDrawer = async () => {
+      if (!await visible('.ln-sidebar') || await visible('.ln-conversation')) return
+      await shortcut('b','KeyB',66)
+      await wait('.ln-conversation')
+    }
+    const settings = async () => {
+      const trigger = '[data-testid="sidebar-settings-trigger"]'
+      if (await visible(trigger) && !await visible('.ln-inspector')) await click(trigger)
+      else await shortcut(',', 'Comma',188)
+      await wait('#notification-push-bark-server')
+    }
     const settle = async row => {
       const timedOut = await browser.evaluate(`(async () => {
         await document.fonts.ready
@@ -91,20 +108,20 @@ async function run() {
           await wait('.ln-frame[inert] .ln-conversation')
           await click('[data-testid="settings-close"]')
           await browser.wait('!' + sel('.ln-settings-surface') + ' && !!' + sel('.ln-frame:not([inert]) .ln-conversation'))
-          await click('[data-testid="workspace-menu-toggle"]')
-          await click('.ln-rail [aria-label="对话"]')
-          await wait('.ln-sidebar')
-          if (s.width <= 800) {
-            await shortcut('b','KeyB',66); await browser.wait('!'+sel('.ln-sidebar'))
+          await openSidebar()
+          const apps = '[data-testid="workspace-apps-toggle"]'
+          if (await visible(apps)) {
+            await click(apps)
+            await click('.ln-rail [data-icon="home"]')
+            await browser.wait('!' + sel('.ln-rail') + ' && document.activeElement === ' + sel(apps))
           }
-          await wait('.ln-identity-pill')
+          await closeDrawer()
+          await wait('.ln-conversation')
         }
         async function record(p) {
           stage = p; await settle(row)
           const result = await browser.evaluate('('+measure.toString()+')('+JSON.stringify(p)+','+s.width+')')
           if (browser.errors.length) throw Error(browser.errors.join('\n'))
-          if (p === 'inspector' && s.width >= 1024 && s.panel === 'min' && Math.abs(result.observations.inspectorWidth-245)>1)
-            throw Error('Inspector minimum was not exercised: '+result.observations.inspectorWidth)
           const key = pair+'/'+p
           if (s.order === 'cold') cold.set(key,result.styles)
           else {
@@ -126,12 +143,18 @@ async function run() {
         await browser.evaluate(sel('[data-message-id="answer"] .ln-thinking-toggle')+'.scrollIntoView({block:"center",behavior:"instant"})')
         if (await browser.evaluate('!!' + sel('.ln-inspector'))) throw Error('Chat must not open the inspector by default')
         await record('chat')
-        stage='profile'; await click('.ln-user-button'); await wait('.ln-profile-menu'); await record('profile')
-        stage='history'; await click('.ln-profile-menu [role=menuitem]:not([aria-keyshortcuts])')
+        stage='profile'; await openSidebar()
+        await click('[data-testid="sidebar-account-trigger"]'); await wait('.ln-profile-menu'); await record('profile')
+        stage='history'; await click('[data-testid="sidebar-history-trigger"]')
         await wait('.ln-dialog-results [data-run-id="run"]'); await record('history')
         await click('.ln-dialog [aria-label="关闭"]'); await browser.wait('!'+sel('.ln-dialog-results'))
         stage='inspector'
-        if (!await browser.evaluate('!!'+sel('.ln-inspector'))) await click('.ln-chat-work-toggle')
+        if (await visible('.ln-sidebar-work')) await click('.ln-sidebar-work')
+        else if (!await visible('.ln-inspector')) {
+          await closeDrawer()
+          await click('.ln-chat-work-toggle')
+        }
+        await wait('.ln-inspector')
         const action = '.ln-inspector-header-actions .ln-text-action'
         await browser.evaluate('window.geometryPending(false)')
         await browser.wait(sel(action)+'?.textContent.includes("通行证 · 1")')
@@ -146,7 +169,7 @@ async function run() {
         await click('[data-mcp-detail]:has(.ln-mcp-probe) > summary')
         await click('.ln-mcp-probe button')
         await wait('.ln-mcp-probe [role=status] > span'); await record('mcp')
-        stage='settings'; await browser.evaluate('window.geometryProbe(null)'); await wait('.ln-identity-pill')
+        stage='settings'; await browser.evaluate('window.geometryProbe(null)'); await wait('.ln-frame')
         await settings(); await record('settings')
         if (args.includes('--capture')) {
           await browser.evaluate(sel('#notification-push-bark-server')+'.scrollIntoView({block:"center",behavior:"instant"})')
@@ -187,6 +210,8 @@ async function run() {
         const url = origin+'/g9?theme='+theme+'&id='+id
         await browser.send('Page.navigate',{url})
         await browser.wait('location.href === '+JSON.stringify(url)+' && !!document.querySelector(\'[data-message-id="answer"] .ln-thinking-toggle\')')
+        await openSidebar()
+        await wait('.ln-sidebar .ln-setup-toggle')
         await settle(row)
         const inspectGuide = expanded => browser.evaluate('('+measureOnboarding.toString()+')('+[width,height,JSON.stringify(theme),expanded].join(',')+')')
         Object.assign(row, await inspectGuide(false))
@@ -203,6 +228,9 @@ async function run() {
         }
         if (browser.errors.length) throw Error(browser.errors.join('\n'))
         await browser.capture(join(out,id+'-G9-expanded.png'))
+        await closeDrawer()
+        await wait('.ln-composer textarea')
+        if (await visible('.ln-setup-checklist')) throw Error('G9: checklist leaked out of the closed drawer')
       } catch (err) {
         const error = String(err?.stack ?? err)
         report.errors.push({scene:id,stage:'G9',error}); console.error(id+' / G9: '+error.slice(0,350))

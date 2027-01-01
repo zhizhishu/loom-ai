@@ -16,7 +16,8 @@ vi.mock('./useLoomData', async original => ({
 }))
 vi.mock('./pi-questions', () => ({ usePiQuestions: () => ({ questions: [], error: null }) }))
 vi.mock('./SetupChecklist', () => ({ SetupChecklist: () => null }))
-vi.mock('./Sidebar', () => ({ Sidebar: () => null }))
+vi.mock('./SettingsPage', () => ({ SettingsPage: () => <div>Preferences</div> }))
+vi.mock('./InfiniteCanvasWorkspace', () => ({ InfiniteCanvasWorkspace: () => <div data-testid="canvas-fixture"/> }))
 vi.mock('./ArtifactPdfPreview', () => ({ ArtifactPdfPreview: () => null }))
 vi.mock('./ArtifactXlsxPreview', () => ({ ArtifactXlsxPreview: () => null }))
 
@@ -93,6 +94,40 @@ afterEach(async () => {
   await act(async () => { root.unmount() })
   window.getSelection()?.removeAllRanges()
   document.body.replaceChildren()
+})
+
+describe('workspace navigation and focus', () => {
+  it('opens settings from the full-height sidebar without focusing the close button, then restores focus', async () => {
+    await mount(connection())
+    const selector = '.ln-sidebar-account [data-testid="sidebar-settings-trigger"]'
+    const trigger = find(selector)!
+    expect(find('.ln-topbar')).toBeNull()
+    await click(selector)
+    expect(find('.ln-frame')?.hasAttribute('inert')).toBe(true)
+    expect(document.activeElement).toBe(find('.ln-settings-surface'))
+    await click('[data-testid="settings-close"]')
+    await vi.waitFor(() => expect(document.activeElement).toBe(trigger))
+  })
+
+  it('opens the apps menu by keyboard and returns from the canvas through the shell event', async () => {
+    await mount(connection())
+    const apps = find('[data-testid="workspace-apps-toggle"]')!
+    await act(async () => {
+      apps.focus()
+      apps.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }))
+    })
+    expect(find('.ln-rail [data-icon="dashboard"]')).not.toBeNull()
+    expect(find('.ln-rail [data-icon="clock"]')).not.toBeNull()
+    expect(find('.ln-rail [data-icon="lock"]')).toBeNull()
+    expect(find('.ln-rail [data-icon="inbox"]')).toBeNull()
+    await click('.ln-rail [data-icon="canvas"]')
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); await vi.dynamicImportSettled() })
+    expect(find('[data-testid="canvas-fixture"]')).not.toBeNull()
+    expect(find('.ln-surface-return')).not.toBeNull()
+    await act(async () => { window.dispatchEvent(new CustomEvent('loom:open-threads')) })
+    expect(find('.ln-conversation')).not.toBeNull()
+    expect(find('.ln-sidebar')).not.toBeNull()
+  })
 })
 
 describe('opening a specific archived result in the shell', () => {
@@ -224,7 +259,9 @@ describe('opening a specific archived result in the shell', () => {
     expect(find('.ln-inspector')).toBeNull()
     await click('[data-testid="artifact-close"]')
     await mount(port)
-    await click('.ln-search-trigger')
+    await click('[data-testid="sidebar-search-trigger"]')
+    expect(find('.ln-search-dialog > header')?.classList.contains('ln-sr-only')).toBe(true)
+    expect(document.activeElement).toBe(find('.ln-search-dialog input'))
     await click('[role="option"][id$="artifact%3Afile-other"]')
     expect(document.querySelectorAll('.ln-artifact-reader')).toHaveLength(1)
     expect(find('.ln-artifact-dialog .ln-artifact-text')?.textContent).toBe('archive: file-other')
