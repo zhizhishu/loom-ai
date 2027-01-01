@@ -661,6 +661,51 @@ export function adoptTeachRevision(
   return { history: next, adopted: true }
 }
 
+// ─── Targeted re-practice after an adopted revision ───
+
+/** Steps changed by one adopted revision, bound to the exact draft adoption produced. */
+export interface TeachRepracticeTarget {
+  boardId: string
+  draftKey: string
+  stepIds: string[]
+}
+
+/**
+ * Build a re-practice target for the exact post-adoption draft. Unknown or
+ * duplicate step ids are ignored; an empty target is never created.
+ */
+export function createTeachRepracticeTarget(
+  draft: TeachDraft,
+  stepIds: readonly string[]
+): TeachRepracticeTarget | null {
+  const wanted = new Set(stepIds)
+  const ordered = draft.steps.filter(step => wanted.has(step.id)).map(step => step.id)
+  if (ordered.length === 0) return null
+  return { boardId: draft.boardId, draftKey: teachDraftFingerprint(draft), stepIds: ordered }
+}
+
+/** A re-practice target expires when the board or any draft content changes. */
+export function isTeachRepracticeCurrent(
+  draft: TeachDraft,
+  target: TeachRepracticeTarget | null | undefined
+): target is TeachRepracticeTarget {
+  if (!target) return false
+  if (target.boardId !== draft.boardId) return false
+  if (target.draftKey !== teachDraftFingerprint(draft)) return false
+  return target.stepIds.length > 0 && target.stepIds.every(id => draft.steps.some(step => step.id === id))
+}
+
+/** Only current targets yield views; statuses reuse the existing manual trial records. */
+export function teachRepracticeStepViews(
+  draft: TeachDraft,
+  trial: TeachTrial | null | undefined,
+  target: TeachRepracticeTarget | null | undefined
+): TeachTrialStepView[] {
+  if (!isTeachRepracticeCurrent(draft, target)) return []
+  const wanted = new Set(target.stepIds)
+  return teachTrialStepViews(draft, trial).filter(view => wanted.has(view.stepId))
+}
+
 // ─── Preview and export ───
 
 export function teachPreviewEntries(draft: TeachDraft): TeachPreviewEntry[] {

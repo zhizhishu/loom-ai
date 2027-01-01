@@ -18,8 +18,10 @@ import {
   canvasTeachCandidates,
   canvasTeachImageCount,
   createTeachDraft,
+  createTeachRepracticeTarget,
   createTeachTrial,
   defaultTeachTitle,
+  isTeachRepracticeCurrent,
   isTeachTrialCurrent,
   moveTeachStep,
   redoTeachHistory,
@@ -34,6 +36,7 @@ import {
   setTeachTrialFailureNote,
   startTeachHistory,
   teachPreviewEntries,
+  teachRepracticeStepViews,
   teachSkillSlug,
   teachTrialStepViews,
   undoTeachHistory,
@@ -418,5 +421,90 @@ describe('canvas teaching feedback-driven revision', () => {
     const undone = undoTeachHistory(outcome.history)
     expect(undone.present).toEqual(history.present)
     expect(redoTeachHistory(undone).present).toEqual(outcome.history.present)
+  })
+})
+
+describe('canvas teaching targeted re-practice', () => {
+  function adoptedFixture() {
+    const first = createNoteCard({ x: 0, y: 0, title: '第一步', text: '原始说明' })
+    const second = createNoteCard({ x: 200, y: 0, title: '第二步', text: '第二步说明' })
+    const board: CanvasBoard = { ...createBoard('复练板'), cards: [first, second], arrows: [] }
+    const candidates = canvasTeachCandidates(board)
+    const history = startTeachHistory(createTeachDraft({
+      boardId: board.id,
+      candidates,
+      selectedIds: [`card:${first.id}`, `card:${second.id}`]
+    }))
+    const [stepA, stepB] = history.present.steps
+    let trial = recordTeachTrialStep(history.present, null, stepA.id, 'passed')
+    trial = recordTeachTrialStep(history.present, trial, stepB.id, 'failed', '按钮没有反应')
+    if (!trial) throw new Error('trial fixture missing')
+    const [suggestion] = buildTeachRevisionSuggestions(history.present, trial, [stepB.id])
+    if (!suggestion) throw new Error('expected suggestion')
+    const outcome = adoptTeachRevision(history, trial, [suggestion])
+    if (!outcome.adopted) throw new Error('expected adoption')
+    return { history, trial, outcome, stepA, stepB }
+  }
+
+  it('binds re-practice to the adopted draft and keeps unverified steps pending', () => {
+    const { history, trial, outcome, stepA, stepB } = adoptedFixture()
+    const next = outcome.history.present
+    expect(createTeachRepracticeTarget(next, [])).toBeNull()
+    expect(createTeachRepracticeTarget(next, ['missing-step'])).toBeNull()
+    expect(createTeachRepracticeTarget(next, [stepB.id, stepB.id, 'missing-step', stepA.id])?.stepIds)
+      .toEqual([stepA.id, stepB.id])
+
+    const target = createTeachRepracticeTarget(next, [stepB.id])
+    if (!target) throw new Error('expected re-practice target')
+    expect(target.stepIds).toEqual([stepB.id])
+    expect(isTeachRepracticeCurrent(next, target)).toBe(true)
+    // The pre-adoption trial is stale; re-practice starts pending, never auto-passed.
+    expect(teachRepracticeStepViews(next, trial, target).map(view => view.status)).toEqual(['pending'])
+    expect(teachTrialStepViews(next, trial).map(view => view.status)).toEqual(['pending', 'pending'])
+
+    // Re-practice reuses the existing manual trial structure and never verifies other steps.
+    let repracticeTrial = recordTeachTrialStep(next, null, stepB.id, 'passed')
+    expect(teachRepracticeStepViews(next, repracticeTrial, target).map(view => view.status)).toEqual(['passed'])
+    expect(teachTrialStepViews(next, repracticeTrial).map(view => view.status)).toEqual(['pending', 'passed'])
+    expect(teachRepracticeStepViews(next, null, target).map(view => view.status)).toEqual(['pending'])
+
+    // A failure recorded during re-practice can re-enter the existing revision flow.
+    repracticeTrial = recordTeachTrialStep(next, repracticeTrial, stepB.id, 'failed', '还是没反应')
+    const [again] = buildTeachRevisionSuggestions(next, repracticeTrial, [stepB.id])
+    expect(again?.stepId).toBe(stepB.id)
+    expect(again?.note).toBe('还是没反应')
+    if (!again) throw new Error('expected second suggestion')
+    const second = adoptTeachRevision(outcome.history, repracticeTrial, [again])
+    expect(second.adopted).toBe(true)
+    const nextTarget = createTeachRepracticeTarget(second.history.present, [stepB.id])
+    expect(nextTarget?.stepIds).toEqual([stepB.id])
+    expect(isTeachRepracticeCurrent(second.history.present, nextTarget)).toBe(true)
+    expect(isTeachRepracticeCurrent(second.history.present, target)).toBe(false)
+    const preAdoptionTarget = createTeachRepracticeTarget(history.present, [stepB.id])
+    expect(isTeachRepracticeCurrent(next, preAdoptionTarget)).toBe(false)
+  })
+
+  it('expires the re-practice target on draft edits, undo, removal and board changes', () => {
+    const { outcome, stepB } = adoptedFixture()
+    const next = outcome.history.present
+    const target = createTeachRepracticeTarget(next, [stepB.id])
+    if (!target) throw new Error('expected re-practice target')
+    expect(isTeachRepracticeCurrent(next, target)).toBe(true)
+    expect(isTeachRepracticeCurrent(next, null)).toBe(false)
+
+    const edited = updateTeachStep(outcome.history, stepB.id, { detail: '再次修改' })
+    expect(isTeachRepracticeCurrent(edited.present, target)).toBe(false)
+    expect(teachRepracticeStepViews(edited.present, null, target)).toEqual([])
+
+    const undone = undoTeachHistory(outcome.history)
+    expect(isTeachRepracticeCurrent(undone.present, target)).toBe(false)
+    expect(teachRepracticeStepViews(undone.present, null, target)).toEqual([])
+
+    const removed = removeTeachStep(outcome.history, stepB.id)
+    expect(isTeachRepracticeCurrent(removed.present, target)).toBe(false)
+
+    const otherBoard = { ...next, boardId: 'other-board' }
+    expect(isTeachRepracticeCurrent(otherBoard, target)).toBe(false)
+    expect(teachRepracticeStepViews(otherBoard, null, target)).toEqual([])
   })
 })

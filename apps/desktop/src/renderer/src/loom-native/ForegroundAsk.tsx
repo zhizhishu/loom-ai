@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Foreground quick ask temporarily replaces the single-chat editor.
 // It is a deliberately isolated fastloop call: no history, attachments, tools or inbox/stop side effects.
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import type { ThreadClient } from '../camp-client'
 import { useUiText } from '../interface-language'
 import { knownSubagentUsage, subagentUsageText } from './subagent-usage'
@@ -213,9 +213,13 @@ export type ForegroundAskProps = {
   /** Existing independent-new-task callback; absent means no new-task action. */
   canStartNewTask?: boolean
   onStartNewTask?(): void
+  /** Host opt-in; both bring props are required to show the action, and false keeps it disabled. */
+  canBringAnswerToDraft?: boolean
+  /** Receives the current full public answer and controller scope only on explicit click. */
+  onBringAnswerToDraft?(answer: string, scope: string): void
 }
 
-export function ForegroundAsk({ controller, onClose, draft, plainText, canSupplement = false, onSupplement, supplementKey = null, canStartNewTask = false, onStartNewTask }: ForegroundAskProps) {
+export function ForegroundAsk({ controller, onClose, draft, plainText, canSupplement = false, onSupplement, supplementKey = null, canStartNewTask = false, onStartNewTask, canBringAnswerToDraft, onBringAnswerToDraft }: ForegroundAskProps) {
   const t = useUiText()
   const composing = useRef(false)
   const [choice, setChoice] = useState<{ mode: 'supplement' | 'new-task'; key: string } | null>(null)
@@ -263,6 +267,38 @@ export function ForegroundAsk({ controller, onClose, draft, plainText, canSupple
     void controller.ask()
   }
   const reply = controller.status === 'answered' && controller.answer !== null ? controller.answer : undefined
+  const controllerRef = useRef(controller)
+  controllerRef.current = controller
+  const bringHandlerRef = useRef<(() => void) | null>(null)
+  const bringDeliveredRef = useRef(false)
+  const bringAnswer = controller.answer
+  const bringScope = controller.scope
+  const bringTrusted = bringAnswer !== null && bringAnswer.trim().length > 0 && bringScope.trim().length > 0
+  // The host opts in with both props; false keeps the action visible but disabled.
+  const bringVisible = typeof onBringAnswerToDraft === 'function' && canBringAnswerToDraft !== undefined
+    && controller.status === 'answered' && !controller.pending && bringTrusted
+  const bringReady = Boolean(bringVisible && canBringAnswerToDraft)
+  const bringAnswerToDraft = () => {
+    if (!bringReady || !onBringAnswerToDraft || bringAnswer === null) return
+    // Only the currently committed handler may deliver; stale closures never revive.
+    if (bringHandlerRef.current !== bringAnswerToDraft) return
+    if (composing.current) return
+    if (!bringTrusted) return
+    const current = controllerRef.current
+    if (current.scope !== bringScope || current.status !== 'answered' || current.pending || current.answer !== bringAnswer) return
+    if (bringDeliveredRef.current) return
+    bringDeliveredRef.current = true
+    onBringAnswerToDraft(bringAnswer, bringScope)
+  }
+  useLayoutEffect(() => {
+    bringHandlerRef.current = bringAnswerToDraft
+    return () => {
+      if (bringHandlerRef.current === bringAnswerToDraft) bringHandlerRef.current = null
+    }
+  })
+  useLayoutEffect(() => {
+    bringDeliveredRef.current = false
+  }, [bringReady, bringScope, bringAnswer])
   const { durationMs, cacheReadTokens } = controller
   const durationText = typeof durationMs === 'number' && Number.isSafeInteger(durationMs) && durationMs >= 0
     ? t('实际耗时 {0} 毫秒', durationMs) : null
@@ -323,6 +359,11 @@ export function ForegroundAsk({ controller, onClose, draft, plainText, canSupple
         {durationText !== null && cacheText !== null && ' · '}
         {cacheText !== null && <span data-testid="foreground-ask-cache">{cacheText}</span>}
       </p>}
+      {bringVisible && <div className="ln-form-actions">
+        <button type="button" className="ln-action" data-testid="foreground-ask-bring"
+          disabled={!bringReady} title={t('仅在点击后把公开答复带回草稿')}
+          onClick={bringAnswerToDraft}>{t('带回草稿')}</button>
+      </div>}
     </>}
     {activeMode === 'ask' && controller.status === 'failed' && <p className="ln-run-meta" role="status">{t('前台快问暂时没有回答，请稍后再试。')}</p>}
     {activeMode === 'ask' && controller.status === 'expired' && <p className="ln-run-meta" role="status">{t('这次问答已过期，请重新提问。')}</p>}

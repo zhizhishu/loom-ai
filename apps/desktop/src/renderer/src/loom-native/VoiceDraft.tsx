@@ -28,6 +28,12 @@ import { VoiceSession } from './voice-session'
  *   and invite mode is mutually exclusive with auto-continue. Both use only
  *   voices explicitly marked `localService === true`, and barge-in stops only
  *   this component's playback.
+ * - After this component finishes reading the current public reply normally, it
+ *   offers a one-click local voice reply entry. Nothing listens until the user
+ *   clicks it; it reuses the same session and consent/local gates, feeds only
+ *   the editable draft, and is cleared by errors, stops, reply changes, hang-up,
+ *   disable, unmount or scope changes. An explicit button can barge in while
+ *   this component is reading so the user can continue speaking.
  *   If no local voice exists or the system rejects the voice assignment, read
  *   aloud is disabled with an honest hint instead of falling back to cloud TTS.
  * - `speechSynthesis` is a shared channel: we never cancel it unless clearing
@@ -80,9 +86,20 @@ export function VoiceDraft({ onText, reply, disabled = false }: VoiceDraftProps)
   const [autoRead, setAutoRead] = useState(false)
   const [inviteRead, setInviteRead] = useState(false)
   const [invitation, setInvitation] = useState<string | null>(null)
+  const [relayEntry, setRelayEntryState] = useState<{ reply: string } | null>(null)
   const [pendingAction, setPendingAction] = useState<PendingVoiceAction>(null)
   const [error, setError] = useState<VoiceErrorKind | null>(null)
   const sessionRef = useRef<VoiceSession | null>(null)
+  const relayIdentityRef = useRef<{ reply: string } | null>(null)
+  const setRelayReply = (reply: string | null) => {
+    const entry = reply === null ? null : { reply }
+    relayIdentityRef.current = entry
+    setRelayEntryState(entry)
+  }
+  const dictationRef = useRef(dictation)
+  dictationRef.current = dictation
+  const readVoiceRef = useRef(readVoice)
+  readVoiceRef.current = readVoice
 
   useEffect(() => {
     const session = new VoiceSession(hostRef.current, {
@@ -104,15 +121,25 @@ export function VoiceDraft({ onText, reply, disabled = false }: VoiceDraftProps)
           setAutoRead(false)
           setInviteRead(false)
           setInvitation(null)
+          setRelayReply(null)
           setPendingAction(null)
         }
       },
       onSpeakingChange: speakingNow => {
         setSpeaking(speakingNow)
+        if (speakingNow) setRelayReply(null)
+      },
+      onSpeakEnd: spoken => {
+        const session = sessionRef.current
+        if (!session || session.isDictating) return
+        if (disabledRef.current || spoken !== replyRef.current) return
+        if (dictationRef.current !== 'ready' || readVoiceRef.current !== 'ready') return
+        setRelayReply(spoken)
       },
       onSpeakError: () => {
         setSpeaking(false)
         setError('speak')
+        setRelayReply(null)
       }
     })
     sessionRef.current = session
@@ -130,6 +157,7 @@ export function VoiceDraft({ onText, reply, disabled = false }: VoiceDraftProps)
     setSpeaking(false)
     setPendingAction(null)
     setInvitation(null)
+    setRelayReply(null)
     setError(null)
     const host = hostRef.current
     const caps = detectVoiceCapabilities(host)
@@ -156,6 +184,7 @@ export function VoiceDraft({ onText, reply, disabled = false }: VoiceDraftProps)
         setAutoRead(false)
         setInviteRead(false)
         setInvitation(null)
+        setRelayReply(null)
         setPendingAction(current => current === 'dictate' ? current : null)
       }
     }
@@ -186,6 +215,7 @@ export function VoiceDraft({ onText, reply, disabled = false }: VoiceDraftProps)
     setSpeaking(false)
     setPendingAction(null)
     setInvitation(null)
+    setRelayReply(null)
   }, [disabled])
 
   const beginDictation = () => {
@@ -195,6 +225,7 @@ export function VoiceDraft({ onText, reply, disabled = false }: VoiceDraftProps)
     setError(null)
     setPendingAction(null)
     setInvitation(null)
+    setRelayReply(null)
     const result = session.startDictation(languageTag)
     if (result === 'started') {
       setListening(session.isDictating)
@@ -228,6 +259,7 @@ export function VoiceDraft({ onText, reply, disabled = false }: VoiceDraftProps)
     setError(null)
     setPendingAction(null)
     setInvitation(null)
+    setRelayReply(null)
     const result = session.speakReply(text, languageTag)
     if (result === 'started') {
       setSpeaking(session.isSpeaking)
@@ -287,6 +319,7 @@ export function VoiceDraft({ onText, reply, disabled = false }: VoiceDraftProps)
     if (session.isSpeaking) {
       session.stopSpeaking()
       setSpeaking(false)
+      setRelayReply(null)
       setError(null)
       return
     }
@@ -321,6 +354,7 @@ export function VoiceDraft({ onText, reply, disabled = false }: VoiceDraftProps)
     setError(null)
     setPendingAction(null)
     setInvitation(null)
+    setRelayReply(null)
     setInviteRead(false)
     setAutoRead(true)
   }
@@ -344,6 +378,7 @@ export function VoiceDraft({ onText, reply, disabled = false }: VoiceDraftProps)
     setError(null)
     setPendingAction(null)
     setInvitation(null)
+    setRelayReply(null)
     setInviteRead(true)
     if (autoRead) {
       setAutoRead(false)
@@ -365,6 +400,25 @@ export function VoiceDraft({ onText, reply, disabled = false }: VoiceDraftProps)
     setError(null)
   }
 
+  const relayIdentity = relayEntry
+  const canRelay = relayIdentity !== null
+    && relayIdentityRef.current === relayIdentity
+    && relayIdentity.reply === trimmedReply
+    && trimmedReply.length > 0
+    && !disabled
+    && !speaking
+    && !listening
+    && readVoice === 'ready'
+    && dictation === 'ready'
+  const startRelayReply = () => {
+    if (disabledRef.current || !canRelay) return
+    if (!relayIdentity || relayIdentityRef.current !== relayIdentity) return
+    if (relayIdentity.reply !== replyRef.current) return
+    const session = sessionRef.current
+    if (!session || session.isDictating || session.isSpeaking) return
+    toggleDictation()
+  }
+
   const allowConsent = () => {
     if (disabledRef.current || !pendingAction) return
     const action = pendingAction
@@ -380,11 +434,13 @@ export function VoiceDraft({ onText, reply, disabled = false }: VoiceDraftProps)
     else if (action === 'auto') {
       setError(null)
       setInvitation(null)
+      setRelayReply(null)
       setInviteRead(false)
       setAutoRead(true)
     } else if (action === 'invite') {
       setError(null)
       setInvitation(null)
+      setRelayReply(null)
       setAutoRead(false)
       setInviteRead(true)
     }
@@ -404,12 +460,14 @@ export function VoiceDraft({ onText, reply, disabled = false }: VoiceDraftProps)
     setAutoRead(false)
     setInviteRead(false)
     setInvitation(null)
+    setRelayReply(null)
     setError(null)
   }
 
   useEffect(() => {
     const session = sessionRef.current
     setPendingAction(current => (current === 'play' ? null : current))
+    setRelayReply(null)
     if (!session) return
     const canAutoRead = autoRead
       && consentGranted
@@ -437,7 +495,7 @@ export function VoiceDraft({ onText, reply, disabled = false }: VoiceDraftProps)
   const hasDictationControl = dictation !== 'unsupported'
   const hasPlayControl = readVoice === 'ready' && trimmedReply.length > 0
   const hasAutoReadControl = readVoice === 'ready'
-  const canHangUp = listening || speaking || autoRead || inviteRead || invitation !== null
+  const canHangUp = listening || speaking || autoRead || inviteRead || invitation !== null || relayEntry !== null
   const hasReadHint = trimmedReply.length > 0 && (readVoice === 'no-local' || readVoice === 'blocked')
   if (!hasDictationControl && !hasPlayControl && !hasAutoReadControl && !hasReadHint) return null
 
@@ -461,6 +519,7 @@ export function VoiceDraft({ onText, reply, disabled = false }: VoiceDraftProps)
     else if (readVoice === 'no-local' && trimmedReply) status = t('没有可用的本机朗读声音，已禁用朗读。')
     else if (dictation === 'checking') status = t('正在确认本机听写能力…')
     else if (dictation === 'unconfirmed') status = t('无法确认本机听写，已禁用听写。')
+    else if (canRelay) status = t('本轮答复已读完，可点击一键语音回复。')
     else if (autoRead && consentGranted && readVoice === 'ready') status = t('已开启自动续读：新回答到达时用本机声音朗读。')
     else if (inviteRead && !invitation && readVoice === 'ready') status = t('已开启答复邀请：新答复到达时可选择接听或拒绝。')
   }
@@ -489,14 +548,14 @@ export function VoiceDraft({ onText, reply, disabled = false }: VoiceDraftProps)
         </div>
       </>}
       {(hasDictationControl || hasPlayControl || hasAutoReadControl) && <div role="group" aria-label={uiAttribute('前台语音控制')}>
-        {hasDictationControl && <button
+        {hasDictationControl && !canRelay && <button
           type="button"
           disabled={disabled || dictation !== 'ready'}
           aria-pressed={listening}
-          aria-label={listening ? uiAttribute('停止听写') : uiAttribute('开始听写')}
+          aria-label={listening ? uiAttribute('停止听写') : speaking ? uiAttribute('打断朗读并开始听写') : uiAttribute('开始听写')}
           onClick={toggleDictation}
         >
-          <Icon name="audio" size={15}/>{listening ? t('停止听写') : t('开始听写')}
+          <Icon name="audio" size={15}/>{listening ? t('停止听写') : speaking ? t('打断朗读并开始听写') : t('开始听写')}
         </button>}
         {hasPlayControl && <button
           type="button"
@@ -506,6 +565,14 @@ export function VoiceDraft({ onText, reply, disabled = false }: VoiceDraftProps)
           onClick={togglePlayback}
         >
           <Icon name={speaking ? 'stop' : 'audio'} size={15}/>{speaking ? t('停止朗读') : t('朗读答复')}
+        </button>}
+        {canRelay && <button
+          type="button"
+          disabled={disabled}
+          aria-label={uiAttribute('一键语音回复')}
+          onClick={startRelayReply}
+        >
+          <Icon name="audio" size={15}/>{t('一键语音回复')}
         </button>}
         {hasAutoReadControl && <button
           type="button"

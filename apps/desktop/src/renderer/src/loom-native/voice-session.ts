@@ -57,6 +57,8 @@ export interface VoiceSessionEvents {
   onDictationEnd?(): void
   onDictationError?(kind: 'permission' | 'failed'): void
   onSpeakingChange?(speaking: boolean): void
+  /** Fires only when the current utterance ends normally; never on stop, error, replacement or dispose. */
+  onSpeakEnd?(text: string): void
   onSpeakError?(): void
 }
 
@@ -225,8 +227,10 @@ export class VoiceSession {
     this.speaking = true
     utterance.onend = () => {
       if (!this.isCurrentUtterance(utterance, token)) return
+      const spoken = utterance.text
       this.cleanupUtterance(utterance, false)
       this.events.onSpeakingChange?.(false)
+      this.events.onSpeakEnd?.(spoken)
     }
     utterance.onerror = () => {
       if (!this.isCurrentUtterance(utterance, token)) return
