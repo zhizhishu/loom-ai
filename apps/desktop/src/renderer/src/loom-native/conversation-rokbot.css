@@ -79,5 +79,7 @@
 }
 @media (max-width:520px) {
   .ln-transcript-inner .ln-message.is-user :is(.ln-message-content,.ln-markdown,.ln-markdown p) { font-size:17px; line-height:24px; }
+  .ln-conversation :is(.ln-composer-footer button,.ln-chat-header button) { position:relative; }
+  .ln-conversation :is(.ln-composer-footer button,.ln-chat-header button)::after { content:""; position:absolute; inset:-8px; }
 }
 }

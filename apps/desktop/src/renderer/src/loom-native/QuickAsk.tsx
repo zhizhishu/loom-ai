@@ -82,6 +82,8 @@ export function QuickAsk({
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
   const openerRef = useRef<HTMLElement | null>(null)
+  const openRef = useRef(open)
+  openRef.current = open
   const composingRef = useRef(false)
   const submittingScope = useRef<number | null>(null)
   // Monotonic connection generation: A -> B -> A still invalidates captures from the first A,
@@ -112,6 +114,11 @@ export function QuickAsk({
     field.style.height = 'auto'
     field.style.height = `${Math.max(60, Math.min(field.scrollHeight, 180))}px`
   }, [open, draft, captureHost])
+  useLayoutEffect(() => {
+    if (open && textareaRef.current && !textareaRef.current.disabled && document.activeElement !== textareaRef.current) {
+      textareaRef.current.focus()
+    }
+  }, [open])
   useEffect(() => {
     if (pickerOpen) document.getElementById(`${optionId}-${cursor}`)?.scrollIntoView?.({ block: 'nearest' })
   }, [cursor, pickerOpen, optionId, needle])
@@ -143,6 +150,11 @@ export function QuickAsk({
   }
 
   const handleCloseAutoFocus = (event: Event) => {
+    if (openRef.current) {
+      event.preventDefault()
+      textareaRef.current?.focus()
+      return
+    }
     const target = returnFocus && returnFocus.isConnected ? returnFocus : openerRef.current
     if (target && target.isConnected) {
       event.preventDefault()

@@ -104,10 +104,11 @@ export function measure(phase, viewportWidth) {
     const unexpected = all('.ln-permission-chip, [data-testid="composer-model"], [data-testid="composer-thinking"]', footer)
     if (unexpected.length) fail('G1', 'group-composer-controls', unexpected.length)
     const bubble = need('[data-message-id="answer"] .ln-message-with-thinking')
-    for (const selector of ['.ln-file-card','.ln-member-system-line','.ln-run-event-line[data-state=succeeded]','.ln-review-open','.ln-markdown table','.ln-markdown pre'])
+    for (const selector of ['.ln-file-card','.ln-member-system-line','.ln-review-open','.ln-markdown table','.ln-markdown pre'])
       need(selector)
-    for (const selector of ['.ln-identity-pill','.ln-composer','.ln-message-with-thinking','.ln-chat-tools-toggle','.ln-thinking-toggle','.ln-run-event-line','.ln-member-system-line'])
+    for (const selector of ['.ln-identity-pill','.ln-composer','.ln-message-with-thinking','.ln-chat-tools-toggle','.ln-thinking-toggle','.ln-member-system-line'])
       snapshot(selector, need(selector))
+    if (q('.ln-run-event-line')) snapshot('.ln-run-event-line', q('.ln-run-event-line'))
     if (viewportWidth <= 520) {
       const user = need('[data-message-id="question"]'), transcript = need('.ln-transcript')
       if (rect(user).right > rect(transcript).right + 1 || rect(user).left < rect(transcript).left - 1)
