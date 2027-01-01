@@ -69,6 +69,20 @@ function item(text: string) {
 }
 const click = async (el: HTMLElement) => { await act(async () => { el.click() }) }
 const applied = (version: number) => ({ status: 'applied', code: 'ok', payload: { version } })
+const filterInput = () => document.querySelector<HTMLInputElement>('[role="menu"] input')
+const radioLabels = () => Array.from(document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')).map(el => el.textContent?.trim() ?? '')
+async function typeFilter(input: HTMLInputElement, value: string) {
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+}
+async function pressKey(target: EventTarget, key: string, flags: { isComposing?: boolean; keyCode?: number } = {}) {
+  const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })
+  for (const [name, value] of Object.entries(flags)) Object.defineProperty(event, name, { value })
+  await act(async () => { target.dispatchEvent(event) })
+  return event
+}
 
 describe('composer model selection through the actual menu and assistant save service', () => {
   it('labels the engine without exposing an assistant name, retired models or transport IDs', async () => {
@@ -473,6 +487,126 @@ describe('composer model selection through the actual menu and assistant save se
     expect(thinking.textContent).toContain('思考')
     expect(thinking.textContent).not.toContain('思考：')
     expect(item('最高').getAttribute('aria-checked')).toBe('false')
+  })
+})
+
+describe('composer model filter for larger catalogs', () => {
+  const filterRoutes = [
+    ['loom', 'a-001', 'Alpha'],
+    ['provider b', 'beta', 'Beta'],
+    ['provider c', 'gamma', 'Gamma'],
+    ['provider d', 'route-4', 'Delta'],
+    ['provider e', 'epsilon', 'Epsilon'],
+    ['provider f', 'zeta', 'Zeta']
+  ].map(([provider, id, displayName]) => ({
+    ...model,
+    id: 'pi://model?' + new URLSearchParams({ provider, id }),
+    displayName
+  }))
+
+  it('shows the compact filter at six models and filters by display name, ID and provider without RPC', async () => {
+    const request = vi.fn().mockResolvedValue(applied(4))
+    const { trigger, thinking } = await mount(request, profile, { status: 'ready', models: filterRoutes })
+    const input = filterInput()!
+    expect(input).not.toBeNull()
+    expect(input.getAttribute('aria-label')).toBe('搜索模型或输入 ID')
+    expect(input.getAttribute('placeholder')).toBe('搜索模型或输入 ID…')
+    expect(radioLabels()[0]).toContain('跟随引擎默认')
+    expect(radioLabels()).toHaveLength(7)
+    expect(request).not.toHaveBeenCalled()
+
+    await typeFilter(input, 'Alpha')
+    expect(radioLabels()).toHaveLength(2)
+    expect(radioLabels()[0]).toContain('跟随引擎默认')
+    expect(radioLabels()[1]).toContain('Alpha')
+
+    await typeFilter(input, 'provider c')
+    expect(radioLabels()).toHaveLength(2)
+    expect(radioLabels()[1]).toContain('Gamma')
+
+    await typeFilter(input, 'ROUTE-4')
+    expect(radioLabels()).toHaveLength(2)
+    expect(radioLabels()[1]).toContain('Delta')
+    expect(request).not.toHaveBeenCalled()
+
+    await typeFilter(input, 'provider c')
+    await click(item('Gamma'))
+    expect(request).toHaveBeenCalledExactlyOnceWith('members.runtime.set', expect.objectContaining({
+      command: expect.objectContaining({ model: { mode: 'explicit', modelId: filterRoutes[2].id, options: { reasoning_effort: 'low' } } })
+    }))
+    expect(item('Gamma').getAttribute('aria-checked')).toBe('true')
+    expect(trigger.textContent).toContain('Gamma')
+    expect(thinking.disabled).toBe(false)
+
+    await typeFilter(input, 'no-such-model')
+    expect(radioLabels()).toEqual(['跟随引擎默认'])
+    expect(document.querySelector('[role="menu"]')?.textContent).toContain('没有匹配的模型')
+    expect(trigger.textContent).toContain('Gamma')
+  })
+
+  it('keeps the filter out of smaller model menus', async () => {
+    await mount(vi.fn(), profile, { status: 'ready', models: filterRoutes.slice(0, 5) })
+    expect(filterInput()).toBeNull()
+    expect(radioLabels()).toHaveLength(6)
+  })
+
+  it('filters same-ID native and web sources without merging them', async () => {
+    const dsh: MemberRuntimeConfiguration = { adapterKind: 'deepseek-harness', model: { mode: 'runtime_default' },
+      permissions: { adapterKind: 'deepseek-harness', schemaVersion: 1, values: {} } }
+    const rows = [
+      ...['native', 'web'].map(dshSource => ({ ...model, runtimeMetadata: { dshSource } })),
+      ...['one', 'two', 'three', 'four'].map(name => ({ ...model, id: 'provider/' + name, displayName: 'Model ' + name }))
+    ]
+    const request = vi.fn().mockResolvedValue(applied(4))
+    await mount(request, { ...profile, runtimeConfiguration: dsh }, { status: 'ready', models: rows })
+    const input = filterInput()!
+    await typeFilter(input, 'web')
+    expect(radioLabels()).toHaveLength(2)
+    expect(radioLabels()[0]).toContain('跟随引擎默认')
+    expect(radioLabels()[1]).toContain('web')
+    expect(document.querySelector('[role="menu"]')?.textContent).not.toContain('native')
+    await click(item('web'))
+    expect(request).toHaveBeenCalledExactlyOnceWith('members.runtime.set', expect.objectContaining({
+      command: expect.objectContaining({ model: { mode: 'explicit', modelId: model.id, options: { reasoning_effort: 'low' }, dshSource: 'web' } })
+    }))
+    await typeFilter(input, 'flash')
+    expect(radioLabels()).toHaveLength(3)
+    expect(radioLabels().filter(label => label.includes('native'))).toHaveLength(1)
+    expect(radioLabels().filter(label => label.includes('web'))).toHaveLength(1)
+  })
+
+  it('keeps IME composition, Escape and arrow navigation working with original menu selection', async () => {
+    const request = vi.fn().mockResolvedValue(applied(4))
+    await mount(request, profile, { status: 'ready', models: filterRoutes })
+    const input = filterInput()!
+    await act(async () => { input.focus() })
+    expect(document.activeElement).toBe(input)
+    await act(async () => { input.dispatchEvent(new Event('compositionstart', { bubbles: true })) })
+    await typeFilter(input, 'Beta')
+    expect(radioLabels()).toHaveLength(7)
+    await pressKey(input, 'Escape', { isComposing: true, keyCode: 229 })
+    expect(input.value).toBe('Beta')
+    expect(document.querySelector('[role="menu"]')).not.toBeNull()
+    const imeArrow = await pressKey(input, 'ArrowDown', { isComposing: true, keyCode: 229 })
+    expect(imeArrow.defaultPrevented).toBe(false)
+    expect(document.activeElement).toBe(input)
+    await act(async () => { input.dispatchEvent(new Event('compositionend', { bubbles: true })) })
+    expect(radioLabels()).toHaveLength(2)
+    expect(radioLabels()[1]).toContain('Beta')
+    await pressKey(input, 'ArrowUp')
+    expect(document.activeElement).toBe(item('Beta'))
+    await act(async () => { input.focus() })
+    const down = await pressKey(input, 'ArrowDown')
+    expect(down.defaultPrevented).toBe(true)
+    expect(document.activeElement).toBe(item('Beta'))
+    await pressKey(document.activeElement!, 'Enter')
+    expect(request).toHaveBeenCalledExactlyOnceWith('members.runtime.set', expect.objectContaining({
+      command: expect.objectContaining({ model: expect.objectContaining({ modelId: filterRoutes[1].id }) })
+    }))
+    await act(async () => { input.focus() })
+    const escape = await pressKey(input, 'Escape')
+    expect(escape.defaultPrevented).toBe(true)
+    expect(document.querySelector('[role="menu"]')).toBeNull()
   })
 })
 

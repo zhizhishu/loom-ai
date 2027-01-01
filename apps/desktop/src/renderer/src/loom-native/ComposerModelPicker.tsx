@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import * as Menu from '@radix-ui/react-dropdown-menu'
 import type { AgentProfile, MemberRuntimeConfiguration, ModelDescriptor, ModelSelection } from '@contracts'
 import type { ThreadClient } from '../camp-client'
@@ -20,6 +20,14 @@ function sourceOf(model: ModelDescriptor) {
 }
 export function modelMenuValue(model: ModelDescriptor) {
   return JSON.stringify([model.id, sourceOf(model) ?? null])
+}
+
+// Plain provider/model and DSH pairs already contain their source. Pi encodes both
+// fields in a query string: match decoded names too, without changing the saved ID.
+function modelMatches(row: ModelDescriptor, needle: string) {
+  const pi = row.id.startsWith('pi://model?') ? new URLSearchParams(row.id.slice('pi://model?'.length)) : null
+  return [row.displayName, row.id, sourceOf(row), row.runtimeMetadata?.provider, pi?.get('provider'), pi?.get('id')]
+    .some(value => typeof value === 'string' && value.normalize('NFKC').toLowerCase().includes(needle))
 }
 
 const levelNames: Record<string, string> = {
@@ -109,6 +117,14 @@ function ModelPicker({ client, agent: profile, permissions, catalog, theme = 'da
   const { explicit, selected, effectiveModel, label } = modelInfo(selection)
   const target = t('模型') + ' · ' + label + (!explicit && effectiveModel ? ' · ' + t('跟随引擎默认') : '')
   const [menu, setMenu] = useState<'model' | 'access' | 'thinking' | null>(null)
+  const [filter, setFilter] = useState('')
+  const composing = useRef(false)
+  const filterable = catalog.status === 'ready' && models.length >= 6
+  const needle = filterable ? filter.normalize('NFKC').trim().toLowerCase() : ''
+  const visibleModels = needle ? models.filter(row => modelMatches(row, needle)) : models
+  useEffect(() => {
+    if (menu !== 'model' || !filterable) { setFilter(''); composing.current = false }
+  }, [menu, filterable])
   const access = permissions?.modeStatus && permissions.setMode ? permissions : null
   const { bindItem } = useSortableList({
     ids: [], disabled: !access, onReorder: () => {}, longPressMs: 450,
@@ -121,6 +137,20 @@ function ModelPicker({ client, agent: profile, permissions, catalog, theme = 'da
   // The normal roster refresh can supply the newer full profile before a manual read is needed.
   const reviewed = review && (review.read === 'ready' || agent.version > review.version)
   const disabled = !!busy || !runtime || catalog.status !== 'ready' || (!!review && !reviewed)
+
+  const handleFilterKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
+    // Keep text editing out of Radix typeahead. Radix handles Escape on document capture.
+    if (event.key !== 'Tab') event.stopPropagation()
+    if (composing.current || event.nativeEvent.isComposing || event.keyCode === 229) return
+    if (event.key === 'Enter') event.preventDefault()
+    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
+    event.preventDefault()
+    const rows = event.currentTarget.closest('[role="menu"]')?.querySelectorAll<HTMLElement>('[role="menuitemradio"]:not([data-disabled])')
+    if (!rows?.length) return
+    // Enter the filtered results directly; the default remains reachable by ArrowUp.
+    const first = needle && rows.length > 1 ? 1 : 0
+    rows[event.key === 'ArrowDown' ? first : rows.length - 1]?.focus()
+  }
 
   const optionValue = (opt: ModelDescriptor['options'][number]) => explicit?.options[opt.key] ?? opt.defaultValue
   const displayLevel = (level: { value: string; label: string }) => t(thinkingLevelName(level))
@@ -139,7 +169,8 @@ function ModelPicker({ client, agent: profile, permissions, catalog, theme = 'da
     : ''
   const shownLevel = current ?? retained
   const unavailable = disabled || !thinking.length || Boolean(explicit && !selected)
-  const hint = explicit && !selected ? t('已选模型 {0} 不在当前列表里，不会自动切换', label)
+  const hint = catalog.status === 'error' && catalog.error ? catalog.error
+    : explicit && !selected ? t('已选模型 {0} 不在当前列表里，不会自动切换', label)
     : !runtime ? t('请先为助手设置引擎') : catalog.status === 'loading' ? t('正在读取模型目录…')
     : catalog.status === 'error' ? t('模型目录暂不可用') : !thinking.length ? t('当前模型不支持调节思考等级') : retained ? retainedHint : t('思考档位')
 
@@ -251,7 +282,10 @@ function ModelPicker({ client, agent: profile, permissions, catalog, theme = 'da
       <span className="ln-composer-picker-label">{label}</span><Icon name="sparkle" size={16}/>
     </button></Menu.Trigger><Menu.Portal><div className="ln-portal" data-theme={theme}>
     <Menu.Content className="ln-choice-menu" side="top" align="start" sideOffset={6} collisionPadding={8} aria-labelledby={undefined}
-      aria-label={menu === 'access' ? t('助手操作模式') : t('模型')} style={{ maxWidth: 'calc(100vw - 16px)', maxHeight: 'var(--radix-dropdown-menu-content-available-height)', overflowY: 'auto' }}>
+      aria-label={menu === 'access' ? t('助手操作模式') : t('模型')} style={{ maxWidth: 'calc(100vw - 16px)', maxHeight: 'var(--radix-dropdown-menu-content-available-height)', overflowY: 'auto' }}
+      onEscapeKeyDown={event => {
+        if (composing.current || event.isComposing || event.keyCode === 229) event.preventDefault()
+      }}>
       {menu === 'access' ? access && <>
         <Menu.Label>{t('助手操作模式')}</Menu.Label>
         <FullPermissionToggle key={agent.agentId} port={access} agentId={agent.agentId}/>
@@ -260,11 +294,22 @@ function ModelPicker({ client, agent: profile, permissions, catalog, theme = 'da
       {reviewPanel}
       {!runtime ? <small>{t('请先为助手设置引擎')}</small> : catalog.status === 'loading' ? <small>{t('正在读取模型目录…')}</small>
         : catalog.status === 'error' ? <><small>{catalog.error || t('模型目录暂不可用')}</small><Menu.Item className="ln-choice-item" onSelect={event => { event.preventDefault(); onRetry() }}>{t('重新读取')}</Menu.Item></>
-        : <><Menu.RadioGroup value={explicit ? (selected ? modelMenuValue(selected) : '__missing') : '__default'}>
+        : <>{filterable && <label className="ln-cap-search" style={{ margin: '4px 0 6px', padding: '4px 6px', gap: 6 }}>
+          <Icon name="search" size={14}/>
+          <input type="search" autoFocus
+            aria-label={t('搜索模型或输入 ID')} placeholder={t('搜索模型或输入 ID…')}
+            autoComplete="off" spellCheck={false}
+            onChange={event => { if (!composing.current) setFilter(event.target.value) }}
+            onCompositionStart={() => { composing.current = true }}
+            onCompositionEnd={event => { composing.current = false; setFilter(event.currentTarget.value) }}
+            onKeyDown={handleFilterKeyDown}
+            onBlur={event => { composing.current = false; setFilter(event.currentTarget.value) }}/>
+        </label>}
+        <Menu.RadioGroup value={explicit ? (selected ? modelMenuValue(selected) : '__missing') : '__default'}>
           <Menu.RadioItem className="ln-choice-item" value="__default" disabled={disabled} onSelect={event => {
             event.preventDefault(); if (selection && selection.mode !== 'runtime_default') void save({ mode: 'runtime_default' })
           }}><strong>{t('跟随引擎默认')}</strong><Menu.ItemIndicator className="ln-choice-check"><Icon name="check" size={14}/></Menu.ItemIndicator></Menu.RadioItem>
-          {models.map(row => {
+          {visibleModels.map(row => {
             const source = modelSourceLabel(row, models, runtime?.adapterKind)
             return <Menu.RadioItem className="ln-choice-item" key={modelMenuValue(row)} value={modelMenuValue(row)} disabled={disabled}
             onSelect={event => {
@@ -273,6 +318,7 @@ function ModelPicker({ client, agent: profile, permissions, catalog, theme = 'da
             }}><span><strong>{modelDisplayName(row, runtime?.adapterKind)}</strong>{source && <small>{source}</small>}</span>
             <Menu.ItemIndicator className="ln-choice-check"><Icon name="check" size={14}/></Menu.ItemIndicator></Menu.RadioItem>})}
         </Menu.RadioGroup>
+        {filterable && needle && !visibleModels.length && <small role="status">{t('没有匹配的模型，请尝试其他名称或 ID。')}</small>}
         {explicit && !selected && <small>{hint}</small>}
         </>}
       {feedback}

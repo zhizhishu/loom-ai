@@ -1,5 +1,5 @@
 import type { ExecutionNodeCli, ExecutionNodePairing, ExecutionNodeRecord } from '@contracts'
-import { uiAttribute } from './interface-language'
+import { getInterfaceLanguage, uiAttribute } from './interface-language'
 
 export type NodeListState = {
   nodes: ExecutionNodeRecord[] | null
@@ -35,6 +35,23 @@ export function relativeAge(iso: string | null, now: number): string | null {
   const hours = Math.round(minutes / 60)
   if (hours < 48) return uiAttribute('{0} 小时前', hours)
   return uiAttribute('{0} 天前', Math.round(hours / 24))
+}
+
+/** Keep the wire timestamp for <time>, but display it in the viewer's language and time zone. */
+export function nodeTime(iso: string | null | undefined): { text: string; dateTime?: string } {
+  const value = typeof iso === 'string' ? iso.trim() : ''
+  const day = /^(\d{4}-\d{2}-\d{2})(?:T|$)/i.exec(value)?.[1]
+  const parsed = Date.parse(value)
+  // Date.parse normalizes dates such as February 30. Don't display a different day as fact.
+  if (!day || !Number.isFinite(parsed) || new Date(day).toISOString().slice(0, 10) !== day) {
+    return { text: uiAttribute('时间未知') }
+  }
+  const locale = getInterfaceLanguage()
+  const text = day === value ? new Date(parsed).toLocaleDateString(locale, { timeZone: 'UTC' })
+    : new Date(parsed).toLocaleString(locale, {
+      year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false
+    })
+  return { text, dateTime: value }
 }
 
 export function roleLabel(node: ExecutionNodeRecord): string {

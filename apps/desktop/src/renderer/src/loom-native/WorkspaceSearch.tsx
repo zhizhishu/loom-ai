@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from 'react'
-import { useUiText } from '../interface-language'
+import { useInterfaceLanguage, useUiText } from '../interface-language'
 import type { ArtifactSelection, ConversationItem, WorkItem } from './types'
 import { searchWorkspaceDestinations, type WorkspaceDestination } from './workspace-destinations'
 import type { WorkspaceSearchResults } from './workspace-search'
@@ -16,6 +16,7 @@ export function WorkspaceSearch({ inputRef, results, query, onQuery, onClose, on
   onWork(item: WorkItem): void; onArtifact(selection: ArtifactSelection): void
 }) {
   const t = useUiText()
+  const quickOpen = useInterfaceLanguage() === 'en' ? 'Quick open' : '快速打开'
   const listId = useId()
   const optionId = (key: string) => `${listId}-${encodeURIComponent(key)}`
   const activeRef = useRef<HTMLButtonElement>(null)
@@ -84,7 +85,7 @@ export function WorkspaceSearch({ inputRef, results, query, onQuery, onClose, on
     <div className="ln-global-search-results">
       <p className="ln-search-summary" role="status">{query.trim()
         ? total ? t('找到 {0} 项', total) : t('没找到相关内容')
-        : t('最近使用')}</p>
+        : quickOpen}</p>
       <div role="listbox" id={listId} aria-label={t('搜索结果')}>
         {groups.map(group => group.rows.length > 0 && <section key={group.label} role="group" aria-label={group.label} className="ln-global-search-group">
           <h3 aria-hidden="true">{group.label}</h3>

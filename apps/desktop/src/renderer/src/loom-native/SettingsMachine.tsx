@@ -13,9 +13,9 @@
 // Host 上报的动态值（状态码、RPC id、程序路径、节点与 CLI 事实）保持原样，不当文案改写。
 import './settings-machine.css'
 import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
-import type { ExecutionNodePairing, ExecutionNodeRecord, HostPlatformKey, SkillImportCandidate, SkillImportInspection, WorkspaceSelection } from '@contracts'
+import type { AdapterInstallation, ExecutionNodePairing, ExecutionNodeRecord, HostPlatformKey, SkillImportCandidate, SkillImportInspection, WorkspaceSelection } from '@contracts'
 import type { BusinessEnvironment } from '../business-environment'
-import { uiAttribute, useUiText } from '../interface-language'
+import { getInterfaceLanguage, uiAttribute, useUiText } from '../interface-language'
 import { NODE_LIST_POLL_MS, nodeErrorCode } from '../nodes-api'
 import {
   applyListResult,
@@ -28,6 +28,7 @@ import {
   listFailureDetail,
   newOnlineNodes,
   nodeMeta,
+  nodeTime,
   pairFailure,
   pairLifetimeCopy,
   pairingCommand,
@@ -52,7 +53,7 @@ import { PairedDevicesSection, pairedDevicesPort } from './PairedDevicesSection'
 import { readMcpConnections } from './mcp-service'
 import { RuntimeConnectionSettings } from './RuntimeConnectionSettings'
 import { Avatar } from './Avatar'
-import { ComposerModelPicker, type RuntimeSaved } from './ComposerModelPicker'
+import { ComposerModelPicker, type ComposerModelCatalog, type RuntimeSaved } from './ComposerModelPicker'
 import { ownerAdminPort, settingsPortKey } from './settings-navigation'
 import type { AgentProfile } from './types'
 import {
@@ -228,6 +229,31 @@ function runtimeLocked(card: RuntimeProgramCard | undefined) {
     || card.setupState === 'platform_unsupported' || card.setupState === 'disabled'
 }
 
+/** 可选条件与不可选原因走同一条分支，只用已读取的安装快照，不探测或打开模型目录。 */
+function settingsModelCatalog(runtime: RuntimeSetupRead | null, card: RuntimeProgramCard | undefined,
+  installation: AdapterInstallation | undefined): ComposerModelCatalog {
+  const unavailable = (error: string): ComposerModelCatalog => ({ status: 'error', models: [], error })
+  if (!runtime) return { status: 'loading', models: [] }
+  if (runtime.status === 'error') return unavailable(runtime.message || uiAttribute('模型目录暂不可用'))
+  if (!card?.deploymentSelected || card.setupState === 'disabled') return unavailable(uiAttribute('这个引擎已停用。'))
+  if (runtimeLocked(card)) return unavailable(uiAttribute('{0} · {1}', uiAttribute('AI 引擎'), runtimeStateLabel(card, false, false)))
+  if (installation && !installation.enabled) return unavailable(uiAttribute('该安装已停用'))
+  if (card.setupState === 'missing' || installation?.pathState === 'path_missing') return unavailable(uiAttribute('尚未检测到可执行入口。'))
+  if (card.setupState !== 'verified') return unavailable(uiAttribute('{0} · {1}', uiAttribute('未验证'), checkLabel(card, false, false)))
+  if (!installation || installation.pathState !== 'valid') return unavailable(uiAttribute('暂无可确认的程序路径'))
+  if (installation.installationClass !== 'managed_default' || installation.authScope !== 'default') {
+    return unavailable(getInterfaceLanguage() === 'en'
+      ? 'Use the default managed installation and account to select a model.'
+      : '请切换到默认受管安装和默认账号后再选择模型。')
+  }
+  const status = installation.modelCatalog?.status
+  if (status !== 'fresh') return unavailable(status === 'unavailable' ? uiAttribute('模型目录暂不可用')
+    : uiAttribute('{0} · {1}', uiAttribute('模型目录'), uiAttribute('等待刷新')))
+  const models = installation.snapshot?.models
+  if (!models?.length) return unavailable(uiAttribute('当前没有可编辑的模型目录；如果智能体已准备好，将使用它的默认模型。'))
+  return { status: 'ready', models }
+}
+
 function checkLabel(card: RuntimeProgramCard | undefined, detected: boolean, loading: boolean) {
   if (card?.setupState === 'found_unverified') {
     if (card.authentication.required) return uiAttribute('需要登录')
@@ -391,24 +417,18 @@ function RuntimeSettings({ environment, theme, threadId, onChanged, onManageAssi
   }
 
   const modelCard = cards.find(row => row.runtimeKind === modelAgent?.runtimeConfiguration?.adapterKind)
-  const selected = installationFor(modelCard)
-  const selectable = !runtimeLocked(modelCard) && selected?.enabled && selected.pathState === 'valid'
-    && selected.installationClass === 'managed_default' && selected.authScope === 'default'
-    && !!selected.snapshot?.models?.length
-    && selected.modelCatalog?.status === 'fresh' && modelCard?.setupState === 'verified'
   return <>
-    {modelAgent?.runtimeConfiguration && modelAgent.executionAvailability?.location !== 'remote' && onRuntimeSaved && <section className="ln-settings-rows ln-settings-inset" aria-label={t('当前助手的模型')}>
+    {modelAgent?.runtimeConfiguration && modelAgent.executionAvailability?.location !== 'remote' && onRuntimeSaved && <section id="settings-model" className="ln-settings-rows ln-settings-inset" aria-label={t('当前助手的模型')}>
       <div className="ln-external-heading"><div className="ln-discovery-actions"><Avatar agent={modelAgent} size={22}/><strong>{t('{0} 的模型', modelAgent.displayName)}</strong></div>
         <div className="ln-discovery-actions"><ComposerModelPicker key={modelAgent.agentId} client={environment.client}
           agent={modelAgent} theme={theme} onSaved={onRuntimeSaved} onUnconfirmed={onChanged} surface="settings" onRetry={() => { if (!busy && !loading) void load() }}
-          catalog={loading || busy ? { status: 'loading', models: [] } : selectable && selected?.snapshot
-            ? { status: 'ready', models: selected.snapshot.models } : { status: 'error', models: [] }}/></div>
+          catalog={loading || busy ? { status: 'loading', models: [] } : settingsModelCatalog(runtime, modelCard, installationFor(modelCard))}/></div>
       </div>
     </section>}
-    {(runtime?.status !== 'ready' || pi?.deploymentSelected) && <section className="ln-settings-rows ln-settings-inset" data-testid="runtime-builtin" aria-label={t('内置引擎')}>
+    {(runtime?.status !== 'ready' || pi?.deploymentSelected) && <section className="ln-settings-rows ln-settings-inset" id="settings-pi" data-testid="runtime-builtin" aria-label={t('内置引擎')}>
       {engineRow(PI_RUNTIME, true)}
     </section>}
-    <section className="ln-settings-rows ln-settings-inset" data-testid="runtime-external" aria-label={t('外部引擎')}>
+    <section className="ln-settings-rows ln-settings-inset" id="settings-engines" data-testid="runtime-external" aria-label={t('外部引擎')}>
       <div className="ln-external-heading">
         <h3>{t('外接引擎')}</h3>
         {canManage && <div className="ln-discovery-actions">
@@ -423,7 +443,7 @@ function RuntimeSettings({ environment, theme, threadId, onChanged, onManageAssi
       <div>{visibleRuntimeEntries(runtime).map(entry =>
         <div className="ln-external-row" key={entry.value} data-runtime={entry.value}>{engineRow(entry)}</div>
       )}</div>
-      <div className="ln-native-next">
+      <div id="settings-model-help" className="ln-native-next">
         <strong>{t('每位助手都能单独选择引擎和模型')}</strong>
         <button type="button" className="ln-action" onClick={onManageAssistants}>{t('管理助手')}</button>
       </div>
@@ -729,7 +749,7 @@ export function ConnectionsSection({ environment, theme, threadId, onChanged, on
   return <>
     <nav className="ln-segment-tabs ln-capability-tabs" aria-label={t('插件与扩展')}>
       {(Object.keys(PLUGIN_TABS) as PluginTab[]).map(value => <button type="button" key={value}
-        data-testid={`plugins-${value}`} className={tab === value ? 'is-selected' : ''} aria-pressed={tab === value}
+        data-slot={`plugin-${value}`} data-testid={`plugins-${value}`} className={tab === value ? 'is-selected' : ''} aria-pressed={tab === value}
         disabled={busy} onClick={() => openTab(value)}>
         {t(PLUGIN_TABS[value])}
       </button>)}
@@ -910,6 +930,8 @@ function DeviceCard({ node, busy, stale, onRevoke }: {
   const name = revokeConfirmTarget(node).expected
   const revokeLabel = node.revokedAt ? t('已撤销') : t('撤销配对')
   const lastKnown = stale ? { ...node, status: 'offline' } : node
+  const pairedTime = node.role !== 'local' ? nodeTime(node.pairedAt) : null
+  const revokedTime = node.revokedAt ? nodeTime(node.revokedAt) : null
   const now = Date.now()
   const engines = new Set(node.clis.filter(cli =>
     cli.pathPresent && cli.availability !== 'path_missing' && !(online && cli.availability === 'last_seen')
@@ -932,8 +954,8 @@ function DeviceCard({ node, busy, stale, onRevoke }: {
         </p>)}
       </div>
       <small className="ln-device-meta">{nodeMeta(lastKnown, now)}
-        {node.role !== 'local' && node.pairedAt && <> · {t('配对于')} <time dateTime={node.pairedAt}>{node.pairedAt}</time></>}
-        {node.revokedAt && <> · {t('已撤销')} <time dateTime={node.revokedAt}>{node.revokedAt}</time></>}
+        {pairedTime && <> · {t('配对于')} <time dateTime={pairedTime.dateTime}>{pairedTime.text}</time></>}
+        {revokedTime && <> · {t('已撤销')} <time dateTime={revokedTime.dateTime}>{revokedTime.text}</time></>}
       </small>
       <div className="ln-runtime-actions">
         <button type="button" className="ln-action is-danger" disabled={busy || node.role === 'local' || !node.revocable || !!node.revokedAt}
@@ -945,6 +967,7 @@ function DeviceCard({ node, busy, stale, onRevoke }: {
 
 type PairingSession = { ticket: ExecutionNodePairing; deadline: number; known: Set<string> }
 const NODE_KITS = { windows: 'Windows', macos: 'macOS', linux: 'Linux' } as const
+const NODE_KIT_FILES = { windows: 'loom-node-windows-x64.zip', macos: 'loom-node-macos-arm64.tar.gz', linux: 'loom-node-linux-x64.tar.gz' } as const
 
 function PairValue({ value, label, code, deadline, expired }: {
   value: string; label: string; code?: boolean; deadline: number; expired: boolean
@@ -1012,7 +1035,9 @@ function PairingWizard({ session, list, issue, refresh, busy, error, onClose }: 
           className={platform === os ? 'is-selected' : ''} disabled={busy}
           aria-pressed={platform === os} onClick={() => setPlatform(os)}>{NODE_KITS[os]}</button>)}
       </div>
-      <p>{t('下载与 LOOM 版本一致的 {0} 远程连接工具包（{1}）', NODE_KITS[platform], platform === 'windows' ? 'zip' : 'tar.gz')}<br/>
+      <p><a href="https://github.com/zhizhishu/loom-ai/releases" target="_blank" rel="noopener noreferrer">
+        {t('下载与 LOOM 版本一致的 {0} 远程连接工具包（{1}）', NODE_KITS[platform], platform === 'windows' ? 'zip' : 'tar.gz')} · {NODE_KIT_FILES[platform]}
+      </a><br/>
         {platform === 'windows' ? t('在要连接的电脑上完整解压，再从解压后的文件夹打开 PowerShell') : t('在要连接的电脑上完整解压，再用终端进入解压后的文件夹')}</p>
     </> : !checking && !expired ? <>
       <p>{t('在要连接的电脑上运行命令，按提示粘贴配对码')}</p>
@@ -1052,7 +1077,7 @@ export function DeviceSection({ environment, theme }: SettingsMachineProps) {
   return <>
     {hasSessions && <nav className="ln-segment-tabs ln-device-tabs" aria-label={t('被控端')}>
       <button type="button" className={!sessions ? 'is-selected' : ''} onClick={() => setSessions(false)} aria-pressed={!sessions}>{t('远程电脑')}</button>
-      <button type="button" className={sessions ? 'is-selected' : ''} onClick={() => setSessions(true)} aria-pressed={sessions}>{t('登录会话')}</button>
+      <button type="button" id="settings-sessions" className={sessions ? 'is-selected' : ''} onClick={() => setSessions(true)} aria-pressed={sessions}>{t('登录会话')}</button>
     </nav>}
     {sessions && hasSessions
       ? <PairedDevicesSection environment={environment} theme={theme}/>
@@ -1215,11 +1240,11 @@ function RemoteComputers({ environment, theme }: Pick<SettingsMachineProps, 'env
   const revokeTarget = revoking ? revokeConfirmTarget(revoking) : null
   const shown = list.nodes?.filter(node => deviceMatchesFilter(node, filter))
   const empty = filter === 'all' && list.nodes !== null && !remoteNodes(list.nodes).some(node => !node.revokedAt)
-  const connect = <button type="button" className="ln-action is-primary" disabled={busy} onClick={() => setPairOpen(true)}>
+  const connect = <button type="button" id="settings-pair" className="ln-action is-primary" disabled={busy} onClick={() => setPairOpen(true)}>
     <Icon name="plus" size={15}/>{t('连接新电脑')}
   </button>
   return <>
-    <section className="ln-device-list" aria-label={t('远程电脑')}>
+    <section id="settings-computers" className="ln-device-list" aria-label={t('远程电脑')}>
       <div className="ln-device-tools">
         {list.nodes && <nav className="ln-segment-tabs" aria-label={t('筛选电脑')}>
           {([['all', t('全部')], ['online', t('在线')], ['offline', t('离线')], ['revoked', t('已撤销')]] as const).map(([key, label]) =>

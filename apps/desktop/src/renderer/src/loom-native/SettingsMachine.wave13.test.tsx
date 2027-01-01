@@ -3,7 +3,8 @@ import { act, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { BusinessEnvironment } from '../business-environment'
-import type { ExecutionNodeRecord } from '@contracts'
+import type { AdapterInstallation, AgentProfile, ExecutionNodeRecord } from '@contracts'
+import { nodeTime } from '../nodes-model'
 import { ConnectionsSection, DeviceSection, RuntimeSection } from './SettingsMachine'
 
 vi.mock('./Controls', async original => ({
@@ -51,6 +52,49 @@ const owner = { ...environment, admin: { viewer: { userId: 'owner', role: 'owner
 const mountRuntime = (target = owner, threadId?: string) => act(async () => root.render(
   <RuntimeSection {...props} environment={target} threadId={threadId} onManageAssistants={() => {}} onConnections={() => {}}/>
 ))
+
+const modelAgent = {
+  agentId: 'nova', displayName: 'Nova',
+  runtimeConfiguration: { adapterKind: 'pi', model: { mode: 'runtime_default' },
+    permissions: { adapterKind: 'pi', schemaVersion: 1, values: {} } },
+  executionAvailability: { location: 'local' }
+} as unknown as AgentProfile
+const modelRows = [{ id: 'pi://model?provider=loom&id=flash', displayName: 'Flash',
+  isDefault: false, hidden: false, deprecated: false, options: [] }]
+function modelInstallation(patch: Record<string, unknown> = {}): AdapterInstallation {
+  return {
+    id: 'pi-install', adapterKind: 'pi', installationClass: 'managed_default', authScope: 'default',
+    enabled: true, pathState: 'valid', executablePath: '/fixture/pi', commandName: 'pi',
+    snapshot: { models: modelRows, permissionOptions: [], permissionSchemaVersion: 1 },
+    modelCatalog: { status: 'fresh', observedAt: '2026-11-03T12:00:00Z', revalidateAfter: null, expiresAt: null },
+    ...patch
+  } as unknown as AdapterInstallation
+}
+function modelStatus(patch: { availability?: Record<string, unknown>; admission?: string; deployment?: boolean } = {}) {
+  return {
+    hostPlatform: 'windows-x64',
+    runtimeDeploymentSelection: { pi: patch.deployment ?? true },
+    runtimePlatformAdmission: [{ runtimeKind: 'pi', platform: 'windows-x64', status: patch.admission ?? 'qualified' }],
+    runtimeAvailability: [{ runtimeKind: 'pi', status: 'ready', checking: false, installationId: 'pi-install',
+      reportedVersion: '1.8.0', lastAttemptedAt: '2026-11-03T12:00:00Z',
+      discovery: { discoveryStatus: 'found', executablePath: '/fixture/pi' }, ...patch.availability }]
+  }
+}
+async function mountModelRuntime(status: unknown, installations: unknown[]) {
+  const request = vi.fn(async (method: string) => {
+    if (method === 'runtime.status.get') return status
+    if (method === 'runtime.installations.list') return installations
+    throw Error('unexpected method: ' + method)
+  })
+  const target = { ...owner, client: { request } } as BusinessEnvironment
+  await act(async () => root.render(
+    <RuntimeSection {...props} environment={target} modelAgent={modelAgent} onRuntimeSaved={async () => {}}
+      onManageAssistants={() => {}} onConnections={() => {}}/>
+  ))
+  const trigger = host.querySelector<HTMLButtonElement>('[data-testid="settings-model"]')!
+  await act(async () => { trigger.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'Enter' })) })
+  return { request, menu: document.querySelector<HTMLElement>('[role="menu"]')! }
+}
 
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
@@ -337,7 +381,7 @@ it('filters offline and revoked rows without advertising stale screen capabiliti
   expect(first.querySelector('[data-screen-capability]')?.closest('[hidden]')).toBeNull()
   expect(first.querySelector('.is-danger')?.closest('[hidden]')).not.toBeNull()
   const detail = await toggleDetails(first, true)
-  expect(detail.textContent).toContain('2026-10-01')
+  expect(detail.textContent).toContain(nodeTime('2026-10-01').text)
   expect(button('撤销配对').disabled).toBe(false)
   await toggleDetails(first, false)
   expect(host.querySelector('[role="dialog"]')).toBeNull()
@@ -347,7 +391,8 @@ it('filters offline and revoked rows without advertising stale screen capabiliti
   expect(host.querySelector('[data-node-id=two]')?.textContent).not.toContain('支持远程屏幕')
   await click(button('已撤销'))
   expect(host.querySelectorAll('article')).toHaveLength(1)
-  await toggleDetails(host.querySelector('[data-node-id=three]')!, true)
+  const revoked = await toggleDetails(host.querySelector('[data-node-id=three]')!, true)
+  expect(revoked.querySelector('time[datetime="2026-11-01"]')?.textContent).toBe(nodeTime('2026-11-01').text)
   expect(host.querySelector<HTMLButtonElement>('[data-node-id=three] button.is-danger')?.disabled).toBe(true)
   expect(list).toHaveBeenCalledTimes(1)
 })
@@ -437,6 +482,72 @@ it('reconciles a lost revoke receipt without resending the mutation or restoring
   expect(host.querySelector('[role="dialog"]')).toBeNull()
   expect(host.textContent).toContain('已确认配对撤销，其他清理结果尚未确认')
   expect(host.querySelector<HTMLButtonElement>('article button.is-danger')?.disabled).toBe(true)
+})
+
+it('shows local node times with valid ISO only and falls back for missing or invalid values', async () => {
+  const list = vi.fn().mockResolvedValue({ nodes: [
+    node({ nodeId: 'valid', pairedAt: '2026-11-03T12:00:00Z' }),
+    node({ nodeId: 'invalid', pairedAt: 'not-a-date' }),
+    node({ nodeId: 'empty', pairedAt: '' })
+  ] })
+  await mountNodes(list, vi.fn())
+  const valid = await toggleDetails(host.querySelector('[data-node-id=valid]')!, true)
+  const validTime = valid.querySelector('time')!
+  expect(validTime.getAttribute('datetime')).toBe('2026-11-03T12:00:00Z')
+  expect(validTime.textContent).toBe(nodeTime('2026-11-03T12:00:00Z').text)
+  expect(validTime.textContent).not.toBe('2026-11-03T12:00:00Z')
+  const invalid = await toggleDetails(host.querySelector('[data-node-id=invalid]')!, true)
+  expect(invalid.textContent).toContain('时间未知')
+  expect(invalid.querySelector('time')?.hasAttribute('datetime')).toBe(false)
+  const empty = await toggleDetails(host.querySelector('[data-node-id=empty]')!, true)
+  expect(empty.textContent).toContain('时间未知')
+  expect(empty.querySelector('time')?.hasAttribute('datetime')).toBe(false)
+})
+
+it('offers the matching loom-node kit download on the first pairing step', async () => {
+  const list = vi.fn().mockResolvedValue({ nodes: [] })
+  await mountNodes(list, vi.fn())
+  await click(button('连接新电脑'))
+  const dialog = host.querySelector('[role="dialog"]')!
+  const link = dialog.querySelector('a')!
+  expect(link.getAttribute('href')).toBe('https://github.com/zhizhishu/loom-ai/releases')
+  expect(link.getAttribute('target')).toBe('_blank')
+  expect(link.getAttribute('rel')).toBe('noopener noreferrer')
+  expect(link.textContent).toContain('loom-node-windows-x64.zip')
+  expect(dialog.textContent).toContain('下载与 LOOM 版本一致的 Windows 远程连接工具包（zip）')
+  expect(dialog.textContent).toContain('在要连接的电脑上完整解压，再从解压后的文件夹打开 PowerShell')
+  expect(dialog.querySelectorAll('a')).toHaveLength(1)
+  await click(button('macOS'))
+  expect(dialog.querySelector('a')?.textContent).toContain('loom-node-macos-arm64.tar.gz')
+  await click(button('Linux'))
+  expect(dialog.querySelector('a')?.textContent).toContain('loom-node-linux-x64.tar.gz')
+  expect(dialog.querySelectorAll('a')).toHaveLength(1)
+})
+
+it('passes the real model unavailability reason through catalog.error without changing retry', async () => {
+  const cases: Array<[string, unknown, unknown[], string]> = [
+    ['disabled installation', modelStatus(), [modelInstallation({ enabled: false })], '该安装已停用'],
+    ['policy disabled engine', modelStatus({ admission: 'disabled' }), [modelInstallation()], '已禁用'],
+    ['engine disabled', modelStatus({ deployment: false }), [modelInstallation()], '这个引擎已停用'],
+    ['missing path', modelStatus({ availability: { status: 'path_missing' } }), [modelInstallation({ pathState: 'path_missing' })], '尚未检测到可执行入口'],
+    ['stale catalog', modelStatus(), [modelInstallation({ modelCatalog: { status: 'stale', observedAt: null, revalidateAfter: null, expiresAt: null } })], '等待刷新'],
+    ['unverified engine', modelStatus({ availability: { status: 'found_uninspected' } }), [modelInstallation()], '未验证'],
+    ['non-default managed identity', modelStatus(), [modelInstallation({ authScope: 'other' })], '默认受管安装和默认账号'],
+    ['empty snapshot', modelStatus(), [modelInstallation({ snapshot: null })], '当前没有可编辑的模型目录']
+  ]
+  for (const [name, status, installations, expected] of cases) {
+    const { request, menu } = await mountModelRuntime(status, installations)
+    expect(menu.textContent, name).toContain(expected)
+    expect(menu.textContent, name).toContain('重新读取')
+    expect(request.mock.calls.map(([method]) => method), name).toEqual(['runtime.status.get', 'runtime.installations.list'])
+  }
+  const { request, menu } = await mountModelRuntime(modelStatus(), [modelInstallation({ enabled: false })])
+  const retry = Array.from(menu.querySelectorAll<HTMLElement>('[role="menuitem"]')).find(node => node.textContent?.includes('重新读取'))!
+  await click(retry)
+  expect(request.mock.calls.map(([method]) => method)).toEqual([
+    'runtime.status.get', 'runtime.installations.list', 'runtime.status.get', 'runtime.installations.list'
+  ])
+  expect(request.mock.calls.some(([method]) => method === 'members.runtime.set')).toBe(false)
 })
 
 it('requires the exact pairing target for a running computer with no usable display name', async () => {

@@ -1,5 +1,5 @@
 import type { IconName } from './icons'
-import { SETTINGS_GROUP_LABELS, SETTINGS_GROUP_TITLES, visibleSettingsSections, type SettingsSectionId } from './settings-sections'
+import { SETTINGS_GROUP_LABELS, SETTINGS_GROUP_TITLES, visibleSettingsSections, type SettingsSectionId, type VisibleSettingsOptions } from './settings-sections'
 import { settingsItemVisible } from './settings-sidebar-search'
 import { workspaceSearchTerms } from './workspace-search'
 
@@ -19,23 +19,23 @@ export type WorkspaceDestination = { title: string; icon: IconName } & (
   | { kind: 'settings'; id: SettingsSectionId }
 )
 
-export function searchWorkspaceDestinations(query: string, t: (source: string) => string): WorkspaceDestination[] {
+export function searchWorkspaceDestinations(query: string, t: (source: string) => string, visibility: VisibleSettingsOptions = {}): WorkspaceDestination[] {
   const terms = workspaceSearchTerms(query)
-  if (!terms.length) return [] // Keep the existing recents view on open.
+  if (!terms.length) return [] // Quick open uses the existing workspace projections.
 
   const pageHits = pages.filter(page => {
     const text = [page.title, t(page.title), page.keywords, '页面 pages'].join(' ').toLowerCase()
     return terms.every(term => text.includes(term))
   })
-  const settingsHits = visibleSettingsSections().filter(section => terms.every(term => settingsItemVisible({
-    query: term,
+  const settingsHits = visibleSettingsSections(visibility).filter(section => settingsItemVisible({
+    query,
     section: section.id,
     groupTitle: SETTINGS_GROUP_TITLES[section.group],
     groupLabel: SETTINGS_GROUP_LABELS[section.group],
     itemTitle: section.title,
     label: t(section.title),
     keywords: `${section.id} ${section.keywords} ${t(SETTINGS_GROUP_LABELS[section.group])} 设置 settings`
-  })))
+  }))
   return [
     ...pageHits.map(({ id, title, icon }) => ({ kind: 'page' as const, id, title, icon })),
     ...settingsHits.map(({ id, title, icon }) => ({ kind: 'settings' as const, id, title, icon }))
