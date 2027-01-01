@@ -1,7 +1,7 @@
 // 来源 pibot@6741737 web/src/Host.tsx:6161-6163；折叠口径保留 Mikka
 // reference/mikka-current/components/ai-elements/reasoning.tsx:72-113 的生命周期：默认收起、
 // 记录本次思考时长、用户可随时再点开；运行中也不自动展开正文。
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { AgentProfile } from './types'
 import type { ChatThinkingEntry } from './thinking-projection'
 import { Avatar } from './Avatar'
@@ -28,13 +28,32 @@ function thinkingStartedAtMs(value: string | null | undefined): number | null {
   return Number.isFinite(parsed) ? parsed : null
 }
 
+/** 同一锚点多条思考合并成一块时的分隔行：纯文本换行，由 `<pre>` 原样显示。 */
+const THINKING_ENTRY_SEPARATOR = '\n\n───\n\n'
+
+/** 多条证据合并时取最早的有效时间戳；缺失/非法的不参与，不拿 0 兜底。 */
+function earliestThinkingStartedAt(entries: readonly ChatThinkingEntry[]): string | null {
+  let earliest: string | null = null
+  let earliestMs: number | null = null
+  for (const entry of entries) {
+    const ms = thinkingStartedAtMs(entry.occurredAt)
+    if (ms === null) continue
+    if (earliestMs === null || ms < earliestMs) {
+      earliest = entry.occurredAt
+      earliestMs = ms
+    }
+  }
+  return earliest
+}
+
 /** 一块思考的摘要里除正文之外的全部事实；缺省即历史数据（旧快照/直接调用）。 */
 export type ThinkingBubbleFacts = {
   /** run 仍在运行：显示「思考中…」脉冲；用户展开正文时跟着最新正文滚动。 */
   live?: boolean
   /**
-   * 这一块第一条证据的 ISO 时间（`ChatThinkingEntry.occurredAt`）。有它就从那一刻开始计时；
-   * 没有就从第一次运行中渲染开始计时。历史快照（一挂载就已收尾）没有可信起点，时长按未知处理。
+   * 这一块最早的有效证据 ISO 时间（多条合并时取最早的有效 `ChatThinkingEntry.occurredAt`）。
+   * 有它就从那一刻开始计时；没有就从第一次运行中渲染开始计时。历史快照（一挂载就已收尾）没有
+   * 可信起点，时长按未知处理。
    */
   startedAt?: string | null
 }
@@ -65,7 +84,7 @@ export function ThinkingBubble({ text, truncated = false, live = false, startedA
   const bodyId = useId()
   const body = useRef<HTMLPreElement>(null)
   // 阶段切换（运行中 → 收尾）：回到该阶段默认（收尾折叠 = 自动收起一次），并结算本次思考时长；
-  // 下一次运行阶段开始则清掉上一轮的时长与手动选择，重新从「展开」开始计时。
+  // 下一次运行阶段开始则清掉上一轮的时长与手动选择，重新开始计时（仍默认收起）。
   if (liveSeen !== live) {
     setLiveSeen(live)
     setChoice(null)
@@ -106,12 +125,17 @@ export function ThinkingBubble({ text, truncated = false, live = false, startedA
 }
 
 /**
- * 一个 run 的全部思考块。投影已按稳定 id 去重、按 sequence 排序，这里只照序渲染；
- * React key 用投影给的稳定 key，刷新 / 重复快照 / 历史回读都不会多出一个节点。
+ * 一个 run（一个 entries 锚点）的全部思考块，合并成**至多一块**折叠气泡。
  *
- * `live` 是「这个 run 还在运行」，逐块透传：运行中的块展开并显示 `思考中…`，收尾后各自折叠成
- * `已思考 {n} 秒`。`runDuration` 仍保留在调用方签名里（ConversationView 继续传），但摘要不再
- * 报 run 耗时——这里的时长只来自思考块自己的起点，不把 run 时长说成思考时长。
+ * 投影已按稳定 id 去重、按 sequence 排序；这里仍按 sequence 兜底排序，把多条正文按顺序用
+ * `\n\n───\n\n` 拼成一块纯文本（空/缺失正文原样保留，不裁剪、不丢段），由同一个按钮展开。
+ * React key 固定取序列第一条的稳定 `entry.key`：后续快照追加条目不会重挂载，用户的展开选择与
+ * 计时状态不会被重置；刷新 / 重复快照 / 历史回读也不会多出一个节点。
+ *
+ * 汇总事实：`truncated` 任一条为 true 即显示截断小字；`startedAt` 取最早的有效 `occurredAt`；
+ * `live` 整块透传：运行中显示 `思考中…` 脉冲，收尾后折叠成 `已思考 {n} 秒`。`runDuration` 仍保留在
+ * 调用方签名里（ConversationView 继续传），但摘要不再报 run 耗时——这里的时长只来自思考块自己的
+ * 起点，不把 run 时长说成思考时长。
  */
 export function ThinkingBubbles({ entries, live = false }: {
   entries?: readonly ChatThinkingEntry[] | null
@@ -119,9 +143,20 @@ export function ThinkingBubbles({ entries, live = false }: {
   /** 既有调用方兼容字段；摘要不再展示 run 耗时（见上）。 */
   runDuration?: string | null
 }) {
-  if (!entries || entries.length === 0) return null
-  return <>{entries.map(entry => <ThinkingBubble key={entry.key} text={entry.text} truncated={entry.truncated}
-    live={live} startedAt={entry.occurredAt}/>)}</>
+  const merged = useMemo(() => {
+    if (!entries?.length) return null
+    if (entries.length === 1) return entries[0]
+    if (!entries.some(entry => entry.text?.trim())) return null
+    const ordered = [...entries].sort((a, b) => a.sequence - b.sequence || a.key.localeCompare(b.key))
+    return {
+      key: ordered[0].key,
+      text: ordered.map(entry => entry.text).join(THINKING_ENTRY_SEPARATOR),
+      truncated: entries.some(entry => entry.truncated),
+      occurredAt: earliestThinkingStartedAt(ordered)
+    }
+  }, [entries])
+  return merged && <ThinkingBubble key={merged.key} text={merged.text} truncated={merged.truncated}
+    live={live} startedAt={merged.occurredAt}/>
 }
 
 /**
@@ -129,8 +164,8 @@ export function ThinkingBubbles({ entries, live = false }: {
  * 回复被撤回/不在当前窗口）就先套**同款助手气泡壳**——`article.ln-message.is-assistant` + 与消息
  * 一致作者行（群聊 `snapshot.members.length > 1` 才带头像/名字）+ `.ln-message-content`。
  *
- * `children` 是这一次 run 的工具行（`RunChatActivity`）：壳里只有思考块时行为与以前完全一致；
- * 思考块和工具行都没有就返回 `null`，不画空壳。
+ * `children` 是这一次 run 的工具行（`RunChatActivity`）：壳里的思考块与消息内分支走同一个
+ * `ThinkingBubbles`（一个锚点至多一块）；思考块和工具行都没有就返回 `null`，不画空壳。
  *
  * **不伪造消息操作行**：没有复制按钮、没有时间戳、没有 `data-message-id`——它不是消息，只是
  * 借了消息的外观占位；回复落地后调用方改走消息内分支，这个壳自然消失。
@@ -142,7 +177,7 @@ export function ThinkingShell({ runId, entries, agent = null, authorName, showAu
   authorName: string
   showAuthor: boolean
   live?: boolean
-  /** 既有调用方兼容字段；现场时长由每块自己结算。 */
+  /** 既有调用方兼容字段；现场时长由合并后的唯一思考块自己结算。 */
   runDuration?: string | null
   children?: ReactNode
 }) {

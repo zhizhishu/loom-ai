@@ -8,6 +8,8 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from './
 import { Icon } from './icons'
 import { manualRetryUx } from './retry-ux'
 import { formatRunProgressSummary, type RunProgressKind } from './run-progress-summary'
+import { Avatar } from './Avatar'
+import type { AgentProfile } from './types'
 import './run-status.css'
 import './running-activity.css'
 
@@ -116,23 +118,24 @@ export function ThinkingLoader({
     const b = box.current
     const c = current.current
     if (!r || !b || !c) return
-    // Layout pixels (offset/scroll/client), so it stays right inside a CSS zoom or transform (+1 covers rounding)
-    const full = c.scrollWidth + 1
-    const parent = r.parentElement
-    // Measured with the box at the label's full width – a parent that wraps around the pill grows with it, so only a
-    // container that's really too narrow cuts the label. Without a transition, so the pill still glides from where it was.
+    // Fixed thinking copy sizes itself in normal flow, including after iOS swaps fonts.
+    if (r.classList.contains('ln-thinking-pulse')) return
+    r.removeAttribute('data-cut')
+    // Use layout pixels: getBoundingClientRect includes the entering message's scale.
+    const full = c.scrollWidth + 2
+    // Let the box ask for its full width without a transition. A parent that wraps around the pill grows with it;
+    // a parent that is really too narrow caps the box in layout, and that used width is the room the label can keep.
     const was = { width: b.style.width, transition: b.style.transition }
     b.style.transition = 'none'
     b.style.width = `${full}px`
-    const pad = parent ? getComputedStyle(parent) : null
-    const inner = parent && pad ? parent.clientWidth - parseFloat(pad.paddingLeft) - parseFloat(pad.paddingRight) : 0
-    const room = parent ? Math.floor(inner - (r.offsetWidth - b.offsetWidth)) : full
+    const used = b.offsetWidth
     b.style.width = was.width
     b.getBoundingClientRect()
     b.style.transition = was.transition
-    const cut = room > 0 && full > room
+    // Without a real layout (SSR/test DOM, display:none) keep natural width; never crop because room reads as 0.
+    const cut = used > 0 && used < full
     r.toggleAttribute('data-cut', cut)
-    b.style.width = `${cut ? room : full}px`
+    b.style.width = `${cut ? used : full}px`
   }
   useBrowserLayoutEffect(() => {
     const b = box.current
@@ -148,7 +151,7 @@ export function ThinkingLoader({
   // A container that narrows or widens gets the label fitted again
   useEffect(() => {
     const parent = root.current?.parentElement
-    if (!parent || typeof ResizeObserver === 'undefined') return
+    if (!parent || root.current?.classList.contains('ln-thinking-pulse') || typeof ResizeObserver === 'undefined') return
     const ro = new ResizeObserver(() => fit.current())
     ro.observe(parent)
     return () => ro.disconnect()
@@ -211,13 +214,15 @@ export function ThinkingLoader({
 }
 
 /** Working rows use the same quiet transcript line as terminal events. */
-export function RunningActivity({ label, className, stopping = false, runId, onStop, children }: {
+export function RunningActivity({ label, className, stopping = false, runId, onStop, children, leading }: {
   label: string
   className?: string
   stopping?: boolean
   runId?: string
   onStop?(): void
   children?: ReactNode
+  /** Far-left identity mark shown outside the disclosure toggle. */
+  leading?: ReactNode
 }) {
   return (
     <p
@@ -226,7 +231,10 @@ export function RunningActivity({ label, className, stopping = false, runId, onS
       data-run-id={runId}
       aria-busy="true"
     >
-      {label ? <ThinkingLoader size="sm" variant="plain" phases={[label]}/> : null}
+      {leading}
+      {label && (leading
+        ? <span className="ln-activity-shimmer" role="status" aria-live="polite" data-text={label}>{label}</span>
+        : <ThinkingLoader size="sm" variant="plain" phases={[label]}/>)}
       {children}
       {onStop && <button
         type="button"
@@ -287,28 +295,33 @@ function runProgressState(run: AgentRunView, waitingRuns: ReadonlySet<string>, p
   return { kind: 'waiting', label: uiAttribute('等待处理'), blocker }
 }
 
-function canStopRun(state: RunProgressState): boolean {
-  return state.blocker === null
-}
-
-export type RunProgressProps = {
+export type RunProgressSource = {
   runs: readonly AgentRunView[]
   nameFor: (agentId: string) => string
   waitingRuns: ReadonlySet<string>
   pendingApprovalRunIds: readonly string[]
   stoppingRunIds: readonly string[]
   onStopRun?: (run: AgentRunView) => void
+}
+
+/** Header and transcript share exactly the same eligibility, including pending stops and blockers. */
+export function runProgressRows({ runs, nameFor, waitingRuns, pendingApprovalRunIds, stoppingRunIds }: RunProgressSource) {
+  return runs.flatMap(run => {
+    const state = runProgressState(run, waitingRuns, pendingApprovalRunIds, stoppingRunIds)
+    return state ? [{ run, name: nameFor(run.agentId) || uiAttribute('助手'), state, canStop: state.blocker === null }] : []
+  })
+}
+
+export type RunProgressProps = RunProgressSource & {
   expanded: boolean
   onExpandedChange: (value: boolean) => void
   questionHint?: boolean
+  leadAgent?: AgentProfile | null
 }
 
-export function RunProgress({ runs, nameFor, waitingRuns, pendingApprovalRunIds, stoppingRunIds, onStopRun, expanded, onExpandedChange, questionHint = false }: RunProgressProps) {
+export function RunProgress({ onStopRun, expanded, onExpandedChange, questionHint = false, leadAgent = null, ...source }: RunProgressProps) {
   const panelId = useId()
-  const rows = runs.flatMap(run => {
-    const state = runProgressState(run, waitingRuns, pendingApprovalRunIds, stoppingRunIds)
-    return state ? [{ run, name: nameFor(run.agentId) || uiAttribute('助手'), state }] : []
-  })
+  const rows = runProgressRows(source)
   if (!rows.length) return null
   const single = rows.length === 1 ? rows[0] : null
   const counts = { stopping: 0, approval: 0, question: 0, queued: 0, running: 0, waiting: 0 }
@@ -343,31 +356,35 @@ export function RunProgress({ runs, nameFor, waitingRuns, pendingApprovalRunIds,
   const toggleText = single
     ? expanded ? uiAttribute('收起进度') : questionHint ? uiAttribute('查看当前进度') : uiAttribute('查看进度')
     : label
-  const toggle = <button type="button" className="ln-action" data-testid="run-progress-toggle" aria-expanded={expanded} aria-controls={panelId} onClick={() => onExpandedChange(!expanded)}>
-    <Icon name={expanded ? 'up' : 'down'} size={14}/><span>{toggleText}</span>
-  </button>
   return <div>
-    <RunningActivity label={single ? label : ''} stopping={single?.state.kind === 'stopping'} runId={single?.run.id}
-      onStop={single && onStopRun && canStopRun(single.state) ? () => onStopRun(single.run) : undefined}>
-      {toggle}
+    <RunningActivity leading={<Avatar agent={leadAgent} size={26} livingState={realBlockers ? 'waiting' : 'working'}
+      showPendingDot={realBlockers} idleAnimated pokeable/>}
+      label={single ? label : ''} stopping={single?.state.kind === 'stopping'} runId={single?.run.id}
+      onStop={single && onStopRun && single.canStop ? () => onStopRun(single.run) : undefined}>
+      <button type="button" className="ln-action" data-testid="run-progress-toggle" aria-expanded={expanded} aria-controls={panelId} onClick={() => onExpandedChange(!expanded)}>
+        <Icon name={expanded ? 'up' : 'down'} size={14}/>
+        {single ? <span>{toggleText}</span> : <span className="ln-activity-shimmer" data-text={toggleText}>{toggleText}</span>}
+      </button>
     </RunningActivity>
-    <div id={panelId} hidden={!expanded}>
-      {expanded && !single && <p className="ln-run-meta" data-testid="run-progress-summary">{formatRunProgressSummary(counts, runningAssistants.size)}</p>}
-      {expanded && <ul className="ln-run-list">
-        {rows.map(({ run, name, state }) => {
-          const summary = run.inputSummary?.trim()
-          const toolCount = typeof run.executionToolCount === 'number' && Number.isSafeInteger(run.executionToolCount) && run.executionToolCount >= 0 ? run.executionToolCount : null
-          return <li key={run.id} className="ln-run-task" data-run-id={run.id} data-state={run.status}>
-            <div className="ln-run-line"><strong>{name}</strong><span className="ln-run-badge">{state.label}</span></div>
-            {summary && <p className="ln-run-meta">{summary}</p>}
-            {(toolCount !== null || run.startedAt) && <p className="ln-run-meta">
-              {toolCount !== null && <>{uiAttribute('工具 {0} 项', toolCount)}{run.startedAt && ' · '}</>}
-              {run.startedAt && runActivitySummary(run)}
-            </p>}
-            {!single && onStopRun && canStopRun(state) && <button type="button" className="ln-action is-danger" data-run-id={run.id} aria-label={uiAttribute('停止：{0}', name)} disabled={state.kind === 'stopping'} onClick={() => onStopRun(run)}>{state.kind === 'stopping' ? uiAttribute('正在停止…') : uiAttribute('停止')}</button>}
-          </li>
-        })}
-      </ul>}
+    <div className="ln-run-progress-body" data-open={expanded} inert={!expanded}>
+      <div id={panelId} className="ln-run-progress-inner" hidden={!expanded}>
+        {expanded && !single && <p className="ln-run-meta" data-testid="run-progress-summary">{formatRunProgressSummary(counts, runningAssistants.size)}</p>}
+        {expanded && <ul className="ln-run-list">
+          {rows.map(({ run, name, state, canStop }) => {
+            const summary = run.inputSummary?.trim()
+            const toolCount = typeof run.executionToolCount === 'number' && Number.isSafeInteger(run.executionToolCount) && run.executionToolCount >= 0 ? run.executionToolCount : null
+            return <li key={run.id} className="ln-run-task" data-run-id={run.id} data-state={run.status}>
+              <div className="ln-run-line"><strong>{name}</strong><span className="ln-run-badge">{state.label}</span></div>
+              {summary && <p className="ln-run-meta">{summary}</p>}
+              {(toolCount !== null || run.startedAt) && <p className="ln-run-meta">
+                {toolCount !== null && <>{uiAttribute('工具 {0} 项', toolCount)}{run.startedAt && ' · '}</>}
+                {run.startedAt && runActivitySummary(run)}
+              </p>}
+              {!single && onStopRun && canStop && <button type="button" className="ln-action is-danger" data-run-id={run.id} aria-label={uiAttribute('停止：{0}', name)} disabled={state.kind === 'stopping'} onClick={() => onStopRun(run)}>{state.kind === 'stopping' ? uiAttribute('正在停止…') : uiAttribute('停止')}</button>}
+            </li>
+          })}
+        </ul>}
+      </div>
     </div>
   </div>
 }
