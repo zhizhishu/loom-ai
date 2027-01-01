@@ -40,7 +40,13 @@ vi.mock('./QuickCapture', () => ({
 }))
 vi.mock('./BotBoard', () => ({ BotBoard: () => null }))
 vi.mock('./PendingInbox', () => ({ PendingInbox: () => null }))
-vi.mock('./Sidebar', () => ({ Sidebar: (props: SidebarProps) => { conversationMock.sidebar = props; return null } }))
+vi.mock('./Sidebar', () => ({ Sidebar: (props: SidebarProps) => {
+  conversationMock.sidebar = props
+  return props.navigation ? <>
+    <button type="button" data-testid="sidebar-search-trigger" ref={props.navigation.searchRef} onClick={props.navigation.onSearch}/>
+    <button type="button" data-testid="quick-ask-trigger" disabled={props.navigation.quickAskUnavailable} onClick={e => props.navigation!.onQuickAsk(e.currentTarget)}/>
+  </> : null
+} }))
 vi.mock('./ConversationView', () => ({
   ConversationView: (props: ConversationProps) => { conversationMock.props = props; return null }
 }))

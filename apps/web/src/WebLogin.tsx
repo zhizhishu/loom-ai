@@ -235,7 +235,7 @@ export function WebLogin(props: WebLoginProps) {
         {view.kind !== 'pending' && notice && <div id="web-login-error" className="web-login-error" role="alert">
           <p>{t(notice.text)}</p>{notice.diagnostic && <small>{t('诊断详情')} · {notice.diagnostic}</small>}
         </div>}
-        {view.canSwitch && <p className="web-login-help"><button type="button" disabled={busy} onClick={() => { switchForm(); setPreferToken(view.kind !== 'token') }}>
+        {view.canSwitch && <p className="web-login-help"><button type="button" data-testid="web-login-switch-token" disabled={busy} onClick={() => { switchForm(); setPreferToken(view.kind !== 'token') }}>
           {view.kind === 'token' ? t('返回账号登录') : t('使用管理员令牌')}
         </button></p>}
       </section>
