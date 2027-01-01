@@ -3,6 +3,7 @@ import { act, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { BusinessEnvironment } from '../business-environment'
+import { ThreadClientProvider, type ThreadClient } from '../camp-client'
 import type { AdapterInstallation, AgentProfile, ExecutionNodeRecord } from '@contracts'
 import { nodeTime } from '../nodes-model'
 import { ConnectionsSection, DeviceSection, RuntimeSection } from './SettingsMachine'
@@ -81,15 +82,24 @@ function modelStatus(patch: { availability?: Record<string, unknown>; admission?
   }
 }
 async function mountModelRuntime(status: unknown, installations: unknown[]) {
-  const request = vi.fn(async (method: string) => {
+  const request = vi.fn(async (method: string, input?: unknown) => {
     if (method === 'runtime.status.get') return status
     if (method === 'runtime.installations.list') return installations
     throw Error('unexpected method: ' + method)
   })
   const target = { ...owner, client: { request } } as unknown as BusinessEnvironment
+  const client = {
+    ...target.client,
+    request: async (method: string, input?: unknown) => {
+      if (method === 'preferences.tasks.get') return { enabled: false, headsUpAfterSequence: 0, observedThroughChangeSequence: 0 }
+      return request(method, input)
+    }
+  } as unknown as ThreadClient
   await act(async () => root.render(
-    <RuntimeSection {...props} environment={target} modelAgent={modelAgent} onRuntimeSaved={async () => {}}
-      onManageAssistants={() => {}} onConnections={() => {}}/>
+    <ThreadClientProvider client={client}>
+      <RuntimeSection {...props} environment={target} modelAgent={modelAgent} onRuntimeSaved={async () => {}}
+        onManageAssistants={() => {}} onConnections={() => {}}/>
+    </ThreadClientProvider>
   ))
   const trigger = host.querySelector<HTMLButtonElement>('[data-testid="settings-model"]')!
   await act(async () => { trigger.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'Enter' })) })
