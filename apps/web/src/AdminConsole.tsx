@@ -125,11 +125,23 @@ type Confirm =
 const tabs = ['成员', '邀请链接', '发信邮箱', '审计日志'] as const
 type Tab = typeof tabs[number]
 
-function inviteState(invite: AdminInvite) {
+const MAX_TIMEOUT_MS = 0x7fffffff
+
+function inviteState(invite: AdminInvite, now = Date.now()) {
   if (invite.revokedAt != null) return '已撤销'
   if (invite.usedAt != null) return '已使用'
-  if (invite.expiresAt != null && invite.expiresAt <= Date.now()) return '已过期'
+  if (invite.expiresAt != null && invite.expiresAt <= now) return '已过期'
   return '待使用'
+}
+
+function nextInviteExpiry(invites: AdminInvite[], now: number): number | null {
+  let earliest: number | null = null
+  for (const invite of invites) {
+    if (invite.revokedAt != null || invite.usedAt != null) continue
+    if (invite.expiresAt == null || !Number.isFinite(invite.expiresAt) || invite.expiresAt <= now) continue
+    if (earliest === null || invite.expiresAt < earliest) earliest = invite.expiresAt
+  }
+  return earliest
 }
 
 function inviteUrl(token: string): string {
@@ -161,6 +173,7 @@ export function AdminConsole({ port, onMailDraftChange, onSwitch }: AdminConsole
   const [copied, setCopied] = useState<'idle' | 'done' | 'failed'>('idle')
   const [inspected, setInspected] = useState<AdminInspect | null>(null)
   const [download, setDownload] = useState<AdminDownloadTicket | null>(null)
+  const [inviteTick, setInviteTick] = useState(0)
   const alive = useRef(true)
   // 只有最新一次读取能落回 state；写入成功推进 epoch，把它们之前发出的响应整条作废。
   const ticket = useRef(0)
@@ -219,6 +232,29 @@ export function AdminConsole({ port, onMailDraftChange, onSwitch }: AdminConsole
     const timer = setTimeout(() => setCopied('idle'), 1800)
     return () => clearTimeout(timer)
   }, [copied])
+
+  const inviteListVisible = owner && tab === '邀请链接' && !readError && invites !== null
+  useEffect(() => {
+    if (!inviteListVisible || !invites) return
+    const now = Date.now()
+    const nextExpiry = nextInviteExpiry(invites, now)
+    if (nextExpiry === null) return
+    const delay = Math.max(1, Math.min(nextExpiry - now, MAX_TIMEOUT_MS))
+    const timer = setTimeout(() => {
+      if (alive.current) setInviteTick(tick => tick + 1)
+    }, delay)
+    const doc = typeof document !== 'undefined' ? document : undefined
+    const onVisibilityChange = () => {
+      if (alive.current && doc?.visibilityState === 'visible') {
+        setInviteTick(tick => tick + 1)
+      }
+    }
+    doc?.addEventListener('visibilitychange', onVisibilityChange)
+    return () => {
+      clearTimeout(timer)
+      doc?.removeEventListener('visibilitychange', onVisibilityChange)
+    }
+  }, [inviteListVisible, invites, inviteTick])
 
   const select = (next: Tab) => {
     if (next === tab || acting.current) return
@@ -318,6 +354,7 @@ export function AdminConsole({ port, onMailDraftChange, onSwitch }: AdminConsole
   </>
   const settingsFailed = currentPolicy?.value === null
   const enabled = currentPolicy?.value?.allowMemberLogin
+  const inviteNow = Date.now()
   const destructive = confirm?.kind === 'delete' || confirm?.kind === 'invite'
     || (confirm?.kind === 'status' && confirm.user.status === 'active') || (confirm?.kind === 'gate' && enabled)
   return <div className="ln-admin">
@@ -473,7 +510,7 @@ export function AdminConsole({ port, onMailDraftChange, onSwitch }: AdminConsole
         ? port.invites ? <SettingsLoading label={t('正在加载邀请…')} rows={2}/> : <FormMessage>{t('暂时无法查看邀请列表')}</FormMessage>
         : invites.length === 0 ? <div className="ln-native-empty"><Icon name="plus" size={28}/><strong>{t('还没有邀请链接')}</strong></div>
           : invites.map(invite => {
-            const status = inviteState(invite)
+            const status = inviteState(invite, inviteNow)
             return <article className="ln-native-resource" key={invite.inviteId}>
               <span className="ln-native-type"><Icon name="attach" size={19}/></span>
               <div className="ln-native-resource-copy">

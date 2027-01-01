@@ -449,3 +449,218 @@ describe('多用户管理', () => {
     expect(bodyText(current())).not.toContain('已保存')
   })
 })
+
+describe('邀请链接到期边界刷新', () => {
+  const inviteCard = (tree: unknown, note: string): Element => {
+    const found = walk(tree).find(item => item.type === 'article' && bodyText(item).includes(note))
+    if (!found) throw new Error(`invite ${note} not found`)
+    return found
+  }
+
+  const inviteBadge = (card: Element): Element => {
+    const found = walk(card).find(item => item.props.className === 'ln-admin-badge')
+    if (!found) throw new Error('invite badge not found')
+    return found
+  }
+
+  const hasRevokeButton = (card: Element): boolean =>
+    walk(card).some(item => item.type === 'button' && directText(item) === '撤销邀请')
+
+  async function openInvitesTab(port: AdminConsolePort): Promise<unknown> {
+    render(port)
+    await shell.flush()
+    click(button(render(port), '邀请链接'))
+    render(port)
+    await shell.flush()
+    const tree = render(port)
+    await shell.flush()
+    return tree
+  }
+
+  function createFakeDocument(initialState: 'visible' | 'hidden' = 'visible') {
+    const listeners = new Set<() => void>()
+    const doc = {
+      visibilityState: initialState as 'visible' | 'hidden',
+      addEventListener: vi.fn((type: string, listener: () => void) => {
+        if (type === 'visibilitychange') listeners.add(listener)
+      }),
+      removeEventListener: vi.fn((type: string, listener: () => void) => {
+        if (type === 'visibilitychange') listeners.delete(listener)
+      })
+    }
+    const dispatchVisibilityChange = () => {
+      for (const listener of [...listeners]) listener()
+    }
+    return { doc, listeners, dispatchVisibilityChange }
+  }
+
+  it('到期前保持待使用，跨过最近 expiresAt 自动变更为已过期并隐藏撤销按钮', async () => {
+    shell.reset()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    vi.setSystemTime(100_000)
+    try {
+      const port: AdminConsolePort = {
+        viewer: owner,
+        revokeInvite: vi.fn(async () => undefined),
+        invites: async () => [
+          { inviteId: 'later', note: '较晚到期', createdAt: 1, expiresAt: 120_000, usedAt: null, revokedAt: null },
+          { inviteId: 'sooner', note: '较早到期', createdAt: 2, expiresAt: 105_000, usedAt: null, revokedAt: null },
+          { inviteId: 'forever', note: '永久有效', createdAt: 3, expiresAt: null, usedAt: null, revokedAt: null }
+        ]
+      }
+      let tree = await openInvitesTab(port)
+      expect(vi.getTimerCount()).toBe(1)
+
+      vi.advanceTimersByTime(4_999)
+      tree = render(port)
+      await shell.flush()
+      expect(vi.getTimerCount()).toBe(1)
+      expect(directText(inviteBadge(inviteCard(tree, '较早到期')))).toBe('待使用')
+      expect(inviteBadge(inviteCard(tree, '较早到期')).props['data-active']).toBe(true)
+      expect(hasRevokeButton(inviteCard(tree, '较早到期'))).toBe(true)
+      expect(directText(inviteBadge(inviteCard(tree, '较晚到期')))).toBe('待使用')
+      expect(hasRevokeButton(inviteCard(tree, '较晚到期'))).toBe(true)
+
+      vi.advanceTimersByTime(1)
+      tree = render(port)
+      await shell.flush()
+      expect(directText(inviteBadge(inviteCard(tree, '较早到期')))).toBe('已过期')
+      expect(inviteBadge(inviteCard(tree, '较早到期')).props['data-active']).toBe(false)
+      expect(hasRevokeButton(inviteCard(tree, '较早到期'))).toBe(false)
+      expect(directText(inviteBadge(inviteCard(tree, '较晚到期')))).toBe('待使用')
+      expect(hasRevokeButton(inviteCard(tree, '较晚到期'))).toBe(true)
+      expect(vi.getTimerCount()).toBe(1)
+
+      vi.advanceTimersByTime(15_000)
+      tree = render(port)
+      await shell.flush()
+      expect(directText(inviteBadge(inviteCard(tree, '较晚到期')))).toBe('已过期')
+      expect(inviteBadge(inviteCard(tree, '较晚到期')).props['data-active']).toBe(false)
+      expect(hasRevokeButton(inviteCard(tree, '较晚到期'))).toBe(false)
+      expect(directText(inviteBadge(inviteCard(tree, '永久有效')))).toBe('待使用')
+      expect(hasRevokeButton(inviteCard(tree, '永久有效'))).toBe(true)
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      shell.reset()
+      vi.useRealTimers()
+    }
+  })
+
+  it('已撤销与已使用的邀请不设定时器，跨过 expiresAt 后状态不受影响', async () => {
+    shell.reset()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    vi.setSystemTime(100_000)
+    try {
+      const port: AdminConsolePort = {
+        viewer: owner,
+        revokeInvite: vi.fn(async () => undefined),
+        invites: async () => [
+          { inviteId: 'revoked', note: '已撤销邀请', createdAt: 1, expiresAt: 105_000, usedAt: null, revokedAt: 90_000 },
+          { inviteId: 'used', note: '已使用邀请', createdAt: 2, expiresAt: 102_000, usedAt: 95_000, revokedAt: null },
+          { inviteId: 'expired', note: '原本过期', createdAt: 3, expiresAt: 99_000, usedAt: null, revokedAt: null },
+          { inviteId: 'forever', note: '无期限', createdAt: 4, expiresAt: null, usedAt: null, revokedAt: null }
+        ]
+      }
+      await openInvitesTab(port)
+      expect(vi.getTimerCount()).toBe(0)
+
+      vi.advanceTimersByTime(10_000)
+      const tree = render(port)
+      await shell.flush()
+      expect(directText(inviteBadge(inviteCard(tree, '已撤销邀请')))).toBe('已撤销')
+      expect(hasRevokeButton(inviteCard(tree, '已撤销邀请'))).toBe(false)
+      expect(directText(inviteBadge(inviteCard(tree, '已使用邀请')))).toBe('已使用')
+      expect(hasRevokeButton(inviteCard(tree, '已使用邀请'))).toBe(false)
+      expect(directText(inviteBadge(inviteCard(tree, '原本过期')))).toBe('已过期')
+      expect(directText(inviteBadge(inviteCard(tree, '无期限')))).toBe('待使用')
+      expect(hasRevokeButton(inviteCard(tree, '无期限'))).toBe(true)
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      shell.reset()
+      vi.useRealTimers()
+    }
+  })
+
+  it('标签页从后台切回可见时重算到期状态并清理过期定时器', async () => {
+    shell.reset()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    vi.setSystemTime(100_000)
+    const { doc, listeners, dispatchVisibilityChange } = createFakeDocument('hidden')
+    vi.stubGlobal('document', doc)
+    try {
+      const port: AdminConsolePort = {
+        viewer: owner,
+        revokeInvite: vi.fn(async () => undefined),
+        invites: async () => [
+          { inviteId: 'pending', note: '后台过期', createdAt: 1, expiresAt: 105_000, usedAt: null, revokedAt: null }
+        ]
+      }
+      await openInvitesTab(port)
+      expect(vi.getTimerCount()).toBe(1)
+      expect(listeners.size).toBe(1)
+
+      vi.setSystemTime(110_000)
+      dispatchVisibilityChange()
+      render(port)
+      await shell.flush()
+      expect(vi.getTimerCount()).toBe(1)
+      expect(listeners.size).toBe(1)
+
+      doc.visibilityState = 'visible'
+      dispatchVisibilityChange()
+      const tree = render(port)
+      await shell.flush()
+      expect(directText(inviteBadge(inviteCard(tree, '后台过期')))).toBe('已过期')
+      expect(inviteBadge(inviteCard(tree, '后台过期')).props['data-active']).toBe(false)
+      expect(hasRevokeButton(inviteCard(tree, '后台过期'))).toBe(false)
+      expect(vi.getTimerCount()).toBe(0)
+      expect(listeners.size).toBe(0)
+    } finally {
+      shell.reset()
+      vi.unstubAllGlobals()
+      vi.useRealTimers()
+    }
+  })
+
+  it('切换离开邀请链接页签或组件卸载时彻底清理定时器与可见性监听', async () => {
+    shell.reset()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    vi.setSystemTime(100_000)
+    const { doc, listeners } = createFakeDocument('visible')
+    vi.stubGlobal('document', doc)
+    try {
+      const port: AdminConsolePort = {
+        viewer: owner,
+        listAudit: async () => [],
+        invites: async () => [
+          { inviteId: 'pending', note: '即将过期', createdAt: 1, expiresAt: 105_000, usedAt: null, revokedAt: null }
+        ]
+      }
+      const tree = await openInvitesTab(port)
+      expect(vi.getTimerCount()).toBe(1)
+      expect(listeners.size).toBe(1)
+
+      click(button(tree, '审计日志'))
+      render(port)
+      await shell.flush()
+      expect(vi.getTimerCount()).toBe(0)
+      expect(listeners.size).toBe(0)
+
+      click(button(render(port), '邀请链接'))
+      render(port)
+      await shell.flush()
+      render(port)
+      await shell.flush()
+      expect(vi.getTimerCount()).toBe(1)
+      expect(listeners.size).toBe(1)
+
+      shell.reset()
+      expect(vi.getTimerCount()).toBe(0)
+      expect(listeners.size).toBe(0)
+    } finally {
+      shell.reset()
+      vi.unstubAllGlobals()
+      vi.useRealTimers()
+    }
+  })
+})
