@@ -86,7 +86,7 @@ async function mountModelRuntime(status: unknown, installations: unknown[]) {
     if (method === 'runtime.installations.list') return installations
     throw Error('unexpected method: ' + method)
   })
-  const target = { ...owner, client: { request } } as BusinessEnvironment
+  const target = { ...owner, client: { request } } as unknown as BusinessEnvironment
   await act(async () => root.render(
     <RuntimeSection {...props} environment={target} modelAgent={modelAgent} onRuntimeSaved={async () => {}}
       onManageAssistants={() => {}} onConnections={() => {}}/>
