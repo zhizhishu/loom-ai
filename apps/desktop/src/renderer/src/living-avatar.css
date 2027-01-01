@@ -1,0 +1,97 @@
+/* RokBot LivingAvatar / app.css motion, adapted for LOOM. MIT, © 2026 rokbot contributors. */
+@layer components {
+[data-living-state] { position:relative; display:inline-block; vertical-align:middle; user-select:none; }
+.member-avatar > [data-living-state], .ln-avatar > [data-living-state],
+.ln-living-art, .ln-living-catalog { display:block; width:100%; height:100%; }
+.ln-living-art { position:relative; transform-origin:center; }
+/* Managed crops may be larger than 100%. Clip the photo, not the pulse or the poke target. */
+.ln-avatar .ln-living-art:has(> .member-avatar-image), .ln-avatar .member-avatar:has(> .member-avatar-image) {
+  position:relative; border-radius:30%; overflow:hidden;
+}
+.ln-living-art > svg { display:block; overflow:visible; }
+.member-avatar .open-bot-avatar[data-living-state] { overflow:visible; }
+[data-living-state] > button.ln-living-poke {
+  position:relative; display:block; width:100%; height:100%; min-width:0; min-height:0;
+  padding:0; border:0; background:transparent; border-radius:50%; cursor:pointer; touch-action:manipulation;
+}
+.ln-living-poke::after { content:""; position:absolute; inset:-9px; }
+.ln-living-status-dot {
+  position:absolute; bottom:-1px; right:-1px; width:max(8px,25%); aspect-ratio:1; box-sizing:border-box;
+  border-radius:50%; background:#23bd82; border:1.5px solid var(--ln-bg,#fff); pointer-events:none;
+}
+.ln-living-status-dot[data-pending] { background:#eda11c; }
+.ln-living-blink, .ln-living-dot-1, .ln-living-dot-2, .ln-living-dot-3 { transform-box:fill-box; transform-origin:center; }
+[data-living-state="blocked"] .ln-living-blink { transform:scaleY(1.08); }
+[data-living-motion] .ln-living-blink { transition:transform 130ms ease-in-out; }
+[data-living-motion] .ln-living-blink[data-closed] { transform:scaleY(.1); }
+.ln-living-radar, .ln-living-orbit, .ln-living-gather, .rok-orb-satellite { transform-box:view-box; transform-origin:0 0; }
+.ln-living-idle, .ln-living-breathe, .ln-living-sway { transform-box:view-box; transform-origin:50% 50%; }
+
+@keyframes ln-living-idle {
+  0%,100% { transform:scale(1) rotate(0); }
+  33% { transform:scale(1.032,.972) rotate(.9deg); }
+  66% { transform:scale(.976,1.028) rotate(-.9deg); }
+}
+@keyframes ln-living-breathe {
+  0%,100% { transform:scale(1) rotate(-1.5deg); }
+  50% { transform:scale(1.036) rotate(1.5deg); }
+}
+@keyframes ln-living-sway {
+  0%,100% { transform:translateY(0) rotate(0); }
+  35% { transform:translateY(-1.6px) rotate(-2deg); }
+  70% { transform:translateY(.8px) rotate(2deg); }
+}
+@keyframes ln-avatar-wiggle {
+  0%,50%,100% { transform:translateY(0) rotate(0) scale(1); }
+  25% { transform:translateY(-4.5%) rotate(6.5deg) scale(1.035,.965); }
+  75% { transform:translateY(-4.5%) rotate(-6.5deg) scale(1.035,.965); }
+}
+@keyframes ln-living-dot-pulse {
+  0%,80%,100% { opacity:.38; transform:translateY(0) scale(.85); }
+  40% { opacity:1; transform:translateY(-2.4px) scale(1.12); }
+}
+@keyframes ln-living-rotate { to { transform:rotate(360deg); } }
+@keyframes ln-living-gather {
+  0%,100% { transform:scale(1.15); opacity:.5; }
+  50% { transform:scale(.75); opacity:1; }
+}
+@keyframes ln-living-pulse { 50% { opacity:.72; transform:scale(1.25); } }
+@keyframes ln-poke-spin {
+  0% { transform:rotate(0) scale(1); }
+  45% { transform:rotate(190deg) scale(1.1); }
+  100% { transform:rotate(360deg) scale(1); }
+}
+@keyframes ln-poke-bounce {
+  28% { transform:scale(1.22,.86) rotate(-8deg); }
+  56% { transform:scale(.92,1.12) rotate(6deg); }
+  80% { transform:scale(1.05) rotate(-2deg); }
+}
+@keyframes ln-poke-nod {
+  30% { transform:translateY(3px) rotate(-6deg); }
+  65% { transform:translateY(-3px) rotate(5deg); }
+}
+[data-living-motion] .ln-living-idle { animation:ln-living-idle 4s ease-in-out infinite; }
+[data-living-motion] .ln-living-breathe { animation:ln-living-breathe 2.6s ease-in-out infinite; }
+[data-living-motion] .ln-living-sway { animation:ln-living-sway 1.6s ease-in-out infinite; }
+[data-living-motion] .ln-avatar-wiggle { animation:ln-avatar-wiggle 1150ms ease-in-out infinite; }
+[data-living-motion] .rok-orb-satellite { animation:ln-living-rotate 5.7s linear infinite; }
+[data-living-motion] .rok-orb-satellite-active { animation-duration:2.2s; }
+[data-living-motion] :is(.ln-living-dot-1,.ln-living-dot-2,.ln-living-dot-3) { animation:ln-living-dot-pulse 1.2s ease-in-out infinite; }
+[data-living-motion] .ln-living-dot-2 { animation-delay:.18s; }
+[data-living-motion] .ln-living-dot-3 { animation-delay:.36s; }
+[data-living-motion] .ln-living-radar { animation:ln-living-rotate 1.8s linear infinite; }
+[data-living-motion] .ln-living-orbit { animation:ln-living-rotate 2.4s linear infinite; }
+[data-living-motion] .ln-living-gather { animation:ln-living-gather 1.4s ease-in-out infinite; }
+[data-living-motion] .ln-living-status-dot { animation:ln-living-pulse 1.4s ease-in-out infinite; }
+.ln-living-poke[data-poke-effect="spin"] { animation:ln-poke-spin 460ms cubic-bezier(.22,1.28,.36,1); }
+.ln-living-poke[data-poke-effect="bounce"] { animation:ln-poke-bounce 420ms cubic-bezier(.22,1.28,.36,1); }
+.ln-living-poke[data-poke-effect="nod"] { animation:ln-poke-nod 380ms cubic-bezier(.22,1.28,.36,1); }
+
+/* Also protect avatars rendered outside the native app and during a preference change. */
+@media (prefers-reduced-motion:reduce) {
+  :root [data-living-state] * { animation:none; transition:none; }
+  [data-living-motion] .ln-living-blink[data-closed] { transform:none; }
+}
+:root[data-motion-preference="reduce"] [data-living-state] * { animation:none; transition:none; }
+:root[data-motion-preference="reduce"] [data-living-motion] .ln-living-blink[data-closed] { transform:none; }
+}

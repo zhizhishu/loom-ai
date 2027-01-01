@@ -50,7 +50,7 @@ export function defaultBotAvatar(
   if (isBuiltinPrimaryAssistant(isBuiltinPiPrimary)) {
     const primary = openBotAvatarShape(BUILTIN_PRIMARY_BOT_AVATAR.shapeId)
     if (primary) return { shape: primary, color: BUILTIN_PRIMARY_BOT_AVATAR.color,
-      organic: { shape: 'loom', color: '#4b4d76', blinkDelay } }
+      organic: { shape: 'loom', color: '#5B5CE6', blinkDelay } }
   }
   if (OPEN_BOT_AVATAR_SHAPES.length === 0) return null
   const shape = OPEN_BOT_AVATAR_SHAPES[
