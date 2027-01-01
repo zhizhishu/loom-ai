@@ -885,11 +885,10 @@ describe('foreground quick ask in the expanded progress capsule', () => {
     }
   })
 
-  it('appends only the public reply once on request, focuses the sole editor and leaves Enter as the send action', async () => {
+  it.each(['  普通草稿\n保留空白  ', 'user@example.com', '＠Nova 请看'])('appends only the public reply once to single-chat draft %j and leaves Enter as the send action', async original => {
     const { client, pending } = foregroundClient()
     const thread = singleThread([activeRun({ canSteer: true, executionEpoch: 7 })])
     const onDraft = vi.fn(), onSend = vi.fn(), onStartNewTask = vi.fn(), onStopRun = vi.fn()
-    const original = '  普通草稿\n保留空白  '
     const answer = '  公开答复\n第二行  '
     function Editor() {
       const [draft, setDraft] = useState(original)
@@ -980,7 +979,7 @@ describe('foreground quick ask in the expanded progress capsule', () => {
       await typeInto(askInput(screen.host), '问题')
       await click(askSubmit(screen.host))
       await settlePending(pending[0]!, { isolated: true, threadId: 'th-1', text: '答' })
-      for (const blocked of [{ sending: true }, { pendingConfirmationIds: ['pending'] }, { draft: '＠Nova' }]) {
+      for (const blocked of [{ sending: true }, { pendingConfirmationIds: ['pending'] }]) {
         await screen.rerender(show(blocked))
         expect(bringButton(screen.host)?.disabled).toBe(true)
         await click(bringButton(screen.host)!)
@@ -1472,12 +1471,10 @@ describe('foreground quick ask in the expanded progress capsule', () => {
       expect(screen.host.querySelector('[data-testid="foreground-mode-supplement"]')?.hasAttribute('disabled')).toBe(true)
       const mode = (id: string) => screen.host.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`) as HTMLButtonElement
       await click(mode('foreground-mode-new-task'))
-      expect(onStartNewTask).not.toHaveBeenCalled()
-      expect(pending).toHaveLength(0)
-      const confirm = () => screen.host.querySelector<HTMLButtonElement>('[data-testid="foreground-route-confirm-button"]') as HTMLButtonElement
-      await click(confirm())
       expect(onStartNewTask).toHaveBeenCalledTimes(1)
       expect(onStartNewTask).toHaveBeenCalledWith('补充：只看桌面')
+      expect(screen.host.querySelector('[data-testid="foreground-route-confirm-button"]')).toBeNull()
+      expect(pending).toHaveLength(0)
       expect(onSend).not.toHaveBeenCalled()
       expect(onDraft).not.toHaveBeenCalled()
       const textarea = screen.host.querySelector<HTMLTextAreaElement>('.ln-composer textarea') as HTMLTextAreaElement
@@ -1512,24 +1509,29 @@ describe('foreground quick ask in the expanded progress capsule', () => {
       } finally { await blocked.unmount() }
     }
 
-    const mentionSend = vi.fn(), mentionStart = vi.fn()
-    const mention = await render(view(client, singleThread(single), [], {
-      draft: '@Nova 补充：看桌面', onSend: mentionSend, onStartNewTask: mentionStart
-    }))
-    try {
-      await click(progressToggle(mention.host) as HTMLButtonElement)
-      await enterAsk(mention.host)
-      const mentionSupplement = mention.host.querySelector<HTMLButtonElement>('[data-testid="foreground-mode-supplement"]') as HTMLButtonElement
-      const mentionNewTask = mention.host.querySelector<HTMLButtonElement>('[data-testid="foreground-mode-new-task"]') as HTMLButtonElement
-      expect(mentionSupplement.hasAttribute('disabled')).toBe(true)
-      expect(mentionNewTask.hasAttribute('disabled')).toBe(true)
-      expect(mention.host.querySelector('[data-testid="foreground-ask-import"]')).toBeNull()
-      await click(mentionSupplement)
-      await click(mentionNewTask)
-      expect(mention.host.querySelector('[data-testid="foreground-route-confirm-button"]')).toBeNull()
-      expect(mentionSend).not.toHaveBeenCalled()
-      expect(mentionStart).not.toHaveBeenCalled()
-    } finally { await mention.unmount() }
+    for (const draft of ['@Nova 补充：看桌面', '＠Nova 补充：看桌面']) {
+      const mentionSend = vi.fn(), mentionStart = vi.fn()
+      const mention = await render(view(client, singleThread(single), [], {
+        draft, onSend: mentionSend, onStartNewTask: mentionStart
+      }))
+      try {
+        await click(progressToggle(mention.host) as HTMLButtonElement)
+        await enterAsk(mention.host)
+        const mode = (id: string) => mention.host.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`) as HTMLButtonElement
+        expect(mode('foreground-mode-supplement').disabled, draft).toBe(false)
+        expect(mode('foreground-mode-new-task').disabled, draft).toBe(false)
+        expect(mention.host.querySelector('[data-testid="foreground-ask-import"]'), draft).not.toBeNull()
+        await click(mode('foreground-mode-supplement'))
+        expect(mention.host.querySelector('[data-testid="foreground-route-confirm-button"]'), draft).not.toBeNull()
+        expect(mentionSend, draft).not.toHaveBeenCalled()
+        await click(mode('foreground-mode-ask'))
+        await click(mode('foreground-mode-new-task'))
+        expect(mentionStart, draft).toHaveBeenCalledTimes(1)
+        expect(mentionStart, draft).toHaveBeenCalledWith(draft)
+        expect(mentionSend, draft).not.toHaveBeenCalled()
+        expect(mention.host.querySelector('[data-testid="foreground-ask"]'), draft).toBeNull()
+      } finally { await mention.unmount() }
+    }
 
     const supplementSend = vi.fn(), start = vi.fn()
     const supp = await render(view(client, singleThread(single), [], {
@@ -1547,7 +1549,7 @@ describe('foreground quick ask in the expanded progress capsule', () => {
     } finally { await supp.unmount() }
   })
 
-  it('does not auto-append from explicit controls when no exact target exists and keeps normal Enter delivery', async () => {
+  it('does not auto-append supplement without an exact target while one-click new-task and normal Enter delivery stay separate', async () => {
     const { client, pending } = foregroundClient()
     const onSend = vi.fn(), onStartNewTask = vi.fn(), onDraft = vi.fn()
     const noSteer = activeRun({ executionEpoch: 0 })
@@ -1559,13 +1561,19 @@ describe('foreground quick ask in the expanded progress capsule', () => {
       await enterAsk(screen.host)
       const supplement = screen.host.querySelector<HTMLButtonElement>('[data-testid="foreground-mode-supplement"]') as HTMLButtonElement
       expect(supplement.disabled).toBe(true)
-      const newTask = screen.host.querySelector<HTMLButtonElement>('[data-testid="foreground-mode-new-task"]') as HTMLButtonElement
-      await click(newTask)
-      expect(newTask.getAttribute('aria-pressed')).toBe('true')
-      expect(onSend).not.toHaveBeenCalled()
+      await click(supplement)
+      expect(screen.host.querySelector('[data-testid="foreground-route-confirm"]')).toBeNull()
       expect(onStartNewTask).not.toHaveBeenCalled()
       expect(pending).toHaveLength(0)
-      await leaveAsk(screen.host)
+      const newTask = screen.host.querySelector<HTMLButtonElement>('[data-testid="foreground-mode-new-task"]') as HTMLButtonElement
+      expect(newTask.disabled).toBe(false)
+      expect(newTask.hasAttribute('aria-pressed')).toBe(false)
+      await click(newTask)
+      expect(onStartNewTask).toHaveBeenCalledTimes(1)
+      expect(onStartNewTask).toHaveBeenCalledWith('补充：看桌面')
+      expect(onSend).not.toHaveBeenCalled()
+      expect(onDraft).not.toHaveBeenCalled()
+      expect(screen.host.querySelector('[data-testid="foreground-ask"]')).toBeNull()
       const textarea = screen.host.querySelector<HTMLTextAreaElement>('.ln-composer textarea') as HTMLTextAreaElement
       const enter = await press(textarea, 'Enter')
       expect(enter.defaultPrevented).toBe(true)

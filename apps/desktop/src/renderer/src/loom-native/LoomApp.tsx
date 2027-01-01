@@ -28,7 +28,8 @@ import { canDockArtifact, panelFor, modeFor, readerSelection, readPanelPreferenc
 import { searchWorkspace } from './workspace-search'
 import { WorkspaceSearch } from './WorkspaceSearch'
 import { QuickAsk } from './QuickAsk'
-import { clearQuickAskDraft, createQuickAskHandoff, emptyQuickAskDrafts, quickAskAgents, quickAskShortcutMatches, writeQuickAskDraft } from './quick-ask'
+import { clearQuickAskDraft, createQuickAskHandoff, emptyQuickAskDrafts, quickAskAgents, QuickAskEntriesContext,
+  quickAskShortcutMatches, useQuickAskEntries, writeQuickAskDraft, type QuickAskHandoffInput } from './quick-ask'
 import type { WorkspaceDestination } from './workspace-destinations'
 import { PanelResizeHandle } from './PanelResizeHandle'
 import type { SettingsLeaveGuard } from './settings-navigation'
@@ -240,9 +241,7 @@ function sendFailure(error: unknown): SendFailure {
     diagnostic: [code, status].filter(Boolean).join(' · ') || null }
 }
 
-type ThreadAction = { threadId: string; title: string } & (
-  { kind: 'hide' } | { kind: 'rename' | 'delete'; expectedVersion: number }
-)
+type ThreadAction = { kind: 'rename' | 'delete'; threadId: string; title: string; expectedVersion: number }
 
 /** Secondary destinations share the workspace menu, not a permanent third column. */
 export function RailBottom({ children }: { children: React.ReactNode }) {
@@ -449,11 +448,8 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
   const [quickAskBusy, setQuickAskBusy] = useState(false)
   const [quickAskError, setQuickAskError] = useState<string | null>(null)
   const quickAskOpener = useRef<HTMLElement | null>(null)
-  const [quickAskSystemShortcut, setQuickAskSystemShortcut] = useState<{ supported: boolean; enabled: boolean; busy: boolean; refusal: 'conflict' | 'rejected' | 'unsupported' | null }>({ supported: false, enabled: false, busy: false, refusal: null })
-  const quickAskSystemEnabledRef = useRef(false)
-  const [quickAskFloat, setQuickAskFloat] = useState<{ supported: boolean; enabled: boolean; busy: boolean; refusal: 'rejected' | null }>({ supported: false, enabled: false, busy: false, refusal: null })
-  const quickAskFloatEnabledRef = useRef(false)
-  const quickAskFloatBusyRef = useRef(false)
+  const quickAskEntries = useQuickAskEntries(environment.desktop, environment.client)
+  const { shortcut: quickAskSystemShortcut, floating: quickAskFloat } = quickAskEntries
   // A pending creation and its recoverable files belong to one connection only.
   const quickAskHandoff = useMemo(createQuickAskHandoff, [environment.client])
   const handoffOwner = useRef(quickAskHandoff)
@@ -789,16 +785,16 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
     }))
   }
   const showMembers = () => { if (active?.threadId) setMembersThreadId(active.threadId) }
-  const prepareThreadAction = async (kind: ThreadAction['kind'], item: ConversationItem) => {
+  const prepareThreadAction = async (kind: ThreadAction['kind'] | 'hide', item: ConversationItem) => {
     const { threadId } = item
     if (!threadId) return
     const ticket = ++actionTicket.current
     setThreadError('')
-    if (kind === 'hide') {
-      setThreadAction({ kind, threadId, title: item.title })
-      return
-    }
     try {
+      if (kind === 'hide') {
+        await data.setHidden(threadId, true)
+        return
+      }
       // 会话行没有版本号。只在选中操作时读取目标，不切换当前会话，也不借用其它会话的版本。
       const thread = data.snapshot?.thread.id === threadId
         ? data.snapshot.thread : (await readThreadSnapshot(environment.client, threadId)).thread
@@ -822,8 +818,7 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
     const { threadId } = threadAction
     setThreadBusy(true); setThreadError('')
     try {
-      if (threadAction.kind === 'hide') await data.setHidden(threadId, true)
-      else if (threadAction.kind === 'delete') await deleteConversation(threadId, threadAction.expectedVersion)
+      if (threadAction.kind === 'delete') await deleteConversation(threadId, threadAction.expectedVersion)
       else if (newTitle) await data.renameThread(threadId, newTitle, threadAction.expectedVersion)
       setThreadAction(null)
     } catch (error) { setThreadError(error instanceof Error ? error.message : String(error)) }
@@ -944,12 +939,18 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
 
   // Runs synchronously up to enqueue so a double Enter/click cannot consume the draft
   // twice; the returned promise reports the real receipt outcome to callers that await it.
-  const submit = async (key: string, submitted: Draft, recipients?: SendRecipients, consume = true, options?: { distinctAttempt?: boolean; explicitRetry?: boolean; steerTargets?: readonly SteerTarget[]; consumeRecovery?: { original: FailedOriginal } }): Promise<boolean> => {
+  const submit = async (key: string, submitted: Draft, recipients?: SendRecipients, consume = true, options?: {
+    createdAgentId?: string; distinctAttempt?: boolean; explicitRetry?: boolean
+    steerTargets?: readonly SteerTarget[]; consumeRecovery?: { original: FailedOriginal }
+  }): Promise<boolean> => {
     // A stale render or a second Enter/click must not consume the same draft twice.
     // Object identity also keeps two identical texts as two distinct sends.
     if (consume && composerRef.current.drafts.get(key) !== submitted) return false
     if (!submitted.text.trim() && submitted.files.length === 0) return false
-    const item = data.conversations.find(entry => entry.id === key) ?? (active?.id === key ? active : null)
+    // The creation receipt can precede React's navigation render. Bind the exact new thread
+    // now, rather than letting a missing row create a second thread or borrow the old agent.
+    const item = options?.createdAgentId ? { id: key, threadId: key, agentId: options.createdAgentId }
+      : data.conversations.find(entry => entry.id === key) ?? (active?.id === key ? active : null)
     if (!consume && hasInFlightOutgoing(outgoingRef.current, item, latestSnapshotRef.current)) return false
     const threadId = item?.threadId ?? null
     const targetKey = threadId ? `thread:${threadId}` : `item:${item?.id ?? key}`
@@ -1054,8 +1055,8 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
     setQuickAskDrafts(current => writeQuickAskDraft(current, agentId, text))
   }
   const handoffQuickAsk = async (
-    input: { agentId: string; text: string; files?: readonly File[] },
-    options: { clearQuickAskDraft?: boolean; context?: { client: BusinessEnvironment['client']; threadId?: string | null; agentId: string } } = {}
+    input: QuickAskHandoffInput,
+    options: { sendNow?: boolean; clearQuickAskDraft?: boolean; context?: { client: BusinessEnvironment['client']; threadId?: string | null; agentId: string } } = {}
   ) => {
     if (handoffOwner.current !== quickAskHandoff || quickAskHandoff.busy) return
     const client = options.context?.client ?? environment.client
@@ -1067,7 +1068,11 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
     setQuickAskError(null)
     try {
       const result = await quickAskHandoff.handoff(input, quickAskAgents(data.agents), {
-        createThread: agentId => createThreadForAgent(client, agentId),
+        createThread: async agentId => {
+          const id = await createThreadForAgent(client, agentId)
+          // A malformed creation receipt must not overwrite an existing composer.
+          return id === draftKey || id === active?.threadId || composerRef.current.drafts.has(id) ? '' : id
+        },
         fillDraft: (threadId, text, attachedFiles) => {
           // Only the brand-new thread's key receives the handoff draft and its
           // confirmed files. The current thread's draft/files/quote are untouched.
@@ -1079,6 +1084,14 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
         openConversation: threadId => openCreatedConversation(threadId)
       }, {
         clearQuickAskDraft: options.clearQuickAskDraft !== false,
+        sendNow: fromQuickAsk && options.sendNow ? (threadId, agentId) => {
+          // A previously failed open may have left an editable draft. Never send a later edit.
+          const next = composerRef.current.drafts.get(threadId)
+          if (!next || next.text !== input.text || next.quote || next.files.length !== files.length
+            || files.some((file, index) => next.files[index] !== file)) return false
+          void submit(threadId, next, undefined, true, { createdAgentId: agentId })
+          return true
+        } : undefined,
         scopeKey: client,
         isCurrent: () => {
           const current = quickAskContextRef.current
@@ -1148,89 +1161,24 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
     if (typeof document !== 'undefined' && Array.from(document.querySelectorAll('[data-slot="dialog"], [role="dialog"], [role="alertdialog"]')).some(dialog => dialog.getAttribute('data-state') !== 'closed')) return false
     quickAskOpener.current = opener ?? (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement ? document.activeElement : null)
     setQuickAskError(null)
+    quickAskSystemShortcut.refresh()
+    quickAskFloat.refresh()
     setQuickAskOpen(true)
     return true
   }
-  const quickAskActionRef = useRef({ open: quickAskOpen, openQuickAsk })
-  quickAskActionRef.current = { open: quickAskOpen, openQuickAsk }
+  const canWake = quickAskSystemShortcut.enabled || quickAskFloat.enabled
+  const quickAskActionRef = useRef({ open: quickAskOpen, openQuickAsk, canWake })
+  quickAskActionRef.current = { open: quickAskOpen, openQuickAsk, canWake }
   const quickAskShortcutBridge = environment.desktop?.quickAskShortcut
-  const quickAskFloatBridge = environment.desktop?.quickAskFloat
-  const quickAskShortcutEpoch = useRef(0)
-  const quickAskSystemBusyRef = useRef(false)
   useEffect(() => {
-    const bridge = quickAskShortcutBridge
-    const floatBridge = quickAskFloatBridge
-    setQuickAskSystemShortcut({ supported: false, enabled: false, busy: false, refusal: null })
-    setQuickAskFloat({ supported: false, enabled: false, busy: false, refusal: null })
-    if (!bridge) return
-    const epoch = ++quickAskShortcutEpoch.current
-    // One subscription wakes the existing dialog when either opt-in is live.
-    const unsubscribe = bridge.onRequested(() => {
-      if (epoch === quickAskShortcutEpoch.current && (quickAskSystemEnabledRef.current || quickAskFloatEnabledRef.current)) quickAskActionRef.current.openQuickAsk()
+    if (!quickAskShortcutBridge) return
+    // Both desktop entries publish through this one subscription.
+    let live = true
+    const unsubscribe = quickAskShortcutBridge.onRequested(() => {
+      if (live && quickAskActionRef.current.canWake) quickAskActionRef.current.openQuickAsk()
     })
-    void bridge.get().then(state => {
-      if (epoch !== quickAskShortcutEpoch.current || quickAskSystemBusyRef.current) return
-      quickAskSystemEnabledRef.current = state.enabled
-      setQuickAskSystemShortcut({ supported: state.supported, enabled: state.enabled, busy: false, refusal: state.reason ?? null })
-    }).catch(() => undefined)
-    if (floatBridge) {
-      void floatBridge.get().then(state => {
-        if (epoch !== quickAskShortcutEpoch.current || quickAskFloatBusyRef.current) return
-        const enabled = state.supported && state.enabled
-        quickAskFloatEnabledRef.current = enabled
-        setQuickAskFloat({ supported: state.supported, enabled, busy: false, refusal: null })
-      }).catch(() => undefined)
-    }
-    return () => {
-      quickAskShortcutEpoch.current++
-      unsubscribe()
-      if (quickAskSystemEnabledRef.current || quickAskSystemBusyRef.current) void bridge.setEnabled(false).catch(() => undefined)
-      quickAskSystemEnabledRef.current = false
-      quickAskSystemBusyRef.current = false
-      if (floatBridge && (quickAskFloatEnabledRef.current || quickAskFloatBusyRef.current)) void floatBridge.setEnabled(false).catch(() => undefined)
-      quickAskFloatEnabledRef.current = false
-      quickAskFloatBusyRef.current = false
-    }
-  }, [quickAskShortcutBridge, quickAskFloatBridge, environment.client])
-  const setQuickAskSystemEnabled = async (enabled: boolean) => {
-    const bridge = quickAskShortcutBridge
-    if (!bridge || quickAskSystemBusyRef.current) return
-    const epoch = quickAskShortcutEpoch.current
-    quickAskSystemBusyRef.current = true
-    setQuickAskSystemShortcut(current => ({ ...current, busy: true, refusal: null }))
-    try {
-      const state = await bridge.setEnabled(enabled)
-      if (epoch !== quickAskShortcutEpoch.current) return
-      quickAskSystemEnabledRef.current = state.enabled
-      setQuickAskSystemShortcut({ supported: state.supported, enabled: state.enabled, busy: false, refusal: state.reason ?? null })
-    } catch {
-      if (epoch !== quickAskShortcutEpoch.current) return
-      quickAskSystemEnabledRef.current = false
-      setQuickAskSystemShortcut(current => ({ ...current, enabled: false, busy: false, refusal: 'rejected' }))
-    } finally {
-      if (epoch === quickAskShortcutEpoch.current) quickAskSystemBusyRef.current = false
-    }
-  }
-  const setQuickAskFloatEnabled = async (enabled: boolean) => {
-    const bridge = quickAskFloatBridge
-    if (!bridge || quickAskFloatBusyRef.current || !quickAskFloat.supported) return
-    const epoch = quickAskShortcutEpoch.current
-    quickAskFloatBusyRef.current = true
-    setQuickAskFloat(current => ({ ...current, busy: true, refusal: null }))
-    try {
-      const state = await bridge.setEnabled(enabled)
-      if (epoch !== quickAskShortcutEpoch.current) return
-      const active = state.supported && state.enabled
-      quickAskFloatEnabledRef.current = active
-      setQuickAskFloat({ supported: state.supported, enabled: active, busy: false, refusal: active === enabled ? null : 'rejected' })
-    } catch {
-      if (epoch !== quickAskShortcutEpoch.current) return
-      quickAskFloatEnabledRef.current = false
-      setQuickAskFloat(current => ({ ...current, enabled: false, busy: false, refusal: 'rejected' }))
-    } finally {
-      if (epoch === quickAskShortcutEpoch.current) quickAskFloatBusyRef.current = false
-    }
-  }
+    return () => { live = false; unsubscribe() }
+  }, [quickAskShortcutBridge, environment.client])
   const closeQuickAsk = () => {
     quickAskHandoff.invalidate()
     setQuickAskOpen(false)
@@ -1523,13 +1471,15 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
         }}>
         <Dialog.Title className="ln-sr-only">{t('设置')}</Dialog.Title>
         <Dialog.Close asChild><button type="button" className="ln-icon-button" data-testid="settings-close" aria-label={t('关闭设置')}><Icon name="close" size={17}/></button></Dialog.Close>
-        <Suspense fallback={surfaceLoading}>
-          <SettingsPage key={settingsPortKey(environment.client)} section={settingsSection} onLeaveGuard={registerSettingsLeave}
-            onSection={setSettingsSection} environment={environment} agents={runtimeAgents} theme={theme} onTheme={setTheme}
-            threadId={selectedThreadId ?? undefined} onLogout={onLogout} onRefreshWorkspace={() => { void data.refresh().catch(report) }}
-            modelAgent={settingsAgent} onRuntimeSaved={onRuntimeSaved} onManageAssistants={() => manageAssistant(activeAgent?.agentId)}
-            onStartWorkspace={root => { setSettingsSection(null); beginWorkIn(root) }} onChanged={onCapabilitiesChanged}/>
-        </Suspense>
+        <QuickAskEntriesContext.Provider value={quickAskEntries}>
+          <Suspense fallback={surfaceLoading}>
+            <SettingsPage key={settingsPortKey(environment.client)} section={settingsSection} onLeaveGuard={registerSettingsLeave}
+              onSection={setSettingsSection} environment={environment} agents={runtimeAgents} theme={theme} onTheme={setTheme}
+              threadId={selectedThreadId ?? undefined} onLogout={onLogout} onRefreshWorkspace={() => { void data.refresh().catch(report) }}
+              modelAgent={settingsAgent} onRuntimeSaved={onRuntimeSaved} onManageAssistants={() => manageAssistant(activeAgent?.agentId)}
+              onStartWorkspace={root => { setSettingsSection(null); beginWorkIn(root) }} onChanged={onCapabilitiesChanged}/>
+          </Suspense>
+        </QuickAskEntriesContext.Provider>
       </Dialog.Content>
     </Dialog.Root>}
     {(notice || data.error) && <div className="ln-notice" role="alert"><span>{notice || data.error}</span><IconButton icon="refresh" label="重试读取" onClick={() => { setNotice(null); void data.refresh().catch(report) }}/><IconButton icon="close" label="关闭提示" onClick={() => setNotice(null)}/></div>}
@@ -1563,13 +1513,10 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
         </div>
       </form>
     </SurfaceDialog>}
-    {threadAction && threadAction.kind !== 'rename' && <ConfirmDialog open theme={theme} busy={threadBusy}
-      title={threadAction.kind === 'delete' ? railLabel('删除对话？', 'Delete conversation?') : railLabel('隐藏对话？', 'Hide conversation?')}
-      description={threadError || (threadAction.kind === 'delete'
-        ? railLabel(`「${threadAction.title}」删除后无法恢复。`, `“${threadAction.title}” cannot be restored once deleted.`)
-        : railLabel(`「${threadAction.title}」会移到「已隐藏」，随时可以恢复。`, `You can restore “${threadAction.title}” from Hidden at any time.`))}
-      danger={threadAction.kind === 'delete'}
-      confirmLabel={threadAction.kind === 'delete' ? railLabel('删除对话', 'Delete conversation') : railLabel('隐藏对话', 'Hide conversation')}
+    {threadAction?.kind === 'delete' && <ConfirmDialog open theme={theme} busy={threadBusy} danger
+      title={railLabel('删除对话？', 'Delete conversation?')}
+      description={threadError || railLabel(`「${threadAction.title}」删除后无法恢复。`, `“${threadAction.title}” cannot be restored once deleted.`)}
+      confirmLabel={railLabel('删除对话', 'Delete conversation')}
       onCancel={closeThreadAction} onConfirm={() => void submitThreadAction()}/>}
     <RunStatusDialog open={runSurfaceOpen} port={environment.client} bundle={selectedRunBundle} thread={data.snapshot} agents={data.agents} theme={theme}
       onRefreshWork={data.refresh}
@@ -1577,19 +1524,10 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
       onArtifact={selection => { setRunSurfaceOpen(false); openArtifact(selection, 'run') }}/>
     <QuickAsk open={quickAskOpen} theme={theme} agents={data.agents} initialAgentId={activeAgent?.agentId ?? null} connection={environment.client}
       drafts={quickAskDrafts} onDraft={setQuickAskDraft} onClose={closeQuickAsk}
-      onSubmit={input => { void handoffQuickAsk(input) }} busy={quickAskBusy} error={quickAskError} returnFocus={quickAskOpener.current}
-      systemShortcut={quickAskShortcutBridge && quickAskSystemShortcut.supported ? {
-        enabled: quickAskSystemShortcut.enabled,
-        busy: quickAskSystemShortcut.busy,
-        refusal: quickAskSystemShortcut.refusal === 'unsupported' ? null : quickAskSystemShortcut.refusal,
-        onSetEnabled: enabled => { void setQuickAskSystemEnabled(enabled) }
-      } : undefined}
-      floatingEntry={quickAskShortcutBridge && quickAskFloatBridge && quickAskFloat.supported ? {
-        enabled: quickAskFloat.enabled,
-        busy: quickAskFloat.busy,
-        refusal: quickAskFloat.refusal,
-        onSetEnabled: enabled => { void setQuickAskFloatEnabled(enabled) }
-      } : undefined}/>
+      onSubmit={({ sendNow, ...input }) => handoffQuickAsk(input, { sendNow })}
+      busy={quickAskBusy} error={quickAskError} returnFocus={quickAskOpener.current}
+      systemShortcut={quickAskSystemShortcut.supported ? quickAskSystemShortcut : undefined}
+      floatingEntry={quickAskFloat.supported ? quickAskFloat : undefined}/>
     {!readerDocked && reader}
     <Dialog.Root open={modal !== null} onOpenChange={open => { if (!open) setModal(null) }}><Dialog.Portal><div className="ln-portal" data-theme={theme}><Dialog.Overlay className="ln-modal-backdrop ln-nested-backdrop"/><Dialog.Content className={`ln-dialog${modal === 'search' ? ' ln-search-dialog' : ''}`} aria-describedby={undefined}
       onOpenAutoFocus={event => { if (searchInput.current) { event.preventDefault(); searchInput.current.focus() } }}><header><Dialog.Title>{modal === 'search' ? t('搜索') : t('会话活动')}</Dialog.Title><Dialog.Close asChild><button type="button" className="ln-icon-button" aria-label={t('关闭')}><Icon name="close"/></button></Dialog.Close></header>

@@ -1086,7 +1086,11 @@ async fn boundary(State(state): State<WebState>, req: Request, next: Next) -> Re
     );
     headers.insert(
         header::HeaderName::from_static("permissions-policy"),
-        HeaderValue::from_static("camera=(), microphone=(), geolocation=()"),
+        HeaderValue::from_static(if preview_shell || preview_asset || public_share_frame {
+            "camera=(), microphone=(), geolocation=()"
+        } else {
+            "camera=(), microphone=(self), geolocation=()"
+        }),
     );
     response
 }

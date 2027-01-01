@@ -1,3 +1,5 @@
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
+import type { BusinessEnvironment } from '../business-environment'
 import { uiAttribute } from '../interface-language'
 import type { AgentProfile } from './types'
 
@@ -50,8 +52,7 @@ export function cycleQuickAskAgent(agents: readonly AgentProfile[], currentId: s
   return agents[next]?.agentId ?? ''
 }
 
-/** In-app shortcut only. The main process does not own a global hotkey or a
- * screen-pick bridge yet; this matcher must not steal existing keys or IME input. */
+/** In-app only. The opt-in global accelerator is owned by the desktop bridge. */
 export function quickAskShortcutMatches(
   event: Pick<KeyboardEvent, 'key' | 'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey' | 'isComposing' | 'keyCode' | 'repeat' | 'defaultPrevented'>,
   platform: string
@@ -60,6 +61,75 @@ export function quickAskShortcutMatches(
   if (event.altKey || !event.shiftKey || event.key.toLowerCase() !== 'k') return false
   const mac = /Mac|iPhone|iPad|iPod/i.test(platform)
   return mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey
+}
+
+type EntrySnapshot = { supported: boolean; enabled: boolean; reason?: 'conflict' | 'rejected' | 'unsupported' }
+type EntryBridge = { get(): Promise<EntrySnapshot>; setEnabled(enabled: boolean): Promise<EntrySnapshot> }
+type EntryState = {
+  supported: boolean | null
+  enabled: boolean
+  busy: boolean
+  refusal: 'conflict' | 'rejected' | null
+  readFailed: boolean
+}
+const unread: EntryState = { supported: null, enabled: false, busy: false, refusal: null, readFailed: false }
+
+/** A desktop read must never undo a later toggle, even after switching back to the same client. */
+function useQuickAskEntry(bridge: EntryBridge | undefined, owner?: object) {
+  const [state, setState] = useState(unread)
+  const ticket = useRef(0)
+  const enabled = useRef(false)
+  const writing = useRef(false)
+  const request = useCallback(async (next?: boolean) => {
+    if (!bridge || writing.current) return
+    const mine = ++ticket.current
+    if (next !== undefined) {
+      writing.current = true
+      setState(current => ({ ...current, busy: true, refusal: null }))
+    }
+    try {
+      const result = await (next === undefined ? bridge.get() : bridge.setEnabled(next))
+      if (mine !== ticket.current) return
+      enabled.current = result.supported && result.enabled
+      const declined = result.reason === 'rejected' || (next !== undefined && enabled.current !== next)
+      setState({ supported: result.supported, enabled: enabled.current, busy: false, readFailed: false,
+        refusal: result.reason === 'conflict' ? 'conflict' : declined ? 'rejected' : null })
+    } catch {
+      if (mine !== ticket.current) return
+      setState(current => next === undefined ? { ...current, readFailed: true }
+        : { ...current, busy: false, refusal: 'rejected' })
+    } finally {
+      if (mine === ticket.current) writing.current = false
+    }
+  }, [bridge])
+  useEffect(() => {
+    setState(unread)
+    if (!bridge) return
+    void request()
+    return () => {
+      ++ticket.current
+      // Only the shell owns registration. Leaving Preferences must not switch it off.
+      if (owner && (enabled.current || writing.current)) void bridge.setEnabled(false).catch(() => undefined)
+      enabled.current = false
+      writing.current = false
+    }
+  }, [bridge, owner, request])
+  const refresh = useCallback(() => { void request() }, [request])
+  return { ...(bridge ? state : unread), refresh, onSetEnabled: (value: boolean) => { void request(value) } }
+}
+
+type EntryControl = ReturnType<typeof useQuickAskEntry>
+export const QuickAskEntriesContext = createContext<{ shortcut: EntryControl; floating: EntryControl } | null>(null)
+
+/** The settings page and the wake listener must see the same confirmed opt-ins. */
+export function useQuickAskEntries(desktop: BusinessEnvironment['desktop'], owner?: object) {
+  const shared = useContext(QuickAskEntriesContext)
+  const shortcut = useQuickAskEntry(shared ? undefined : desktop?.quickAskShortcut, owner)
+  const floating = useQuickAskEntry(shared ? undefined : desktop?.quickAskFloat, owner)
+  const refreshShortcut = shared?.shortcut.refresh
+  const refreshFloat = shared?.floating.refresh
+  useEffect(() => { refreshShortcut?.(); refreshFloat?.() }, [refreshShortcut, refreshFloat])
+  return shared ?? { shortcut, floating }
 }
 
 export function quickAskHandoffError(input: QuickAskHandoffInput, agents: readonly AgentProfile[]): string | null {
@@ -87,6 +157,8 @@ export type QuickAskHandoffPort = {
 }
 
 export type QuickAskHandoffOptions = {
+  /** Enqueue synchronously only if the draft still matches. The new composer owns delivery and recovery. */
+  sendNow?(threadId: string, agentId: string): boolean
   /** Independent QuickAsk drafts are cleared only for QuickAsk's own submit. */
   clearQuickAskDraft?: boolean
   /** Account/scope identity; a recoverable thread is never reused across scopes. */
@@ -151,10 +223,6 @@ export function createQuickAskHandoff() {
         try {
           if (mine !== ticket || (current && !current())) return { status: 'stale' }
           await port.openConversation(threadId)
-          if (mine !== ticket) return { status: 'stale' }
-          if (options.clearQuickAskDraft !== false) port.clearDraft(agentId, text)
-          recoverable = null
-          return { status: 'done', threadId }
         } catch {
           // Already retained before opening; a dismissed surface must not show a late failure.
           if (mine !== ticket) return { status: 'stale' }
@@ -164,6 +232,13 @@ export function createQuickAskHandoff() {
             message: uiAttribute('会话已创建，但暂时无法打开。请刷新会话列表后重试。')
           }
         }
+        if (mine !== ticket || (options.sendNow && current && !current())) return { status: 'stale' }
+        recoverable = null
+        if (options.sendNow && !options.sendNow(threadId, agentId)) {
+          return { status: 'invalid', message: uiAttribute('新对话的草稿已更改，未发送。请检查后重试。') }
+        }
+        if (options.clearQuickAskDraft !== false) port.clearDraft(agentId, text)
+        return { status: 'done', threadId }
       } finally {
         busy = false
       }

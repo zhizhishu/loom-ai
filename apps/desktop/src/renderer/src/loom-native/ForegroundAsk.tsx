@@ -196,14 +196,14 @@ export function useForegroundAsk({
   }
 }
 
-export type ForegroundAskMode = 'ask' | 'supplement' | 'new-task'
+export type ForegroundAskMode = 'ask' | 'supplement'
 
 export type ForegroundAskProps = {
   controller: ForegroundAskController
   onClose?(): void
   /** Current composer text for the single explicit manual import; never mutated. */
   draft: string
-  /** True only when the composer holds plain text (no files, quote, group or mention). */
+  /** True only when the composer holds plain text (no files, quote or multi-assistant group); single-chat @/＠ is plain text. */
   plainText: boolean
   /** Existing steer callback is available only for an exact current execution target. */
   canSupplement?: boolean
@@ -222,7 +222,9 @@ export type ForegroundAskProps = {
 export function ForegroundAsk({ controller, onClose, draft, plainText, canSupplement = false, onSupplement, supplementKey = null, canStartNewTask = false, onStartNewTask, canBringAnswerToDraft, onBringAnswerToDraft }: ForegroundAskProps) {
   const t = useUiText()
   const composing = useRef(false)
-  const [choice, setChoice] = useState<{ mode: 'supplement' | 'new-task'; key: string } | null>(null)
+  const [supplementChoice, setSupplementChoice] = useState<string | null>(null)
+  // Synchronous lock: same-frame double clicks must not call onSupplement twice before React clears the route.
+  const confirmLock = useRef(false)
   const scopeRef = useRef(controller.scope)
   scopeRef.current = controller.scope
   const textRef = useRef(controller.text)
@@ -230,23 +232,27 @@ export function ForegroundAsk({ controller, onClose, draft, plainText, canSupple
   const supplementKeyNow = `${controller.scope}|${supplementKey ?? ''}`
   const supplementReady = Boolean(canSupplement && onSupplement && supplementKey && plainText && draft.trim())
   const newTaskReady = Boolean(canStartNewTask && onStartNewTask && plainText && draft.trim())
-  const selectedMode = choice?.mode
-  const routeStillValid = selectedMode === 'supplement'
-    ? supplementReady && choice?.key === supplementKeyNow
-    : selectedMode === 'new-task' ? newTaskReady && choice?.key === controller.scope : false
-  const activeMode: ForegroundAskMode = routeStillValid && selectedMode ? selectedMode : 'ask'
-  // Losing eligibility or changing client/thread/run/epoch retires the chosen route; it never silently resumes.
-  useEffect(() => { if (choice && !routeStillValid) setChoice(null) }, [choice, routeStillValid])
-  const selectRoute = (next: 'supplement' | 'new-task') => {
-    if (next === 'supplement') { if (supplementReady) setChoice({ mode: 'supplement', key: supplementKeyNow }) }
-    else if (newTaskReady) setChoice({ mode: 'new-task', key: controller.scope })
+  const activeMode: ForegroundAskMode = supplementReady && supplementChoice === supplementKeyNow ? 'supplement' : 'ask'
+  // Losing eligibility or changing client/thread/run/epoch requires a fresh selection.
+  useEffect(() => {
+    if (supplementChoice && activeMode === 'ask') setSupplementChoice(null)
+  }, [supplementChoice, activeMode])
+  const selectSupplement = () => {
+    if (!supplementReady || composing.current) return
+    confirmLock.current = false
+    setSupplementChoice(supplementKeyNow)
   }
-  // Selecting a route never sends or mutates either draft; only its explicit confirmation does.
   const confirmRoute = () => {
-    if (composing.current || !choice || !routeStillValid) return
-    if (selectedMode === 'supplement' && supplementReady) onSupplement?.()
-    else if (selectedMode === 'new-task' && newTaskReady) onStartNewTask?.()
-    setChoice(null)
+    if (composing.current || confirmLock.current || activeMode !== 'supplement') return
+    confirmLock.current = true
+    setSupplementChoice(null)
+    onSupplement?.()
+  }
+  // One click hands the untouched original draft to a new conversation; it never sends.
+  const startNewTask = () => {
+    if (composing.current || !newTaskReady) return
+    setSupplementChoice(null)
+    onStartNewTask?.()
   }
 
   const setText = (value: string) => {
@@ -313,20 +319,20 @@ export function ForegroundAsk({ controller, onClose, draft, plainText, canSupple
     <div className="ln-form-actions" role="group" aria-label={t('当前输入的去向')}>
       {onClose && <button type="button" className="ln-action" data-testid="foreground-close" onClick={onClose}>{t('返回对话')}</button>}
       <button type="button" className="ln-action" data-testid="foreground-mode-ask"
-        aria-pressed={activeMode === 'ask'} onClick={() => setChoice(null)}>{t('前台快问')}</button>
+        aria-pressed={activeMode === 'ask'} onClick={() => setSupplementChoice(null)}>{t('前台快问')}</button>
       <button type="button" className="ln-action" data-testid="foreground-mode-supplement"
         aria-pressed={activeMode === 'supplement'} disabled={!supplementReady}
         title={supplementReady ? undefined : t('仅可用于已匹配的当前执行')}
-        onClick={() => selectRoute('supplement')}>{t('补充当前')}</button>
+        onClick={selectSupplement}>{t('补充当前')}</button>
       <button type="button" className="ln-action" data-testid="foreground-mode-new-task"
-        aria-pressed={activeMode === 'new-task'} disabled={!newTaskReady}
+        disabled={!newTaskReady}
         title={newTaskReady ? undefined : t('仅可用于无附件的纯文本')}
-        onClick={() => selectRoute('new-task')}>{t('另起任务')}</button>
+        onClick={startNewTask}>{t('用原稿新建对话')}</button>
     </div>
-    {activeMode !== 'ask' && <div data-testid="foreground-route-confirm">
+    {activeMode === 'supplement' && <div data-testid="foreground-route-confirm">
       <small className="ln-composer-hint">{preview}</small>
       <button type="button" className="ln-action is-primary" data-testid="foreground-route-confirm-button"
-        onClick={confirmRoute}>{activeMode === 'supplement' ? t('发送补充到当前执行') : t('另起新任务')}</button>
+        onClick={confirmRoute}>{t('发送补充到当前执行')}</button>
     </div>}
     {activeMode === 'ask' && <form className="ln-composer-footer" onSubmit={event => event.preventDefault()}>
       <input autoFocus={!!onClose} type="text" data-testid="foreground-ask-input" aria-label={t('前台快问问题')}
@@ -350,7 +356,7 @@ export function ForegroundAsk({ controller, onClose, draft, plainText, canSupple
       <span>{t('正在快问…')}</span>
       {controller.cancelWait && <button type="button" className="ln-action" data-testid="foreground-ask-ignore"
         title={t('只在本页忽略这次等待，不会停止后台任务或取消已发出的请求。')}
-        onClick={controller.cancelWait}>{t('仅本地忽略等待')}</button>}
+        onClick={controller.cancelWait}>{t('不再等待')}</button>}
     </div>}
     {activeMode === 'ask' && reply !== undefined && <>
       <p className="ln-run-meta" data-testid="foreground-ask-answer" role="status" aria-live="polite">{reply}</p>

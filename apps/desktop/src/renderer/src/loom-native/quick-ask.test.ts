@@ -164,6 +164,45 @@ describe('quick ask handoff', () => {
     expect(controller.busy).toBe(false)
   })
 
+  it('only enqueues an explicit send after opening, once even if the two actions overlap', async () => {
+    const opening = deferred<void>()
+    const port: QuickAskHandoffPort = {
+      createThread: vi.fn(async () => 'new-b'), fillDraft: vi.fn(), clearDraft: vi.fn(),
+      openConversation: vi.fn(() => opening.promise)
+    }
+    const controller = createQuickAskHandoff()
+    const input = { agentId: 'b', text: '  question  ' }
+    const sendNow = vi.fn(() => true)
+    const first = controller.handoff(input, agents, port, { sendNow })
+    await Promise.resolve()
+    expect(port.fillDraft).toHaveBeenCalledExactlyOnceWith('new-b', input.text)
+    expect(port.openConversation).toHaveBeenCalledExactlyOnceWith('new-b')
+    expect(sendNow).not.toHaveBeenCalled()
+    await expect(controller.handoff(input, agents, port, { sendNow })).resolves.toEqual({ status: 'busy' })
+    await expect(controller.handoff(input, agents, port)).resolves.toEqual({ status: 'busy' })
+    opening.resolve()
+    await expect(first).resolves.toEqual({ status: 'done', threadId: 'new-b' })
+    expect(port.createThread).toHaveBeenCalledExactlyOnceWith('b')
+    expect(sendNow).toHaveBeenCalledExactlyOnceWith('new-b', 'b')
+    expect(port.clearDraft).toHaveBeenCalledExactlyOnceWith('b', input.text)
+  })
+
+  it('never sends after a failed open or sends over a changed draft on retry', async () => {
+    const port: QuickAskHandoffPort = {
+      createThread: vi.fn(async () => 'new-b'), fillDraft: vi.fn(), clearDraft: vi.fn(),
+      openConversation: vi.fn(async () => {}).mockRejectedValueOnce(new Error('cannot open'))
+    }
+    const controller = createQuickAskHandoff()
+    const input = { agentId: 'b', text: 'keep this' }
+    const sendNow = vi.fn(() => false)
+    expect((await controller.handoff(input, agents, port, { sendNow })).status).toBe('open-failed')
+    expect(sendNow).not.toHaveBeenCalled()
+    expect((await controller.handoff(input, agents, port, { sendNow })).status).toBe('invalid')
+    expect(port.createThread).toHaveBeenCalledTimes(1)
+    expect(sendNow).toHaveBeenCalledExactlyOnceWith('new-b', 'b')
+    expect(port.clearDraft).not.toHaveBeenCalled()
+  })
+
   it('ignores a late creation receipt after closing without filling, opening or clearing a newer draft', async () => {
     const gate = deferred<string>()
     const port: QuickAskHandoffPort = {
@@ -238,15 +277,17 @@ describe('quick ask handoff', () => {
       openConversation: vi.fn(() => pendingOpen.promise)
     }
     const controller = createQuickAskHandoff()
+    const sendNow = vi.fn(() => true)
     const pending = controller.handoff(
       { agentId: 'a', text: 'keep', files: [new File(['x'], 'x.png', { type: 'image/png' })] },
-      agents, port, { scopeKey: 'scope' }
+      agents, port, { scopeKey: 'scope', sendNow }
     )
     await new Promise(resolve => setTimeout(resolve, 0))
     controller.invalidate()
     pendingOpen.resolve()
     await expect(pending).resolves.toEqual({ status: 'stale' })
     expect(port.fillDraft).toHaveBeenCalledExactlyOnceWith('thread-open', 'keep', expect.any(Array))
+    expect(sendNow).not.toHaveBeenCalled()
     expect(port.clearDraft).not.toHaveBeenCalled()
   })
 

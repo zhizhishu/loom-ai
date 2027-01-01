@@ -495,7 +495,7 @@ describe('ForegroundAsk', () => {
     }
   })
 
-  it('hides the bring action while supplement or new-task route is active and keeps the answer on returning to quick ask', async () => {
+  it('hides the bring action while the supplement route is active and keeps the answer on returning to quick ask', async () => {
     const { client, request, pending } = fakeClient()
     const onBringAnswerToDraft = vi.fn()
     const onSupplement = vi.fn(), onStartNewTask = vi.fn()
@@ -509,16 +509,19 @@ describe('ForegroundAsk', () => {
       expect(bringButton(screen.host)).not.toBeNull()
 
       await click(screen.host.querySelector<HTMLButtonElement>('[data-testid="foreground-mode-new-task"]') as HTMLButtonElement)
-      expect(screen.host.querySelector('[data-testid="foreground-route-confirm"]')).not.toBeNull()
-      expect(bringButton(screen.host)).toBeNull()
+      expect(onStartNewTask).toHaveBeenCalledTimes(1)
+      expect(screen.host.querySelector('[data-testid="foreground-route-confirm"]')).toBeNull()
+      expect(answerOf(screen.host)?.textContent).toBe('快问回答')
+      expect(bringButton(screen.host)).not.toBeNull()
       await click(screen.host.querySelector<HTMLButtonElement>('[data-testid="foreground-mode-supplement"]') as HTMLButtonElement)
+      expect(screen.host.querySelector('[data-testid="foreground-route-confirm"]')).not.toBeNull()
       expect(bringButton(screen.host)).toBeNull()
       await click(screen.host.querySelector<HTMLButtonElement>('[data-testid="foreground-mode-ask"]') as HTMLButtonElement)
       expect(answerOf(screen.host)?.textContent).toBe('快问回答')
       expect(bringButton(screen.host)).not.toBeNull()
       expect(onBringAnswerToDraft).not.toHaveBeenCalled()
       expect(onSupplement).not.toHaveBeenCalled()
-      expect(onStartNewTask).not.toHaveBeenCalled()
+      expect(onStartNewTask).toHaveBeenCalledTimes(1)
       expect(request).toHaveBeenCalledTimes(1)
       expect(askInput(screen.host).value).toBe('快问问题')
     } finally {
@@ -713,7 +716,7 @@ describe('ForegroundAsk', () => {
     }
   })
 
-  it('changes route only by explicit selection and requires a second explicit confirm to call callbacks', async () => {
+  it('starts a new task with one click and keeps supplement behind an explicit re-entry-locked confirmation', async () => {
     const { client, request, pending } = fakeClient()
     const onSupplement = vi.fn(), onStartNewTask = vi.fn()
     const screen = await render(<Harness client={client} threadId="th-1" draft="补充：只看桌面" plainText
@@ -725,53 +728,64 @@ describe('ForegroundAsk', () => {
       expect(mode('foreground-mode-ask').getAttribute('aria-pressed')).toBe('true')
       expect(mode('foreground-mode-supplement').disabled).toBe(false)
       expect(mode('foreground-mode-new-task').disabled).toBe(false)
+      expect(mode('foreground-mode-new-task').textContent).toBe('用原稿新建对话')
+      expect(mode('foreground-mode-new-task').hasAttribute('aria-pressed')).toBe(false)
       expect(confirm()).toBeNull()
       await typeInto(askInput(screen.host), '自己的快问输入')
 
       await click(mode('foreground-mode-new-task'))
-      expect(mode('foreground-mode-new-task').getAttribute('aria-pressed')).toBe('true')
-      expect(confirm()?.disabled).toBe(false)
-      expect(onStartNewTask).not.toHaveBeenCalled()
-      expect(onSupplement).not.toHaveBeenCalled()
-      expect(request).not.toHaveBeenCalled()
-      expect(screen.host.textContent).toContain('补充：只看桌面')
-      expect(screen.host.querySelector('[data-testid="foreground-ask-input"]')).toBeNull()
-      await click(confirm() as HTMLButtonElement)
       expect(onStartNewTask).toHaveBeenCalledTimes(1)
+      expect(onStartNewTask.mock.calls[0]).toEqual([])
       expect(onSupplement).not.toHaveBeenCalled()
       expect(request).not.toHaveBeenCalled()
+      expect(screen.host.querySelector('[data-testid="foreground-route-confirm"]')).toBeNull()
+      expect(screen.host.querySelector('[data-testid="foreground-ask-input"]')).not.toBeNull()
+      expect(askInput(screen.host).value).toBe('自己的快问输入')
 
       await click(mode('foreground-mode-supplement'))
       expect(mode('foreground-mode-supplement').getAttribute('aria-pressed')).toBe('true')
       expect(onSupplement).not.toHaveBeenCalled()
-      await click(confirm() as HTMLButtonElement)
+      expect(screen.host.querySelector('[data-testid="foreground-route-confirm"]')).not.toBeNull()
+      expect(screen.host.textContent).toContain('补充：只看桌面')
+      const confirmButton = confirm() as HTMLButtonElement
+      expect(confirmButton.disabled).toBe(false)
+      await act(async () => { confirmButton.click(); confirmButton.click() })
       expect(onSupplement).toHaveBeenCalledTimes(1)
       expect(onStartNewTask).toHaveBeenCalledTimes(1)
       expect(request).not.toHaveBeenCalled()
       expect(pending).toHaveLength(0)
+      expect(screen.host.querySelector('[data-testid="foreground-route-confirm"]')).toBeNull()
 
       await click(mode('foreground-mode-ask'))
       expect(mode('foreground-mode-ask').getAttribute('aria-pressed')).toBe('true')
       expect(screen.host.querySelector('[data-testid="foreground-ask-input"]')).not.toBeNull()
       expect(askInput(screen.host).value).toBe('自己的快问输入')
+      // A fresh selection and confirmation are still possible after the double click.
+      await click(mode('foreground-mode-supplement'))
       expect(onSupplement).toHaveBeenCalledTimes(1)
+      await click(confirm()!)
+      expect(onSupplement).toHaveBeenCalledTimes(2)
     } finally {
       await screen.unmount()
     }
   })
 
-  it('disables supplement and new-task without an exact target, plain draft or callback and keeps quick ask usable', async () => {
+  it('disables both draft actions for non-plain input and keeps quick ask usable', async () => {
     const { client, request } = fakeClient()
-    const screen = await render(<Harness client={client} threadId="th-1" draft="@Nova 补充：看桌面" plainText={false}
-      canSupplement={true} onSupplement={() => {}} supplementKey="run-1:7"
-      canStartNewTask={true} onStartNewTask={() => {}}/>)
+    const onSupplement = vi.fn(), onStartNewTask = vi.fn()
+    const screen = await render(<Harness client={client} threadId="th-1" draft="带附件的草稿" plainText={false}
+      canSupplement={true} onSupplement={onSupplement} supplementKey="run-1:7"
+      canStartNewTask={true} onStartNewTask={onStartNewTask}/>)
     try {
       const supplement = screen.host.querySelector<HTMLButtonElement>('[data-testid="foreground-mode-supplement"]') as HTMLButtonElement
       const newTask = screen.host.querySelector<HTMLButtonElement>('[data-testid="foreground-mode-new-task"]') as HTMLButtonElement
       expect(supplement.disabled).toBe(true)
       expect(newTask.disabled).toBe(true)
       await click(supplement)
+      await click(newTask)
       expect(screen.host.querySelector('[data-testid="foreground-route-confirm"]')).toBeNull()
+      expect(onSupplement).not.toHaveBeenCalled()
+      expect(onStartNewTask).not.toHaveBeenCalled()
       await typeInto(askInput(screen.host), '后台还好吗？')
       await press(askInput(screen.host), 'Enter')
       expect(request).toHaveBeenCalledTimes(1)
@@ -781,7 +795,7 @@ describe('ForegroundAsk', () => {
     }
   })
 
-  it('disables only supplement when supplementKey is absent on a plain draft and keeps new-task and quick ask usable', async () => {
+  it('disables only supplement when supplementKey is absent on a plain draft and keeps one-click new-task and quick ask usable', async () => {
     const { client, request } = fakeClient()
     const onSupplement = vi.fn(), onStartNewTask = vi.fn()
     const screen = await render(<Harness client={client} threadId="th-1" draft="补充：只看桌面" plainText={true}
@@ -792,10 +806,12 @@ describe('ForegroundAsk', () => {
       expect(mode('foreground-mode-new-task').disabled).toBe(false)
       await click(mode('foreground-mode-supplement'))
       expect(onSupplement).not.toHaveBeenCalled()
+      expect(screen.host.querySelector('[data-testid="foreground-route-confirm"]')).toBeNull()
       await click(mode('foreground-mode-new-task'))
-      await click(screen.host.querySelector<HTMLButtonElement>('[data-testid="foreground-route-confirm-button"]') as HTMLButtonElement)
       expect(onStartNewTask).toHaveBeenCalledTimes(1)
+      expect(onStartNewTask.mock.calls[0]).toEqual([])
       expect(onSupplement).not.toHaveBeenCalled()
+      expect(screen.host.querySelector('[data-testid="foreground-route-confirm"]')).toBeNull()
       await click(mode('foreground-mode-ask'))
       await typeInto(askInput(screen.host), '仍可快问')
       await press(askInput(screen.host), 'Enter')
@@ -804,7 +820,7 @@ describe('ForegroundAsk', () => {
     } finally { await screen.unmount() }
   })
 
-  it('retires active route on client or epoch change without losing foreground input and requires reselection', async () => {
+  it('retires an active supplement route on client or epoch change and requires reselection', async () => {
     const first = fakeClient(), second = fakeClient()
     const onSupplement = vi.fn(), onStartNewTask = vi.fn()
     const props = (client: ThreadClient, scopeKey: string, supplementKey: string) => ({ client, threadId: 'th-1',
@@ -812,21 +828,26 @@ describe('ForegroundAsk', () => {
       canStartNewTask: true, onStartNewTask })
     const screen = await render(<Harness {...props(first.client, 'run-1:7', 'th-1:run-1:7')}/>)
     try {
-      await typeInto(askInput(screen.host), '自己的快问输入')
       const mode = (id: string) => screen.host.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`) as HTMLButtonElement
+      const confirm = () => screen.host.querySelector<HTMLButtonElement>('[data-testid="foreground-route-confirm-button"]')
       await click(mode('foreground-mode-supplement'))
       expect(mode('foreground-mode-supplement').getAttribute('aria-pressed')).toBe('true')
+      expect(confirm()).not.toBeNull()
       await screen.rerender(<Harness {...props(first.client, 'run-1:8', 'th-1:run-1:8')}/>)
       expect(onSupplement).not.toHaveBeenCalled()
       expect(screen.host.querySelector('[data-testid="foreground-route-confirm"]')).toBeNull()
       expect(mode('foreground-mode-ask').getAttribute('aria-pressed')).toBe('true')
       await click(mode('foreground-mode-supplement'))
       expect(onSupplement).not.toHaveBeenCalled()
-      await click(mode('foreground-mode-new-task'))
-      expect(onStartNewTask).not.toHaveBeenCalled()
+      expect(confirm()).not.toBeNull()
       await screen.rerender(<Harness {...props(second.client, 'run-1:8', 'th-1:run-1:8')}/>)
       expect(screen.host.querySelector('[data-testid="foreground-route-confirm"]')).toBeNull()
+      expect(onSupplement).not.toHaveBeenCalled()
       expect(onStartNewTask).not.toHaveBeenCalled()
+      await click(mode('foreground-mode-new-task'))
+      expect(onStartNewTask).toHaveBeenCalledTimes(1)
+      expect(onStartNewTask.mock.calls[0]).toEqual([])
+      expect(onSupplement).not.toHaveBeenCalled()
     } finally { await screen.unmount() }
   })
 
@@ -983,7 +1004,8 @@ describe('ForegroundAsk', () => {
       await click(submitButton(screen.host))
       expect(pending).toHaveLength(1)
       const ignore = screen.host.querySelector<HTMLButtonElement>('[data-testid="foreground-ask-ignore"]') as HTMLButtonElement
-      expect(ignore.textContent).toBe('仅本地忽略等待')
+      expect(ignore.textContent).toBe('不再等待')
+      expect(ignore.title).toBe('只在本页忽略这次等待，不会停止后台任务或取消已发出的请求。')
       await click(ignore)
       expect(screen.host.querySelector('[data-testid="foreground-ask-ignore"]')).toBeNull()
       expect(screen.host.textContent).not.toContain('正在快问…')
