@@ -24,6 +24,8 @@ const mcp = {
 }
 const request = vi.fn()
 const onChanged = vi.fn()
+const onOpenMcpTab = vi.fn()
+const onManageAssistants = vi.fn()
 let root: Root
 let host: HTMLElement
 const byId = (id: string) => host.querySelector<HTMLButtonElement>('[data-testid="' + id + '"]')!
@@ -38,9 +40,12 @@ beforeEach(async () => {
   document.body.append(host)
   root = createRoot(host)
   onChanged.mockClear()
+  onOpenMcpTab.mockClear()
+  onManageAssistants.mockClear()
   request.mockReset().mockResolvedValueOnce({ source: 'curated', items: [skill, mcp] })
   const client = { request } as unknown as ThreadClient
-  await act(async () => root.render(<PluginMarketplace client={client} theme="day" onChanged={onChanged}/>))
+  await act(async () => root.render(<PluginMarketplace client={client} theme="day" onChanged={onChanged}
+    onOpenMcpTab={onOpenMcpTab} onManageAssistants={onManageAssistants}/>))
 })
 afterEach(() => {
   act(() => root.unmount())
@@ -50,6 +55,10 @@ afterEach(() => {
 
 it('discloses permissions before installing and only marks a confirmed Skill as installed', async () => {
   expect(host.querySelectorAll('[data-testid="marketplace-risk"]')).toHaveLength(1)
+  expect(host.querySelector('.ln-market-notes')).toBeNull()
+  expect(host.textContent).not.toContain('Skill 是给助手看的说明')
+  expect(byId('marketplace-install').classList.contains('is-primary')).toBe(true)
+  expect(host.querySelector('.ln-market-result')).toBeNull()
   await open('skill')
   expect(byId('marketplace-disclosure').textContent).toContain('只保存 Markdown 文件。')
   expect(request).toHaveBeenCalledTimes(1)
@@ -57,7 +66,24 @@ it('discloses permissions before installing and only marks a confirmed Skill as 
   await act(async () => byId('marketplace-confirm').click())
   expect(request).toHaveBeenLastCalledWith('marketplace.skill.install', { itemId: skill.id })
   expect(host.querySelector('[data-kind="skill"]')?.getAttribute('data-installed')).toBe('true')
+  expect(host.querySelector('.ln-market-result')?.textContent).toContain('已安装，去分配给助手')
+  expect(byId('marketplace-install').disabled).toBe(true)
   expect(onChanged).toHaveBeenCalledOnce()
+  expect(onManageAssistants).not.toHaveBeenCalled()
+  await act(async () => { host.querySelector<HTMLButtonElement>('.ln-market-result button')!.click() })
+  expect(onManageAssistants).toHaveBeenCalledOnce()
+})
+
+it('leaves a newly installed MCP disabled and opens tools only on request', async () => {
+  request.mockResolvedValueOnce({ servers: [], configDigest: 'first', permissionIssue: false })
+  await open('mcp')
+  request.mockResolvedValueOnce({ status: 'ok', configDigest: 'second', config: { servers: [], configDigest: 'second', permissionIssue: false } })
+  await act(async () => byId('marketplace-confirm').click())
+  expect(host.querySelector('.ln-market-result')?.textContent).toContain('已安装，尚未启用')
+  expect(onOpenMcpTab).not.toHaveBeenCalled()
+  await act(async () => { host.querySelector<HTMLButtonElement>('.ln-market-result button')!.click() })
+  expect(onOpenMcpTab).toHaveBeenCalledOnce()
+  expect(request.mock.calls.map(([method]) => method)).toEqual(['marketplace.catalog.list', 'mcp.config.get', 'marketplace.mcp.install'])
 })
 
 it('shows the command and location, and does not report a config conflict as an installation', async () => {
@@ -172,6 +198,6 @@ it('latches repeated confirm clicks and ignores a late receipt from a replaced c
   })
   expect(onChanged).not.toHaveBeenCalled()
   expect(host.querySelector('[data-kind="mcp"]')?.getAttribute('data-installed')).toBe('false')
-  expect(host.textContent).not.toContain('MCP 已安装，当前停用，尚未分配给助手。')
+  expect(host.textContent).not.toContain('已安装，尚未启用')
   expect(host.textContent).not.toContain('synthetic-header-secret')
 })

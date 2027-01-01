@@ -8,50 +8,81 @@
   flex:1;
   min-width:0;
   min-height:0;
-  background:var(--ln-bg);
+  --ln-bg:#fff;
+  --ln-side:#f7f7f8;
+  background:var(--ln-bg,#fff);
 }
-
+[data-theme=night] .ln-settings{--ln-bg:#232327;--ln-side:#161618}
+.ln-settings-pane{
+  display:flex;
+  flex:1;
+  min-width:0;
+  min-height:0;
+  flex-direction:column;
+  overflow:hidden;
+}
+.ln-settings-header,.ln-settings-current{
+  flex:none;
+  display:flex;
+  align-items:center;
+  min-height:64px;
+  padding:0 60px 0 28px;
+  border-bottom:1px solid var(--ln-soft-line,rgba(0,0,0,.08));
+}
 .ln-settings-body{
   flex:1;
   min-width:0;
+  min-height:0;
   overflow:auto;
   overscroll-behavior:contain;
+  scroll-padding-block:16px;
+  padding:20px 28px 36px;
+}
+.ln-settings :is(.ln-settings-body,.ln-settings-list,.ln-settings-panel){
+  --settings-thumb:transparent;
   scrollbar-width:thin;
-  scroll-padding-top:64px;
-  padding:0 28px 36px;
+  scrollbar-color:var(--settings-thumb,transparent) transparent;
+}
+.ln-settings [data-scrolling=true]{--settings-thumb:color-mix(in srgb,var(--ln-text,#141414) 25%,transparent)}
+@supports selector(::-webkit-scrollbar){
+  .ln-settings :is(.ln-settings-body,.ln-settings-list,.ln-settings-panel){scrollbar-width:auto;scrollbar-color:auto}
+  .ln-settings :is(.ln-settings-body,.ln-settings-list,.ln-settings-panel)::-webkit-scrollbar{width:5px;height:5px}
+  .ln-settings :is(.ln-settings-body,.ln-settings-list,.ln-settings-panel)::-webkit-scrollbar-thumb{
+    border:0;border-radius:999px;box-shadow:none;background:var(--settings-thumb,transparent);
+  }
+  .ln-settings :is(.ln-settings-body,.ln-settings-list,.ln-settings-panel)::-webkit-scrollbar-thumb:hover{background:var(--ln-muted,#747474)}
 }
 .ln-settings-content{display:flex;flex-direction:column;gap:20px;overflow-wrap:anywhere}
-.ln-settings-body .is-search-highlight{
-  outline:2px solid var(--ln-focus);
+.ln-settings-body .is-search-highlight,.ln-settings .ln-settings-body .is-search-highlight:focus{
+  outline:2px solid var(--ln-focus,#505050);
   outline-offset:-2px;
-  animation:ln-settings-hit 1.6s ease-out;
 }
+.ln-settings-body .is-search-highlight{animation:ln-settings-hit 1.6s ease-out}
 @keyframes ln-settings-hit{from{background-color:var(--ln-selected)}}
 @media (prefers-reduced-motion: reduce){.ln-settings-body .is-search-highlight{animation:none}}
 :root[data-motion-preference=reduce] .ln-settings-body .is-search-highlight{animation:none}
 .ln-app .ln-settings-title{
-  position:sticky;
-  top:0;
-  z-index:1;
-  margin-inline:-28px;
-  padding:20px 60px 20px 28px;
+  min-width:0;
+  margin:0;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap;
   font-size:17px;
   font-weight:600;
   line-height:24px;
-  background:var(--ln-bg);
-  box-shadow:0 1px var(--ln-soft-line);
 }
 .ln-settings-list{
   flex:0 0 232px;
   min-width:0;
   padding:20px 12px;
-  border-right:1px solid var(--ln-soft-line);
+  border-right:1px solid var(--ln-soft-line,rgba(0,0,0,.08));
   overflow:auto;
-  background:var(--ln-side);
+  overscroll-behavior:contain;
+  background:var(--ln-side,#f7f7f8);
 }
 
 /* 手机收起栏（当前分区 + 展开/收起按钮）：桌面不显示。 */
-.ln-settings-current{display:none}
+.ln-settings-toggle,.ln-settings-current{display:none}
 
 /* 分区面板：桌面恒显示；`[hidden]` 要能压过这里的 display（手机收起时 TSX 挂 hidden）。 */
 .ln-settings-panel{
@@ -60,19 +91,19 @@
   min-width:0;
   min-height:100%;
 }
-.ln-settings-panel>.ln-settings-item{margin-top:auto;border-top:1px solid var(--ln-soft-line);font-weight:600}
+.ln-settings-panel>.ln-settings-item{margin-top:auto;border-top:1px solid var(--ln-soft-line,rgba(0,0,0,.08));font-weight:600}
 .ln-settings-panel[hidden]{display:none}
 
-/* 搜索框：安静填色（--ln-soft-fill），与 .ln-cap-search / .ln-choice 同一族。 */
+/* 输入框和右栏使用相同纸面。 */
 .ln-settings-search{
   display:flex;
   align-items:center;
   gap:8px;
   margin:0 0 4px;
   padding:7px 10px;
-  border:1px solid var(--ln-soft-line);
+  border:1px solid var(--ln-soft-line,rgba(0,0,0,.08));
   border-radius:10px;
-  background:var(--ln-bg);
+  background:var(--ln-bg,#fff);
   color:var(--ln-muted);
 }
 .ln-settings-search svg,.ln-settings-item>svg{flex:0 0 auto}
@@ -196,12 +227,11 @@
 /* One title, one navigation tree. The phone sheet scrolls independently of the page. */
 @media(max-width:760px){
   .ln-settings{flex-direction:column}
-  .ln-settings-list{flex:0 0 auto;width:auto;padding:0;border:0;overflow:visible;background:var(--ln-bg);box-shadow:0 1px var(--ln-soft-line)}
-  .ln-settings-current{display:flex;align-items:center;min-height:44px;padding:0 44px 0 14px}
-  .ln-settings-current-item{display:flex;align-items:center;gap:8px;min-width:0;flex:1}
-  .ln-settings-current .ln-settings-title{position:static;font-size:16px;margin:0;padding:0;box-shadow:none}
-  .ln-settings-toggle{display:grid;place-items:center;min-width:44px;min-height:44px}
-  .ln-settings-panel{position:absolute;inset:auto 0 0;z-index:4;min-height:0;max-height:82%;overflow:auto;overscroll-behavior:contain;padding:16px 14px calc(16px + env(safe-area-inset-bottom));background:var(--ln-side);border-radius:20px 20px 0 0}
+  .ln-settings-list{flex:0 0 auto;width:auto;padding:0;border:0;overflow:visible}
+  .ln-settings-header,.ln-settings-current{display:flex;align-items:center;min-height:44px;padding:0 44px 0 14px}
+  .ln-settings-current .ln-settings-title{position:static}
+  .ln-settings-toggle{flex:none;display:grid;place-items:center;min-width:44px;min-height:44px;border-radius:50%}
+  .ln-settings-panel{position:absolute;inset:auto 0 0;z-index:4;min-height:0;max-height:82%;overflow:auto;overscroll-behavior:contain;padding:16px 14px calc(16px + env(safe-area-inset-bottom));background:var(--ln-side,#f7f7f8);border-radius:20px 20px 0 0}
   .ln-settings-panel[data-open="false"]{display:none}
   .ln-settings-list .ln-settings-scrim{position:absolute;inset:0;z-index:3;background:#0005;border-radius:0}
   .ln-settings-search{min-height:44px;padding-block:0}
@@ -220,13 +250,13 @@
  * （styles.css 等）也认识这些类名。这里的规则只把它们在 .ln-settings 里
  * 收敛到 --ln-* 的安静布局；不改它们的交互，也不作用于设置页之外。 */
 
-/* 共用按钮（旧类名）：静按钮/主按钮对齐 .ln-action 的几何（9px 圆角、34px 高）。 */
+/* 旧类名沿用设置按钮的外观。 */
 .ln-settings :is(.primary-button,.quiet-button){
   min-height:34px;
   padding:7px 12px;
-  border:1px solid var(--ln-soft-line);
-  border-radius:9px;
-  background:var(--ln-bg);
+  border:1px solid var(--ln-soft-line,rgba(0,0,0,.08));
+  border-radius:999px;
+  background:var(--ln-bg,#fff);
   color:var(--ln-text);
   font-size:12px;
   font-weight:500;
@@ -236,13 +266,10 @@
 .ln-settings :is(.primary-button,.quiet-button):hover:not(:disabled){
   background:var(--ln-hover);
 }
-.ln-settings .primary-button{
-  border-color:var(--ln-blue);
-  background:var(--ln-blue);
-  color:#fff;
-}
-.ln-settings .primary-button:hover:not(:disabled){
-  background:var(--ln-blue);
+.ln-settings .primary-button,.ln-settings .primary-button:hover:not(:disabled){
+  border-color:transparent;
+  background:var(--ln-primary,#141414);
+  color:var(--ln-primary-text,#ffffff);
 }
 .ln-settings :is(.primary-button,.quiet-button):disabled{
   opacity:.55;
@@ -332,7 +359,7 @@
 .ln-settings .about-updates-body{
   display:grid;
   min-width:0;
-  gap:24px;
+  gap:20px;
 }
 .ln-settings .about-updates-topline{
   display:flex;
@@ -370,9 +397,8 @@
   align-items:flex-start;
   gap:9px;
   margin-top:14px;
-  padding:10px 12px;
-  border-radius:10px;
-  background:var(--ln-card);
+  padding:12px 0 0;
+  border-top:1px solid var(--ln-soft-line,rgba(0,0,0,.08));
   font-size:12px;
   line-height:1.55;
   color:var(--ln-muted);
@@ -483,6 +509,9 @@
   display:grid;
   gap:18px;
   padding:15px;
+  border:1px solid var(--ln-soft-line,rgba(0,0,0,.08));
+  border-radius:16px;
+  background:var(--ln-bg,#fff);
 }
 .ln-settings .member-detail-header{
   display:flex;
@@ -514,9 +543,9 @@
 .ln-settings .profile-name-control input{
   width:100%;
   padding:8px 10px;
-  border:1px solid transparent;
-  border-radius:9px;
-  background:var(--ln-soft-fill);
+  border:1px solid var(--ln-soft-line,rgba(0,0,0,.08));
+  border-radius:11px;
+  background:var(--ln-bg,#fff);
   font-size:13px;
   color:var(--ln-text);
 }
@@ -533,9 +562,9 @@
 .ln-settings .member-editor-save{
   min-height:34px;
   padding:7px 14px;
-  border-radius:9px;
-  background:var(--ln-blue);
-  color:#fff;
+  border-radius:999px;
+  background:var(--ln-primary,#141414);
+  color:var(--ln-primary-text,#ffffff);
 }
 
 

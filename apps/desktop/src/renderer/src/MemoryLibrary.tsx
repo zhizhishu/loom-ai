@@ -310,7 +310,7 @@ function MemoryFeedSession({ agents, topNotices, refreshSignal = 0, focusMemoryI
   return <section ref={root} className={`memory-library memory-workspace ln-memory-library ln-mem-feed-page${visible ? '' : ' startup-feedback-suppressed'}`}
     aria-label={uiAttribute('记忆')} aria-busy={loading} aria-hidden={visible ? undefined : true}
     data-startup-route="memory" data-startup-status={loading ? 'loading' : !snapshot ? 'waiting' : 'ready'}>
-    <header className="ln-mem-header"><p><UiText zh="每个助手各自记住你的习惯与约定，互不串台。" /></p>
+    <header className="ln-mem-header"><p><UiText zh="每位助手的记忆相互独立。" /></p>
       <button type="button" className="ln-action is-primary" data-testid="memory-create-button" disabled={!snapshot || blocked || !activeAgents.length} onClick={openCreate}>
         <span aria-hidden="true">+</span> <UiText zh="记一条" /></button>
     </header>
@@ -349,7 +349,7 @@ function MemoryFeedSession({ agents, topNotices, refreshSignal = 0, focusMemoryI
         {!feed.length && <div className="ln-mem-empty">{filtered ? <>
           <h3><UiText zh="没找到相关记忆" /></h3><button type="button" className="ln-action" onClick={() => { setOwner('all'); setLifecycle('all'); setSearch('') }}><UiText zh="清除筛选" /></button>
         </> : <>
-          <h3><UiText zh="还没有让助手记住的习惯" /></h3><p><UiText zh="写下你的偏好或工作约定，供这个助手在相关对话中参考。" /></p>
+          <h3><UiText zh="还没有记忆" /></h3><p><UiText zh="写下偏好，供助手在相关对话中参考。" /></p>
           <button type="button" className="ln-action" disabled={blocked || !activeAgents.length} onClick={openCreate}><span aria-hidden="true">+</span> <UiText zh="记第一条" /></button>
         </>}</div>}
       </div>
@@ -360,7 +360,7 @@ function MemoryFeedSession({ agents, topNotices, refreshSignal = 0, focusMemoryI
       description={uiAttribute('将清除正文、检索词与受控候选内容，且无法恢复。')} confirmLabel={uiAttribute('永久遗忘')}
       onCancel={() => setForgetTarget(null)} onConfirm={() => { if (forgetTarget) forget(forgetTarget) }}/>
     <SurfaceDialog open={Boolean(assignment)} theme={theme} className="ln-mem-create-dialog" title={uiAttribute('交给某个助手')}
-      description={uiAttribute('只有选中的助手能读取这条记忆。版本、来源和沿用状态不变。')}
+      description={uiAttribute('只有选中的助手能读取这条记忆。')}
       onClose={() => { if (!busy && !assignmentNeedsRefresh && !assignment?.commandId) setAssignment(null) }}
       onCloseAutoFocus={event => { if (assignTrigger.current?.isConnected) { event.preventDefault(); assignTrigger.current.focus() } }}>
       {assignment && <div className="ln-mem-create-form">

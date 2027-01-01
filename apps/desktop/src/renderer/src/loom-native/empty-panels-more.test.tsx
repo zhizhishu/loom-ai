@@ -45,6 +45,6 @@ it('uses the shared empty pattern when no project directory is registered', () =
   }))
   expect(html).toContain('data-slot="empty"')
   expect(html).toContain('data-slot="empty-icon"')
-  expect(html).toContain('还没有登记项目')
+  expect(html).toContain('还没有添加目录')
   expect(html).toContain('添加目录')
 })

@@ -71,7 +71,10 @@ vi.mock('../../desktop/src/renderer/src/interface-language', () => ({
   useUiText: () => (text: string, ...values: unknown[]) => shell.interpolate(text, values)
 }))
 vi.mock('../../desktop/src/renderer/src/loom-native/Controls', () => ({ FormMessage: () => null, ConfirmDialog: () => null }))
-vi.mock('../../desktop/src/renderer/src/loom-native/SettingsSidebar', () => ({ SettingsSidebar: () => null, usePhoneSettingsNav: () => false }))
+vi.mock('../../desktop/src/renderer/src/loom-native/SettingsSidebar', () => ({
+  SETTINGS_NAV_PANEL_ID: 'ln-settings-sections', SettingsSidebar: () => null,
+  usePhoneSettingsNav: () => false, useSettingsScrollHint: () => undefined
+}))
 vi.mock('../../desktop/src/renderer/src/loom-native/SettingsPersonal', () => ({}))
 vi.mock('../../desktop/src/renderer/src/loom-native/SettingsMachine', () => ({}))
 vi.mock('../../desktop/src/renderer/src/loom-native/Avatar', () => ({ Avatar: () => null }))
@@ -228,7 +231,13 @@ describe('多用户管理', () => {
     render(port)
     await shell.flush()
     expect(port.listAudit).toHaveBeenCalled()
-    expect(walk(render(port)).some(item => item.props.title === '管理数据读取失败')).toBe(false)
+    tree = render(port)
+    expect(walk(tree).some(item => item.props.title === '管理数据读取失败')).toBe(false)
+    const audit = walk(tree).find(item => item.props.id === 'settings-admin-global-audit')
+    expect(audit).toBeDefined()
+    expect(audit?.props.title).toBeUndefined()
+    expect(walk(tree).filter(item => directText(item) === '审计日志')).toHaveLength(1)
+    expect(walk(tree).some(item => item.props.title === '暂无审计记录')).toBe(true)
   })
 
   it('撤销会话失败只回查一次，核对期间保持互斥，回读的登录策略不代表会话已退出', async () => {

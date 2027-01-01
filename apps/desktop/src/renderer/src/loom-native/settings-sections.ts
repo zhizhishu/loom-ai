@@ -82,6 +82,7 @@ const LEGACY_SECTION_IDS: Readonly<Record<string, SettingsSectionId>> = {
   shortcuts: 'preferences',
   general: 'workspace',
   nodes: 'devices',
+  plugins: 'connections',
   mcp: 'connections',
   skills: 'connections',
   toolbox: 'connections',

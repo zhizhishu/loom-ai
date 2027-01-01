@@ -23,6 +23,22 @@ beforeEach(() => {
 })
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals() })
 
+it('opens the requested library editor once from the settings toolbar without saving', async () => {
+  request.mockResolvedValue([])
+  const handled = vi.fn()
+  const render = (createRequest: { handled(): void } | null) => act(async () => root.render(
+    <CapabilityHubPanel client={client} kind="rule" theme="day" onChanged={changed} createRequest={createRequest}/>))
+  await render(null)
+  expect(button('新建规则', host)).toBeUndefined()
+  await render({ handled })
+  await render(null)
+  expect(handled).toHaveBeenCalledOnce()
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain('新建规则')
+  expect(document.querySelector('form textarea')).not.toBeNull()
+  expect(request).toHaveBeenCalledTimes(1)
+  expect(changed).not.toHaveBeenCalled()
+})
+
 it('opens the real rule body, preserves claims on edit, confirms before delete and refreshes', async () => {
   let rows = [rule]
   request.mockImplementation(async (method: string) => {

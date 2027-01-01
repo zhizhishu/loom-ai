@@ -387,7 +387,7 @@ export function AdminConsole({ port, onMailDraftChange, onSwitch }: AdminConsole
           : users.map(user => <article className="ln-settings-row" key={user.userId} data-user-status={user.status}>
             <div className="ln-settings-row-copy"><div>
               <strong className="ln-settings-row-title">{user.displayName || user.account} <Icon name={user.role === 'owner' ? 'user' : 'people'} size={16}/></strong>
-              <p className="ln-settings-row-description">{user.role === 'owner' ? t('管理员') : t('成员')} · {user.status === 'active' ? t('正常') : t('已停用')} · {user.account}</p>
+              <p className="ln-settings-row-description">{user.role === 'owner' ? t('管理员') : t('成员')} · {user.status === 'active' ? t('正常') : t('已停用')}{user.displayName && user.displayName !== user.account && ` · ${user.account}`}</p>
               <small>{t('创建于')} {formatDeviceTime(user.createdAt)}</small>
             </div></div>
             <div className="ln-settings-row-control ln-admin-actions">
@@ -407,12 +407,12 @@ export function AdminConsole({ port, onMailDraftChange, onSwitch }: AdminConsole
     </section>
     {inspected && <section className="ln-admin-inspect" aria-label={t('查看成员内容')}>
       <div className="ln-panel-title">
-        <h3>{t('查看成员内容')}</h3>
+        <h3>{inspected.user.displayName || inspected.user.account}</h3>
         <button type="button" className="ln-action" onClick={() => { setInspected(null); setDownload(null) }}>{t('关闭详情')}</button>
       </div>
       <div className="ln-review-card">
-        <h3>{inspected.user.displayName || inspected.user.account}</h3>
-        <p>{inspected.user.role === 'owner' ? t('管理员') : t('成员')} · {inspected.user.status === 'active' ? t('正常') : t('已停用')} · {inspected.user.account}</p>
+        <p>{inspected.user.role === 'owner' ? t('管理员') : t('成员')} · {inspected.user.status === 'active' ? t('正常') : t('已停用')}
+          {inspected.user.displayName && inspected.user.displayName !== inspected.user.account && ` · ${inspected.user.account}`}</p>
         <small>{t('用户 ID')} {inspected.user.userId}</small>
       </div>
       <SettingsSection id="settings-admin-credentials" title={t('登录方式')}>
@@ -439,7 +439,7 @@ export function AdminConsole({ port, onMailDraftChange, onSwitch }: AdminConsole
           </details>)}
       </SettingsSection>
       <SettingsSection id="settings-admin-files" title={t('文件清单')}
-        description={port.prepareFile ? t('可按文件路径和大小查找，原件需单独下载') : t('只能查看文件清单，暂不支持下载原件')}>
+        description={port.prepareFile ? t('原件需单独下载。') : t('只能查看文件清单，暂不支持下载原件')}>
         {inspected.files.length === 0
           ? <SettingRow title={t('暂无文件')}/>
           : inspected.files.map(file => <SettingRow key={file.path} title={file.path}
@@ -509,7 +509,7 @@ export function AdminConsole({ port, onMailDraftChange, onSwitch }: AdminConsole
       {!readError && (invites === null
         ? port.invites ? <SettingsLoading label={t('正在加载邀请…')} rows={2}/> : <FormMessage>{t('暂时无法查看邀请列表')}</FormMessage>
         : invites.length === 0 ? <div className="ln-native-empty"><Icon name="plus" size={28}/><strong>{t('还没有邀请链接')}</strong></div>
-          : invites.map(invite => {
+          : <div className="ln-settings-rows ln-admin-invite-list">{invites.map(invite => {
             const status = inviteState(invite, inviteNow)
             return <article className="ln-native-resource" key={invite.inviteId}>
               <span className="ln-native-type"><Icon name="attach" size={19}/></span>
@@ -519,14 +519,14 @@ export function AdminConsole({ port, onMailDraftChange, onSwitch }: AdminConsole
                   {invite.expiresAt !== null && <> · {t('到期')} {formatDeviceTime(invite.expiresAt)}</>}</p>
                 <small>{t('创建于')} {formatDeviceTime(invite.createdAt)}</small>
               </div>
-              {status === '待使用' && port.revokeInvite && <button type="button" className="ln-action" disabled={writing !== null}
+              {status === '待使用' && port.revokeInvite && <button type="button" className="ln-action is-danger" disabled={writing !== null}
                 onClick={() => setConfirm({ kind: 'invite', invite })}>{t('撤销邀请')}</button>}
             </article>
-          }))}
+          })}</div>)}
     </section>}
     {tab === '发信邮箱' && <MailSettings port={port} onDraftChange={onMailDraftChange}/>}
     {tab === '审计日志' && !port.listAudit && <FormMessage>{t('当前服务不提供审计日志')}</FormMessage>}
-    {tab === '审计日志' && !readError && port.listAudit && <SettingsSection id="settings-admin-global-audit" title={t('审计日志')}>
+    {tab === '审计日志' && !readError && port.listAudit && <SettingsSection id="settings-admin-global-audit">
       {globalAudit === null ? <SettingsLoading label={t('正在加载审计日志…')} rows={3}/>
         : globalAudit.length === 0 ? <SettingRow title={t('暂无审计记录')}/>
           : globalAudit.map((entry, index) => <SettingRow key={`${entry.at}:${index}`}

@@ -16,6 +16,7 @@ type Props = {
   theme: 'day' | 'night'
   onChanged(): void
   onOpenMcpTab?(): void
+  onManageAssistants?(): void
 }
 
 function RiskBadge({ level }: { level: MarketplaceCatalogItem['riskLevel'] }) {
@@ -215,7 +216,7 @@ function InstallDialog({ client, item, theme, open, onClose, onInstalled, trigge
         </fieldset>}
       </div>
       {error ? <FormMessage error>{error}</FormMessage> : mcp && digest === '' &&
-        <FormMessage error>{t('无法读取 MCP 配置，请先检查已连接 MCP 页面的提示。')}</FormMessage>}
+        <FormMessage error>{t('无法读取 MCP 配置，请检查「工具连接」。')}</FormMessage>}
       <footer className="ln-form-actions">
         {mcp && digest === '' && <button type="button" className="ln-action" disabled={busy} onClick={() => {
           setError(''); setDigest(null); setRevision(value => value + 1)
@@ -235,7 +236,7 @@ export function PluginMarketplace(props: Props): React.JSX.Element {
   return <MarketplaceSession key={settingsPortKey(props.client)} {...props}/>
 }
 
-function MarketplaceSession({ client, theme, onChanged, onOpenMcpTab }: Props): React.JSX.Element {
+function MarketplaceSession({ client, theme, onChanged, onOpenMcpTab, onManageAssistants }: Props): React.JSX.Element {
   const t = useUiText()
   const [search, setSearch] = useState({ query: '', forceRefresh: false })
   const [kind, setKind] = useState<'all' | MarketplaceCatalogItem['kind']>('all')
@@ -308,16 +309,12 @@ function MarketplaceSession({ client, theme, onChanged, onOpenMcpTab }: Props): 
         <Icon name="refresh" size={14}/>{t('刷新')}
       </button>
     </div>
-    <div className="ln-market-notes">
-      <p>{t('Skill 是给助手看的说明，MCP 让助手使用工具。')}</p>
-      <p>{t('只安装到 LOOM，不改外部 CLI 的配置。')}</p>
-      <p>{t('安装后再分配给助手。MCP 还需要手动启用。')}</p>
-    </div>
     {installed && review?.client === client && <div className="ln-market-result">
-      <FormMessage>{installed.kind === 'skill' ? t('Skill 已加入能力库，请到助手的能力页选择。')
-        : t('MCP 已安装，当前停用，尚未分配给助手。')}</FormMessage>
+      <FormMessage>{installed.kind === 'skill' ? t('已安装，去分配给助手') : t('已安装，尚未启用')}</FormMessage>
+      {installed.kind === 'skill' && onManageAssistants &&
+        <button type="button" className="ln-action" onClick={onManageAssistants}>{t('管理助手')}</button>}
       {installed.kind === 'mcp' && onOpenMcpTab &&
-        <button type="button" className="ln-action" onClick={onOpenMcpTab}>{t('查看已连接 MCP')}</button>}
+        <button type="button" className="ln-action" onClick={onOpenMcpTab}>{t('工具连接')}</button>}
     </div>}
     {!loading && !catalog && <FormMessage error>{t('无法读取市场。请确认你有管理权限，再点刷新。')}</FormMessage>}
     {!loading && catalog && !items.length && <Empty className="ln-empty--inline">
@@ -354,7 +351,7 @@ function MarketplaceSession({ client, theme, onChanged, onOpenMcpTab }: Props): 
             <RiskBadge level={item.riskLevel}/>
           </div>
           <CatalogDetails item={item} name={name}>
-            <button type="button" className="ln-action" data-testid="marketplace-install"
+            <button type="button" className={item.installed ? 'ln-action' : 'ln-action is-primary'} data-testid="marketplace-install"
               disabled={loading || item.installed} aria-label={item.installed ? t('{0} 已安装', name) : t('查看并安装 {0}', name)}
               onClick={event => {
                 const trigger = event.currentTarget

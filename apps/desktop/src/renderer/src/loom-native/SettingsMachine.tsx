@@ -45,7 +45,7 @@ import { ChoiceMenu, FormMessage, SurfaceDialog } from './Controls'
 import { Icon } from './icons'
 import { createCapabilityPort } from './capability-service'
 import { hostFeatureError, type NativeCapability, type NativeCatalog, type NativeKind, type NativePreview } from './host-services'
-import { CapabilityHubPanel } from './CapabilityHubPanels'
+import { CapabilityHubPanel, type CapabilityHubKind } from './CapabilityHubPanels'
 import { McpConnections } from './McpConnections'
 import { PluginMarketplace } from './PluginMarketplace'
 import { discoveryExplanation, discoveryFailure, hookRiskWarning, sourceExplanation, sourceStateLabel } from './native-source-presentation'
@@ -189,7 +189,7 @@ function DiscoveryHomeControl({ workbench, currentRoot, theme, onApplied, label,
   return <>
     <button type="button" className="ln-action" disabled={disabled || saving} onClick={() => { setDraft(currentRoot ?? ''); setProblem(''); setNotice(''); setOpen(true) }}>{label}</button>
     {notice && <small role="status">{notice}</small>}
-    <SurfaceDialog open={open} title={t('扫描目录')} theme={theme} onClose={() => { if (!saving) setOpen(false) }} className="ln-room-dialog">
+    <SurfaceDialog open={open} title={t('扫描目录')} theme={theme} onClose={() => { if (!saving) setOpen(false) }} className="ln-room-dialog ln-settings-dialog">
       <div className="ln-room-content ln-discovery-home">
         <label>{t('主机上的家目录')}<input value={draft} onChange={event => setDraft(event.target.value)} placeholder={t('输入已存在的绝对路径')} autoComplete="off" disabled={saving}/></label>
         <p className="ln-native-help">{t('只读取四个客户端的配置，不会改动原文件。')}</p>
@@ -406,7 +406,7 @@ function RuntimeSettings({ environment, theme, threadId, onChanged, onManageAssi
       {model?.mode === 'explicit' && <p>{t('引擎默认')} · {model.modelId}</p>}
       <p>{path ? <>{t('程序路径')} · {path}</> : t('暂无可确认的程序路径')}</p>
       {attempted && <p>{t('最近检查')} · <time dateTime={attempted}>{attempted}</time></p>}
-      {external && !locked && canManage && <p>{t('已有自己的 Pi？在「连接设置 › 高级选项」里选择程序路径。内置和外部 Pi 共用一套设置。')}</p>}
+      {external && !locked && canManage && <p>{t('在「连接设置 › 高级选项」选择外部 Pi 路径。')}</p>}
       {canManage && (!locked || (builtin && runtime?.status !== 'ready')) && <div className="ln-runtime-actions">
         <button type="button" className="ln-action" disabled={busy || loading || locked} aria-label={t('{0} 连接设置', external ? label : entry.label)} onClick={() => setConnectionRuntime(kind)}>{t('连接设置')}</button>
         {!external && <button type="button" className="ln-action" disabled={busy || loading || !canCheck(kind)}
@@ -444,7 +444,7 @@ function RuntimeSettings({ environment, theme, threadId, onChanged, onManageAssi
         <div className="ln-external-row" key={entry.value} data-runtime={entry.value}>{engineRow(entry)}</div>
       )}</div>
       <div id="settings-model-help" className="ln-native-next">
-        <strong>{t('每位助手都能单独选择引擎和模型')}</strong>
+        <strong>{t('为助手选择引擎和模型')}</strong>
         <button type="button" className="ln-action" onClick={onManageAssistants}>{t('管理助手')}</button>
       </div>
     </section>
@@ -454,7 +454,7 @@ function RuntimeSettings({ environment, theme, threadId, onChanged, onManageAssi
       description={t('只在已连接的电脑上检查，不会发送任务或更换模型')}
       theme={theme}
       onClose={() => { if (!busy) setPendingCheck(null) }}
-      className="ln-room-dialog">
+      className="ln-room-dialog ln-settings-dialog">
       <div className="ln-room-content">
         <p className="ln-native-help">{pendingCheck === 'rescan'
           ? t('查找程序可能会读取终端环境变量，不会修改客户端设置')
@@ -550,13 +550,17 @@ export function CapabilityImportCandidate({ candidate, busy, index, onCommit }: 
   </div>
 }
 
-const PLUGIN_TABS = { skill: '技能 Skill', mcp: '工具 MCP', rule: '规则 Rules', hook: '钩子 Hooks', market: '发现市场', import: '从本机导入' } as const
-type PluginTab = keyof typeof PLUGIN_TABS
+const PLUGIN_SEGMENTS = { market: '发现市场', installed: '已安装与配置', mcp: '工具连接' } as const
+const LIBRARIES = { skill: '技能 Skill', rule: '规则 Rules', hook: '钩子 Hooks' } as const
+type PluginTab = CapabilityHubKind | 'market' | 'mcp' | 'import'
+const isLibrary = (tab: PluginTab): tab is CapabilityHubKind => Object.hasOwn(LIBRARIES, tab)
 
 /** 连接：客户端已声明的能力目录（技能/MCP/规则/Hook）加 MCP 连接本身。
  * 导入是三个显式步骤——检查原来源与摘要、用户确认、才写入；任何一步失败都不落盘。 */
-export function ConnectionsSection({ environment, theme, threadId, onChanged, onDirtyChange, initialRuntime }: SettingsMachineProps & {
+export function ConnectionsSection({ environment, theme, threadId, onChanged, onDirtyChange, initialRuntime, searchJump, onManageAssistants }: SettingsMachineProps & {
   onDirtyChange(dirty: boolean): void
+  onManageAssistants?(): void
+  searchJump?: { selector: string } | null
   /** 「运行端」的「查看能力」带进来的引擎，作为初始筛选。 */
   initialRuntime?: ProductRuntimeKind | null
 }) {
@@ -577,6 +581,9 @@ export function ConnectionsSection({ environment, theme, threadId, onChanged, on
   const [review, setReview] = useState<ImportReview | null>(null)
   const [imported, setImported] = useState<readonly string[]>([])
   const [tab, setTab] = useState<PluginTab>(initialRuntime ? 'import' : 'skill')
+  const [library, setLibrary] = useState<CapabilityHubKind>('skill')
+  const [createRequest, setCreateRequest] = useState<{ handled(): void } | null>(null)
+  const [handledJump, setHandledJump] = useState<typeof searchJump>(null)
   const [pendingTab, setPendingTab] = useState<PluginTab | null>(null)
   const [mcpDirty, setMcpDirty] = useState(false)
   const generation = useRef(0)
@@ -587,10 +594,20 @@ export function ConnectionsSection({ environment, theme, threadId, onChanged, on
   const registered = useRef(new Map<string, string>())
 
   useEffect(() => { setRuntimeFilter(initialRuntime ?? 'all') }, [initialRuntime])
+  const switchTab = (next: PluginTab) => {
+    setHandledJump(searchJump)
+    if (isLibrary(next)) setLibrary(next)
+    setTab(next)
+  }
   const openTab = (next: PluginTab) => {
-    if (tab === next || busy) return
-    if (mcpDirty) setPendingTab(next)
-    else setTab(next)
+    if (busy) return
+    if (mcpDirty && tab !== next) setPendingTab(next)
+    else switchTab(next)
+  }
+  const createCapability = () => {
+    if (busy || tab === 'mcp') return
+    switchTab(library)
+    setCreateRequest({ handled: () => setCreateRequest(null) })
   }
   useEffect(() => { onDirtyChange(mcpDirty) }, [mcpDirty, onDirtyChange])
   useEffect(() => () => { onDirtyChange(false) }, [onDirtyChange])
@@ -627,7 +644,7 @@ export function ConnectionsSection({ environment, theme, threadId, onChanged, on
   }
 
   const inspect = async (item: NativeCapability) => {
-    if (acting.current || !workbench || imported.includes(item.sourceId)) return
+    if (acting.current || !workbench || imported.includes(item.sourceId) || (item.kind === 'mcp' && !canManageConnections)) return
     const ticket = mutationEpoch.current
     acting.current = true
     setBusy(true); setError(''); setNotice('')
@@ -664,7 +681,7 @@ export function ConnectionsSection({ environment, theme, threadId, onChanged, on
 
   const commit = async (candidateName?: string) => {
     const frozen = review
-    if (!frozen || !workbench || acting.current || imported.includes(frozen.item.sourceId)) return
+    if (!frozen || !workbench || acting.current || imported.includes(frozen.item.sourceId) || (frozen.item.kind === 'mcp' && !canManageConnections)) return
     const ticket = mutationEpoch.current
     acting.current = true
     setBusy(true); setError(''); setNotice('')
@@ -716,7 +733,7 @@ export function ConnectionsSection({ environment, theme, threadId, onChanged, on
       setReview(null)
       onChanged()
       setNotice(frozen.item.kind === 'mcp'
-        ? t('连接已保存，默认停用。请先在「已连接 MCP」启用，再分配给助手。')
+        ? t('连接已保存，请在「工具连接」启用后分配给助手。')
         : t('已加入能力库，可在「管理助手 › 能力」里勾选'))
     } catch (cause) {
       // 失败保留这次检查与身份：可以按同一份检查重试，或取消。
@@ -738,7 +755,7 @@ export function ConnectionsSection({ environment, theme, threadId, onChanged, on
     : '—'
   const runtimeLabel = (value: string) => RUNTIMES.find(row => row.value === value)?.label ?? value
   const importHint = (item: NativeCapability): string => {
-    if (item.kind === 'mcp') return t('导入后默认停用，请先在「已连接 MCP」启用再分配给助手')
+    if (item.kind === 'mcp') return t('导入后默认停用，请在「工具连接」启用。')
     if (item.kind !== 'hook') return t('导入后默认停用，可在助手的「能力」里勾选')
     if (item.importable) return t('导入不会运行命令。启用前请核对命令和生效范围。')
     return item.import?.reason === 'native_hook_contains_sensitive_fields'
@@ -746,23 +763,42 @@ export function ConnectionsSection({ environment, theme, threadId, onChanged, on
       : t('这种 Hook 暂时只能在原客户端使用')
   }
 
+  // 搜索仅展示并聚焦目标筛选，绝不代点、发起市场查询或丢弃正在填写的 MCP。
+  const filterHit = searchJump && searchJump !== handledJump && Object.keys(LIBRARIES).some(value =>
+    searchJump.selector === `[data-slot="plugin-${value}"]`)
+  const segment = isLibrary(tab) ? 'installed' : tab
+  const toolbar = (create: (() => void) | null) => <div className="ln-plugin-controls">
+    <div className="ln-plugin-toolbar">
+      <nav className="ln-segment-tabs ln-capability-tabs" aria-label={t('插件与扩展')}>
+        {(Object.keys(PLUGIN_SEGMENTS) as (keyof typeof PLUGIN_SEGMENTS)[]).map(value => <button type="button" key={value}
+          data-slot={`plugin-${value}`} data-testid={`plugins-${value}`} className={segment === value ? 'is-selected' : ''}
+          aria-pressed={segment === value} disabled={busy} onClick={() => openTab(value === 'installed' ? library : value)}>
+          {t(PLUGIN_SEGMENTS[value])}
+        </button>)}
+      </nav>
+      <div className="ln-plugin-actions">
+        <button type="button" className="ln-action is-primary" data-slot="plugin-create" data-testid="plugins-create"
+          disabled={busy || !create} onClick={create ?? undefined}><Icon name="plus" size={14}/>{t('新建')}</button>
+        <button type="button" className="ln-action" data-slot="plugin-import" data-testid="plugins-import"
+          disabled={busy} aria-pressed={tab === 'import'} onClick={() => openTab('import')}>{t('从本机导入')}</button>
+      </div>
+    </div>
+    {(isLibrary(tab) || filterHit) && <nav className="ln-plugin-filters" aria-label={t('已安装与配置')}>
+      {(Object.keys(LIBRARIES) as CapabilityHubKind[]).map(value => <button type="button" key={value}
+        data-slot={`plugin-${value}`} data-testid={`plugins-${value}`} aria-pressed={tab === value}
+        disabled={busy} onClick={() => openTab(value)}>{t(LIBRARIES[value])}</button>)}
+      <button type="button" disabled={busy} onClick={() => openTab('mcp')}>{t('已配 MCP')}<Icon name="right" size={12}/></button>
+    </nav>}
+  </div>
   return <>
-    <nav className="ln-segment-tabs ln-capability-tabs" aria-label={t('插件与扩展')}>
-      {(Object.keys(PLUGIN_TABS) as PluginTab[]).map(value => <button type="button" key={value}
-        data-slot={`plugin-${value}`} data-testid={`plugins-${value}`} className={tab === value ? 'is-selected' : ''} aria-pressed={tab === value}
-        disabled={busy} onClick={() => openTab(value)}>
-        {t(PLUGIN_TABS[value])}
-      </button>)}
-    </nav>
-    {(tab === 'skill' || tab === 'rule' || tab === 'hook') && <CapabilityHubPanel key={tab} kind={tab} client={client} theme={theme} onChanged={onChanged}/>}
+    {tab !== 'mcp' && toolbar(createCapability)}
+    {isLibrary(tab) && <CapabilityHubPanel key={tab} kind={tab} client={client} theme={theme} createRequest={createRequest} onChanged={onChanged}/>}
     {tab === 'market' && (canManageConnections
       ? <PluginMarketplace key={environment.desktop ? 'desktop' : environment.admin?.viewer?.userId} client={client} theme={theme}
-          onChanged={onChanged} onOpenMcpTab={() => openTab('mcp')}/>
+          onChanged={onChanged} onManageAssistants={onManageAssistants} onOpenMcpTab={() => openTab('mcp')}/>
       : <p className="ln-native-help" role="status">{t('只有所有者可以浏览和安装市场插件。')}</p>)}
-    {tab === 'mcp' && <section aria-label={t('已连接 MCP')}>
-      <McpConnections client={client} theme={theme} onChanged={onChanged} onDirty={setMcpDirty}
-        canManage={canManageConnections} canProbe={canManageConnections} canAssign={canManageConnections}/>
-    </section>}
+    {tab === 'mcp' && <McpConnections client={client} theme={theme} onChanged={onChanged} onDirty={setMcpDirty}
+      renderToolbar={toolbar} canManage={canManageConnections} canProbe={canManageConnections} canAssign={canManageConnections}/>}
     {tab === 'import' && <section className="ln-settings-rows ln-settings-inset" aria-label={t('从本机导入')}>
       <div className="ln-panel-title">
         <div><h3>{t('从客户端选择')}</h3><small>{t('从已连接的电脑导入到 LOOM，不改动原文件')}</small></div>
@@ -807,7 +843,7 @@ export function ConnectionsSection({ environment, theme, threadId, onChanged, on
           <button
             type="button"
             className="ln-action"
-            disabled={busy || loading || !!discoveryError || imported.includes(item.sourceId) || (item.kind === 'hook' && !item.importable)}
+            disabled={busy || loading || !!discoveryError || imported.includes(item.sourceId) || (item.kind === 'hook' && !item.importable) || (item.kind === 'mcp' && !canManageConnections)}
             onClick={() => { void inspect(item) }}>
             {imported.includes(item.sourceId) ? t('已加入') : item.kind === 'hook' && !item.importable ? t('仅限原客户端') : t('检查并导入')}
           </button>
@@ -833,10 +869,10 @@ export function ConnectionsSection({ environment, theme, threadId, onChanged, on
       </>}
     </section>}
     <SurfaceDialog open={pendingTab !== null} title={t('放弃未保存的连接？')}
-      description={t('切换后会丢失刚填的连接信息')} theme={theme} onClose={() => setPendingTab(null)} className="ln-room-dialog">
+      description={t('切换后会丢失刚填的连接信息')} theme={theme} onClose={() => setPendingTab(null)} className="ln-room-dialog ln-settings-dialog">
       <footer className="ln-form-actions">
         <button type="button" className="ln-action" onClick={() => setPendingTab(null)}>{t('继续编辑')}</button>
-        <button type="button" className="ln-action is-danger" onClick={() => { if (pendingTab) setTab(pendingTab); setPendingTab(null) }}>{t('放弃并切换')}</button>
+        <button type="button" className="ln-action is-danger" onClick={() => { if (pendingTab) switchTab(pendingTab); setPendingTab(null) }}>{t('放弃并切换')}</button>
       </footer>
     </SurfaceDialog>
     <SurfaceDialog
@@ -845,7 +881,7 @@ export function ConnectionsSection({ environment, theme, threadId, onChanged, on
       description={t('只保存到 LOOM，不修改原文件，也不自动启用')}
       theme={theme}
       onClose={() => { if (!busy) setReview(null) }}
-      className="ln-room-dialog">
+      className="ln-room-dialog ln-settings-dialog">
       <div className="ln-room-content">{review && <>
         {review.item.kind === 'hook' && <FormMessage error>{hookRiskWarning()}</FormMessage>}
         <div className="ln-review-card">
@@ -875,7 +911,7 @@ export function ConnectionsSection({ environment, theme, threadId, onChanged, on
           {review.item.kind !== 'skill' && <button
             type="button"
             className="ln-action is-primary"
-            disabled={busy || (review.item.kind !== 'mcp' && (!review.preview?.available || review.preview?.truncated === true))}
+            disabled={busy || (review.item.kind === 'mcp' ? !canManageConnections : !review.preview?.available || review.preview?.truncated === true)}
             onClick={() => { void commit() }}>
             {busy ? t('保存中…') : t('确认导入，暂不启用')}
           </button>}
@@ -1024,7 +1060,7 @@ function PairingWizard({ session, list, issue, refresh, busy, error, onClose }: 
   return <div className="ln-room-content ln-device-steps">
     <div className="ln-device-progress">
       <span>{step} / 3</span>
-      <strong>{step === 1 ? t('选择电脑系统') : step === 2 ? t('复制命令与配对码') : t('查看电脑是否上线')}</strong>
+      <strong>{step === 1 ? t('选择系统') : step === 2 ? t('运行命令') : t('确认上线')}</strong>
       {session && (!checking || !found) && <span className="ln-device-time" data-expired={expired}>
         {pairLifetimeCopy(session.deadline, now)}
       </span>}
@@ -1273,7 +1309,7 @@ function RemoteComputers({ environment, theme }: Pick<SettingsMachineProps, 'env
         {connect}
       </div>}
     </section>
-    <SurfaceDialog open={pairOpen} title={t('连接新电脑')} theme={theme} className="ln-room-dialog ln-device-dialog" onClose={closePairing}>
+    <SurfaceDialog open={pairOpen} title={t('连接新电脑')} theme={theme} className="ln-room-dialog ln-settings-dialog ln-device-dialog" onClose={closePairing}>
       {pairOpen && <PairingWizard session={pairing} list={list} busy={busy} error={pairError}
         issue={() => { void issue() }} refresh={() => { void read() }} onClose={closePairing}/>}
     </SurfaceDialog>
@@ -1284,7 +1320,7 @@ function RemoteComputers({ environment, theme }: Pick<SettingsMachineProps, 'env
         ? t('这台电脑还有任务在运行。输入下方名称确认撤销，已有文件会保留。')
         : t('撤销后，这台电脑不再接收任务，已有文件会保留')}
       theme={theme}
-      className="ln-room-dialog"
+      className="ln-room-dialog ln-settings-dialog"
       onClose={() => { if (!busy) { setRevoking(null); setTyped('') } }}>
       <div className="ln-room-content">{revoking && <>
         <div className="ln-review-card">

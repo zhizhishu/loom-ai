@@ -1,8 +1,9 @@
 @layer components {
 .ln-admin {
+  --admin-paper: #fff;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 24px;
+  gap: 20px;
   min-width: 0;
   color: var(--ln-text);
   overflow-wrap: anywhere;
@@ -12,7 +13,14 @@
   min-width: 0;
   max-width: 100%;
 }
-.ln-admin-panel {
+[data-theme=night] .ln-admin { --admin-paper: #232327; }
+.ln-admin :is(.ln-settings-rows, .ln-review-card, .ln-unsaved-notice) {
+  border: 1px solid var(--ln-soft-line, rgba(0,0,0,.08));
+  border-radius: 16px;
+  background: var(--admin-paper, #fff);
+}
+.ln-admin .ln-admin-panel {
+  padding: 16px;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 16px;
@@ -20,7 +28,7 @@
 .ln-admin-panel h3 { margin:0; font-size:13px; font-weight:600 }
 .ln-admin-panel p { margin:0; font-size:14px }
 .ln-admin-panel small { font-size: 12px; line-height: 1.6; color: var(--ln-muted) }
-.ln-admin-hero, .ln-admin-test { grid-template-columns: minmax(0, 1fr) auto; align-items: center }
+.ln-admin .ln-admin-hero, .ln-admin .ln-admin-test { grid-template-columns: minmax(0, 1fr) auto; align-items: center }
 .ln-admin-hero h3 { display: flex; align-items: center; gap: 8px; margin-bottom: 4px }
 .ln-admin-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ln-muted) }
 .ln-admin-dot[data-on="true"] { background: var(--ln-success) }
@@ -30,30 +38,45 @@
   align-items: stretch;
   padding: 4px;
   gap: 2px;
-  border-radius: var(--ln-radius-lg);
+  border-radius: 16px;
+  background: var(--ln-soft-fill, #f7f7f8);
 }
 .ln-admin .ln-admin-tabs button {
   flex: 1;
   min-width: 0;
   min-height: 36px;
-  border-radius: var(--ln-radius-md);
+  border-radius: 12px;
   padding: 4px;
   font-size: 13px;
-  white-space: nowrap;
+  white-space: normal;
+  line-height: 1.35;
 }
 .ln-admin-tabs button:hover:not(:disabled) { background: var(--ln-state-hover); color: var(--ln-text) }
 .ln-admin .ln-admin-tabs button:is([aria-selected="true"], [aria-pressed="true"]) {
-  background: var(--ln-glass-raised);
-  box-shadow: var(--ln-shadow);
+  background: var(--admin-paper, #fff);
+  box-shadow: 0 1px 3px #0001;
   color: var(--ln-text);
   font-weight: 600;
 }
 .ln-admin :is(.ln-settings-row-description, input[type="number"]) { font-variant-numeric: tabular-nums }
+.ln-admin .ln-action { border-radius: 999px; font-size: 13px; min-height: 34px; }
+.ln-admin .ln-action:not(.is-primary,.is-danger) {
+  background: var(--admin-paper, #fff); border: 1px solid var(--ln-soft-line, rgba(0,0,0,.08));
+}
+.ln-admin .ln-action.is-primary { background: var(--ln-primary, #141414); color: var(--ln-primary-text, #ffffff); }
+@media (forced-colors:none) {
+  .ln-admin .ln-admin-switch[aria-checked=true] { background: var(--ln-primary, #141414) !important; }
+  .ln-admin .ln-admin-switch[aria-checked=true] > i { background: var(--ln-primary-text, #ffffff); }
+}
 .ln-admin-actions { justify-content:flex-end }
 .ln-admin-actions .is-danger { margin-inline-end: auto; background: transparent !important }
 .ln-admin-actions .is-danger + .ln-action { margin-inline-start: 10px }
 .ln-admin-actions .is-danger:hover:enabled { background: color-mix(in srgb, var(--ln-danger) 8%, transparent) !important }
-.ln-admin-inspect, .ln-admin-invites { display:grid; min-width:0; gap:24px }
+.ln-admin-inspect, .ln-admin-invites { display:grid; grid-template-columns:minmax(0,1fr); min-width:0; gap:20px }
+.ln-admin-invite-list { padding-inline: 15px; }
+.ln-admin-invite-list > article { border-bottom: 0; }
+.ln-admin-invite-list > article + article { border-top: 1px solid var(--ln-soft-line, rgba(0,0,0,.08)); }
+.ln-admin-invite-list .ln-native-resource-copy strong { overflow-wrap: anywhere; white-space: normal; }
 .ln-admin .ln-admin-inspect > .ln-panel-title, .ln-admin-inspect .ln-review-card { margin: 0 }
 .ln-admin .ln-admin-exports {
   display: grid;
@@ -67,12 +90,9 @@
 .ln-admin .ln-unsaved-notice {
   justify-content: flex-end;
   padding: 14px;
-  border: none;
-  border-radius: var(--ln-radius-lg);
-  background: var(--ln-soft-fill);
 }
 .ln-admin .ln-unsaved-notice > span, .ln-admin .ln-unsaved-notice > label { flex-basis: 100% }
-.ln-admin-form {
+.ln-admin .ln-admin-form {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
@@ -83,15 +103,16 @@
 .ln-admin .ln-field :is(input, select) {
   width: 100%;
   min-height: 40px;
-  border-radius: var(--ln-radius-md);
+  border-radius: 11px;
   padding: 8px 12px;
-  background: var(--ln-soft-fill);
-  border: 1px solid color-mix(in srgb, var(--ln-text) 8%, transparent);
-  color: var(--ln-text);
+  background: var(--admin-paper, #fff);
+  border: 1px solid var(--ln-soft-line, rgba(0,0,0,.08));
+  color: var(--ln-text, #141414);
 }
 .ln-admin .ln-field :is(input, select):focus-visible { background: var(--ln-bg); outline: 2px solid var(--ln-focus); outline-offset: 1px; box-shadow: none }
 .ln-admin .ln-field option { color: var(--ln-text); background: var(--ln-bg) }
-.ln-admin-test { align-items: end }
+.ln-admin .ln-admin-test { align-items: end }
+.ln-admin .ln-admin-mail .ln-form-actions { border-top: 1px solid var(--ln-soft-line, rgba(0,0,0,.08)); padding-top: 12px; }
 .ln-admin-test .ln-action { min-height: 40px }
 .ln-admin-panel .ln-form-actions { flex-wrap: wrap; margin: 0; padding: 0; border: none }
 .ln-admin-issued a { color: var(--ln-accent); user-select: all; overflow-wrap: anywhere }
@@ -105,11 +126,9 @@
   background: var(--ln-soft-fill);
 }
 .ln-admin-badge[data-active="true"] { color: var(--ln-success); background: color-mix(in srgb, var(--ln-success) 8%, transparent) }
-@container (max-width: 640px) {
-  .ln-admin .ln-action, .ln-admin .ln-admin-tabs button { min-height: 44px }
-}
 @container (max-width: 480px) {
-  .ln-admin-form, .ln-admin-test { grid-template-columns: minmax(0, 1fr) }
+  .ln-admin .ln-action, .ln-admin .ln-admin-tabs button { min-height: 44px }
+  .ln-admin .ln-admin-form, .ln-admin .ln-admin-test { grid-template-columns: minmax(0, 1fr) }
   .ln-admin .ln-admin-tabs button { font-size: 12px; padding-inline: 2px }
   .ln-admin .ln-field :is(input, select) { min-height: 44px; font-size: 16px }
   .ln-admin-issued .ln-form-actions { flex-direction: column-reverse; align-items: stretch }
