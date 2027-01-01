@@ -587,9 +587,13 @@ function readPairedDevice(value: unknown): PairedDeviceRecord | null {
 
 /** `/api/v1/auth/status` 里登录页要用的可用能力。
  *
- * 五项全由 Host 给：`providers` 只报已配置好的第三方登录，`bootstrapLocked` 是“首次认领窗口已关闭”，
- * `allowMemberLogin` 是成员登录开关。缺一项就不猜——本层抛错，界面按“读不到”画，不拿默认值冒充。 */
+ * 旧 Host 没有分角色的能力，仍以必填的成员总闸与 provider 开关为准。 */
 export type WebAuthStatus = {
+  deployment?: 'personal' | 'server'
+  ownerClaimRequired: boolean
+  lockdownActive: boolean
+  ownerLogin: { github: boolean }
+  memberLogin: { password: boolean; github: boolean; google: boolean; inviteRequired: boolean }
   providers: { github: boolean; google: boolean }
   hasBootstrapCode?: boolean
   bootstrapLocked: boolean
@@ -599,7 +603,7 @@ export type WebAuthStatus = {
   mailEnabled: boolean
 }
 
-/** 第三方登录意图，与 Host 的 `auth/oauth/{provider}/start` 同名（界面短横线在这里已经转过）。 */
+/** 前端的 OAuth 意图；接受邀请在 startOAuth 发送时映射为 Host 的 invite。 */
 export type WebOAuthIntent = 'login' | 'claimOwner' | 'bindSelf' | 'redeemInvite'
 
 function booleanOf(value: unknown): boolean | null {
@@ -608,7 +612,7 @@ function booleanOf(value: unknown): boolean | null {
 
 function readAuthStatus(value: unknown): WebAuthStatus | null {
   if (!value || typeof value !== 'object') return null
-  const body = value as { providers?: unknown; bootstrapLocked?: unknown; ownerGithubRequired?: unknown; ownerGithubBound?: unknown; allowMemberLogin?: unknown }
+  const body = value as Record<string, unknown>
   const providers = body.providers && typeof body.providers === 'object' ? body.providers as { github?: unknown; google?: unknown } : null
   const github = booleanOf(providers?.github)
   const google = booleanOf(providers?.google)
@@ -617,7 +621,23 @@ function readAuthStatus(value: unknown): WebAuthStatus | null {
   const ownerGithubBound = booleanOf(body.ownerGithubBound)
   const allowMemberLogin = booleanOf(body.allowMemberLogin)
   if (github === null || google === null || bootstrapLocked === null || ownerGithubRequired === null || ownerGithubBound === null || allowMemberLogin === null) return null
-  return { mailEnabled: 'mailEnabled' in body && body.mailEnabled === true, providers: { github, google }, hasBootstrapCode: 'hasBootstrapCode' in body && body.hasBootstrapCode === true, bootstrapLocked, ownerGithubRequired, ownerGithubBound, allowMemberLogin }
+  const owner = body.ownerLogin && typeof body.ownerLogin === 'object' ? body.ownerLogin as Record<string, unknown> : null
+  const member = body.memberLogin && typeof body.memberLogin === 'object' ? body.memberLogin as Record<string, unknown> : null
+  const deployment = body.deployment === 'personal' || body.deployment === 'server' ? body.deployment : undefined
+  return {
+    ...(deployment ? { deployment } : {}),
+    ownerClaimRequired: booleanOf(body.ownerClaimRequired) ?? (ownerGithubRequired && !ownerGithubBound),
+    lockdownActive: booleanOf(body.lockdownActive) ?? !allowMemberLogin,
+    ownerLogin: { github: booleanOf(owner?.github) ?? github },
+    memberLogin: {
+      password: booleanOf(member?.password) ?? allowMemberLogin,
+      github: booleanOf(member?.github) ?? (allowMemberLogin && github),
+      google: booleanOf(member?.google) ?? (allowMemberLogin && google),
+      inviteRequired: booleanOf(member?.inviteRequired) ?? true
+    },
+    mailEnabled: body.mailEnabled === true, providers: { github, google }, hasBootstrapCode: body.hasBootstrapCode === true,
+    bootstrapLocked, ownerGithubRequired, ownerGithubBound, allowMemberLogin
+  }
 }
 
 /** 当前登录者。Host 的 `me` 用 `userId`/`account`；早期的 `id`/`email` 写法同样认，不猜新字段。 */
@@ -1948,7 +1968,7 @@ export class ConsoleClient {
     try {
       response = await this.#fetch(`${this.origin}/api/v1/auth/oauth/${provider}/start`, {
         method: 'POST', credentials: 'same-origin', redirect: 'error', cache: 'no-store', headers,
-        body: JSON.stringify({ intent, ...(options.bootstrapCode ? { bootstrapCode: options.bootstrapCode } : {}), ...(options.inviteToken ? { inviteToken: options.inviteToken } : {}) }),
+        body: JSON.stringify({ intent: intent === 'redeemInvite' ? 'invite' : intent, ...(options.bootstrapCode ? { bootstrapCode: options.bootstrapCode } : {}), ...(options.inviteToken ? { inviteToken: options.inviteToken } : {}) }),
         signal: anySignal([this.#lifetime.signal, timeoutSignal(15_000)])
       })
     } catch (error) {

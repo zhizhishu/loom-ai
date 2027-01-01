@@ -138,11 +138,11 @@ export function BotBoard({ open, agents, conversations, missions, bundles, error
       {unavailable && <small>{unavailable}</small>}
     </article>
   }
-  return <SurfaceDialog open={open} onClose={onClose} theme={theme} title={t('协作面板')} description={t('按任务查看 · 要你处理、工作中、待查看')}>
+  return <SurfaceDialog open={open} onClose={onClose} theme={theme} title={t('协作面板')}>
     <section className="ln-bot-board">
       <div className="ln-bot-board-header">
         <div className="ln-bot-board-toolbar"><button type="button" disabled={refreshing} aria-busy={refreshing} onClick={() => void reload()}>{refreshing ? t('正在更新…') : t('刷新看板')}</button><button type="button" onClick={onCreate}>{t('新建助手')}</button></div>
-        <label className="ln-bot-board-search"><Icon name="search" size={14}/><input aria-label={t('搜索协作面板')} value={query} onChange={event => setQuery(event.target.value)} placeholder={t('搜索工作项、负责人')}/></label>
+        <label className="ln-bot-board-search"><Icon name="search" size={14}/><input data-dialog-initial-focus aria-label={t('搜索协作面板')} value={query} onChange={event => setQuery(event.target.value)} placeholder={t('搜索工作项、负责人')}/></label>
         <div className="ln-board-filter" role="radiogroup" aria-label={t('看板状态')}>
           <label className={filter === 'all' ? 'is-selected' : ''}><input type="radio" name="board-filter" value="all" checked={filter === 'all'} onChange={() => setFilter('all')}/>{filter === 'all' && <small aria-hidden="true">✓</small>}<span>{t('全部状态')}</span></label>
           {columns.map(column => <label key={column.bucket} className={filter === column.bucket ? 'is-selected' : ''}><input type="radio" name="board-filter" value={column.bucket} checked={filter === column.bucket} onChange={() => setFilter(column.bucket)}/>{filter === column.bucket && <small aria-hidden="true">✓</small>}<span>{t(column.label)}</span></label>)}

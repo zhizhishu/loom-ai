@@ -51,7 +51,8 @@ function dshSource(row: ModelDescriptor): 'web' | 'native' | undefined {
   return source === 'web' || source === 'native' ? source : undefined
 }
 
-function routeSource(row: ModelDescriptor, kind?: AdapterKind): string {
+/** Decoded route for the tooltip, even if no other model shares the visible name. */
+export function modelRouteSource(row: ModelDescriptor, kind?: AdapterKind): string {
   return [dshSource(row), modelRoute(row.id, kind === 'deepseek-harness' || !!dshSource(row)).source].filter(Boolean).join(' · ')
 }
 
@@ -59,8 +60,8 @@ function routeSource(row: ModelDescriptor, kind?: AdapterKind): string {
 export function modelSourceLabel(row: ModelDescriptor, choices: readonly ModelDescriptor[], kind?: AdapterKind): string {
   const peers = choices.filter(other => other !== row && modelDisplayName(other, kind) === modelDisplayName(row, kind))
   if (!peers.length) return dshSource(row) ?? ''
-  const source = routeSource(row, kind)
-  return !source || peers.some(other => routeSource(other, kind) === source)
+  const source = modelRouteSource(row, kind)
+  return !source || peers.some(other => modelRouteSource(other, kind) === source)
     ? [source, modelRoute(row.id, kind === 'deepseek-harness' || !!dshSource(row)).model].filter(Boolean).join(' · ')
     : source
 }

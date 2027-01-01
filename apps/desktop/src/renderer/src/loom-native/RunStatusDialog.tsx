@@ -153,14 +153,14 @@ export function RunStatusDialog({ open, port, bundle, thread, agents = [], theme
   return <SurfaceDialog open={open} title={uiAttribute("运行与成果")} theme={theme} onClose={onClose} className="ln-run-dialog"
     onOpenAutoFocus={()=>{opener.current=document.activeElement instanceof HTMLElement?document.activeElement:null}}
     onCloseAutoFocus={event=>{if(opener.current?.isConnected){event.preventDefault();opener.current.focus({preventScroll:true})}}}>
-    {!bundle ? <Empty className="ln-empty--inline"><EmptyHeader><EmptyMedia variant="icon"><Icon name="board" size={18}/></EmptyMedia><EmptyTitle>{uiAttribute("还没有选择工作")}</EmptyTitle><EmptyDescription>{uiAttribute("选择一项工作，查看助手分工、执行记录和成果。")}</EmptyDescription></EmptyHeader>{onCreateWork && <EmptyContent><button type="button" onClick={onCreateWork}>{uiAttribute("创建一项工作")}</button></EmptyContent>}</Empty>
-      : !threadMatches ? <div className="ln-run-state">
+    {!bundle ? <Empty className="ln-empty--inline"><EmptyHeader><EmptyMedia variant="icon"><Icon name="board" size={18}/></EmptyMedia><EmptyTitle>{uiAttribute("还没有选择工作")}</EmptyTitle><EmptyDescription>{uiAttribute("选择一项工作，查看助手分工、执行记录和成果。")}</EmptyDescription></EmptyHeader>{onCreateWork && <EmptyContent><button type="button" data-dialog-initial-focus onClick={onCreateWork}>{uiAttribute("创建一项工作")}</button></EmptyContent>}</Empty>
+      : !threadMatches ? <div className="ln-run-state" data-dialog-initial-focus tabIndex={-1}>
         <p role="status">{refreshingWork ? uiAttribute("正在更新…") : uiAttribute("尚未取得这项工作的会话记录。")}</p>
         {error && <p role="alert">{uiAttribute("读取失败：")}{error}</p>}
         {onRefreshWork && <button type="button" disabled={refreshingWork} onClick={() => { void refreshVisibleWork() }}>{uiAttribute("刷新记录")}</button>}
       </div>
       : <>
-        <div className="ln-run-toolbar"><span role="status">{busy || refreshingWork ? current?uiAttribute("正在更新…"):uiAttribute("正在读取工作记录…") : error?uiAttribute("更新失败"):uiAttribute("工作记录")}</span>
+        <div className="ln-run-toolbar" data-dialog-initial-focus tabIndex={-1}><span role="status">{busy || refreshingWork ? current?uiAttribute("正在更新…"):uiAttribute("正在读取工作记录…") : error?uiAttribute("更新失败"):uiAttribute("工作记录")}</span>
           <button type="button" disabled={busy || refreshingWork} onClick={()=>{void refreshVisibleWork()}} data-testid="run-status-refresh" aria-label={uiAttribute("刷新运行与成果")}>{error?uiAttribute("重试读取"):uiAttribute("刷新")}</button></div>
         {error && <div className="ln-run-state" role="alert">{uiAttribute("读取失败：")}{error}{current && <p>{uiAttribute("当前显示上次的记录。")}</p>}</div>}
         {current ? <V2BotStatusPanel facts={current.facts} bundle={current.bundle} onArtifact={onArtifact}/>

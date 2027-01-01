@@ -5,6 +5,7 @@ import { searchWorkspaceDestinations, type WorkspaceDestination } from './worksp
 import type { WorkspaceSearchResults } from './workspace-search'
 import { Avatar } from './Avatar'
 import { Icon, type IconName } from './icons'
+import './quick-ask.css'
 
 type SearchRow = { key: string; title: string; detail?: string; leading: ReactNode; open(): void }
 const glyph = (name: IconName) => <span className="ln-search-kind"><Icon name={name} size={18}/></span>
@@ -78,10 +79,14 @@ export function WorkspaceSearch({ inputRef, results, query, onQuery, onClose, on
   }
 
   return <>
-    <div className="ln-search-field"><Icon name="search"/><input ref={inputRef} type="search" autoFocus role="combobox" aria-label={t('全局搜索')}
+    <div className="ln-search-field ln-spotlight-search"><Icon name="search"/><input ref={inputRef} type="search" autoFocus data-dialog-initial-focus role="combobox" aria-label={t('全局搜索')}
       aria-autocomplete="list" aria-expanded={true} aria-controls={listId} aria-activedescendant={active && optionId(active.key)}
       placeholder={t('搜对话、助手、设置或文件…')} value={query} onKeyDown={onKeyDown}
-      onChange={event => { setCursor(null); onQuery(event.target.value) }}/></div>
+      onChange={event => { setCursor(null); onQuery(event.target.value) }}/>
+      {query && <button type="button" className="ln-qa-circle" aria-label={t('清空搜索')} onClick={event => {
+        setCursor(null); onQuery(''); event.currentTarget.parentElement?.querySelector('input')?.focus()
+      }}><Icon name="close" size={12}/></button>}
+    </div>
     <div className="ln-global-search-results">
       <p className="ln-search-summary" role="status">{query.trim()
         ? total ? t('找到 {0} 项', total) : t('没找到相关内容')

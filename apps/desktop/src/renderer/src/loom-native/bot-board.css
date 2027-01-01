@@ -12,6 +12,8 @@
 .ln-bot-board-search { display: flex; flex: 1 1 220px; align-items: center; gap: 8px; min-width: 0; min-height: 42px; padding: 0 13px; border: 1px solid var(--ln-line); border-radius: 999px; background: var(--ln-soft-fill); color: var(--ln-muted); }
 .ln-bot-board-search input { width: 100%; min-width: 0; min-height: 40px; border: 0; background: transparent; color: var(--ln-text); font: inherit; font-size: 13px; }
 .ln-bot-board-search input::placeholder { color: var(--ln-muted); }
+.ln-bot-board .ln-bot-board-search:focus-within { border-color: color-mix(in srgb, var(--ln-text) 28%, transparent); background: var(--ln-bg); box-shadow: 0 1px 4px #00000008; }
+.ln-bot-board .ln-bot-board-search input:focus-visible, .ln-bot-board .ln-bot-board-search:has(input:focus-visible) { outline: none; }
 .ln-board-filter { display: flex; flex: 0 1 auto; align-items: center; gap: 4px; max-width: 100%; padding: 3px; border-radius: 999px; background: var(--ln-soft-fill); overflow-x: auto; }
 .ln-board-filter label { position: relative; display: inline-flex; flex: none; align-items: center; gap: 5px; min-height: 38px; padding: 0 12px; border-radius: 999px; color: var(--ln-muted); font-size: 12px; cursor: pointer; transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out); }
 .ln-board-filter label:hover { color: var(--ln-text); }

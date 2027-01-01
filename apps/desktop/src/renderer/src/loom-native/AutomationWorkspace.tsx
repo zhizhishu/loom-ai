@@ -30,7 +30,8 @@ import { useUiText } from '../interface-language'
 import { uiAttribute } from '../interface-language'
 import { readErrorMessage } from '../error-message'
 import { Icon, IconButton } from './icons'
-import { UnsavedNotice } from './Controls'
+import { ChoiceMenu, UnsavedNotice } from './Controls'
+import { AUTOMATION_PRESET_ORDER, weekdayShortLabel } from './automation-presets'
 import {
   AUTOMATION_WEEKDAYS,
   CRON_PROBLEM,
@@ -431,10 +432,15 @@ export function AutomationWorkspace({ environment, agents, theme, onOpenThread, 
     return { ...current, at: `${hour}:${minute}` }
   })
 
+  const presetLabels: Record<AutomationPreset, string> = {
+    hourly: t('每小时'), daily: t('每天'), weekdays: t('工作日'), weekly: t('每周'), monthly: t('每月'),
+    days: t('特定周几'), once: t('仅一次'), cron: t('自定义'), manual: t('手动触发')
+  }
+
   return <section className="ln-automation-workspace" aria-label={t('定时任务')}>
     <header className="ln-automation-header">
-      <div><h1>{t('定时任务')}</h1><p>{t('让助手按时完成任务')}</p></div>
-      <button type="button" className="ln-automation-primary ln-action is-primary" disabled={busy} onClick={() => choose(null)}>{t('新建定时任务')}</button>
+      <h1>{t('定时任务')}</h1>
+      <button type="button" className="ln-automation-primary ln-action is-primary" disabled={busy} onClick={() => choose(null)}><Icon name="plus" size={15}/>{t('新建')}</button>
     </header>
     {error && <div className="ln-automation-error" role="alert">
       <span>{error}</span>
@@ -447,13 +453,11 @@ export function AutomationWorkspace({ environment, agents, theme, onOpenThread, 
           <Icon name="search" size={15}/>
           <input type="search" disabled={busy} value={query} placeholder={t('搜索定时任务')} aria-label={t('搜索定时任务')} onChange={event => setQuery(event.target.value)}/>
         </form>
-        <label className="ln-automation-filter">{t('筛选定时任务')}
-          <select disabled={busy} value={status} onChange={event => setStatus(event.target.value as AutomationStatusFilter)}>
-            <option value="all">{t('全部')}</option>
-            <option value="enabled">{t('已启用')}</option>
-            <option value="closed">{t('已停用')}</option>
-          </select>
-        </label>
+        <div className="ln-automation-filter"><span>{t('筛选定时任务')}</span>
+          <ChoiceMenu theme={theme} disabled={busy} value={status} label={t('筛选定时任务')}
+            choices={[{ value: 'all', label: t('全部') }, { value: 'enabled', label: t('已启用') }, { value: 'closed', label: t('已停用') }]}
+            onChange={value => setStatus(value as AutomationStatusFilter)}/>
+        </div>
         {loading && <div className="ln-loading" role="status">{t('正在加载任务…')}</div>}
         {!loading && page && rows.length === 0 && <div className="ln-automation-empty">{appliedQuery || status !== 'all'
           ? t('没有匹配的定时任务')
@@ -469,20 +473,22 @@ export function AutomationWorkspace({ environment, agents, theme, onOpenThread, 
         {page?.nextCursor && <button type="button" className="ln-text-action" disabled={loading || busy} onClick={() => { void load(page.nextCursor!) }}>{t('查看更多')}</button>}
       </aside>
       <div className="ln-automation-detail">
-        <h2>{active ? t('定时任务详情') : t('新建定时任务')}</h2>
         <fieldset className="ln-automation-form" disabled={busy} style={{ border: 0, margin: 0, padding: 0, minWidth: 0 }}>
+          <section className="ln-automation-card">
+          <h2>{t('任务内容')}</h2>
           <label className="ln-automation-field">{t('定时任务名称')}
-            <input value={draft.name} onChange={event => setDraft(current => ({ ...current, name: event.target.value }))}/>
+            <input data-dialog-initial-focus value={draft.name} onChange={event => setDraft(current => ({ ...current, name: event.target.value }))}/>
           </label>
-          <label className="ln-automation-field">{t('助手')}
-            <select value={draft.memberId} onChange={event => setDraft(current => ({ ...current, memberId: event.target.value }))}>
-              {!members.some(member => member.agentId === draft.memberId) && <option value={draft.memberId}>{members.length ? t('请选择可用的助手') : t('还没有可用的助手')}</option>}
-              {members.map(agent => <option key={agent.agentId} value={agent.agentId}>{displayAgentName(agent)}</option>)}
-            </select>
-          </label>
+          <div className="ln-automation-field"><span>{t('助手')}</span>
+            <ChoiceMenu theme={theme} disabled={busy} label={t('助手')} value={draft.memberId} choices={[
+              ...(!members.some(member => member.agentId === draft.memberId) ? [{ value: draft.memberId, disabled: true,
+                label: members.length ? t('请选择可用的助手') : t('还没有可用的助手') }] : []),
+              ...members.map(agent => ({ value: agent.agentId, label: displayAgentName(agent) }))
+            ]} onChange={value => setDraft(current => ({ ...current, memberId: value }))}/>
+          </div>
           {!members.length && <small className="ln-automation-meta">{t('先在「管理助手」添加助手，再保存定时任务。')}</small>}
-          <label className="ln-automation-field">{t('任务内容')}
-            <textarea value={draft.prompt} placeholder={t('例如：汇总上周的项目进展')} rows={5}
+          <label className="ln-automation-field">
+            <textarea aria-label={t('任务内容')} value={draft.prompt} placeholder={t('例如：汇总上周的项目进展')} rows={5}
               onChange={event => setDraft(current => ({ ...current, prompt: event.target.value }))}/>
           </label>
           <fieldset className="ln-automation-field"><legend>{t('工作位置')}</legend>
@@ -495,33 +501,25 @@ export function AutomationWorkspace({ environment, agents, theme, onOpenThread, 
             </div>
             {draft.projectRef.kind === 'quick_chat' && <small>{t('快速对话不需要工作目录。')}</small>}
           </fieldset>
-          <fieldset className="ln-automation-field"><legend>{t('运行时间')}</legend>
+          </section>
+          <section className="ln-automation-card">
+            <h2>{t('运行计划')}</h2>
             <div className="ln-automation-choices">
-              <select value={draft.preset} aria-label={t('重复')} onChange={event => setDraft(current => selectPreset(current, event.target.value as AutomationPreset))}>
-                <option value="hourly">{t('每小时')}</option>
-                <option value="daily">{t('每天')}</option>
-                <option value="weekdays">{t('工作日')}</option>
-                <option value="weekly">{t('每周')}</option>
-                <option value="monthly">{t('每月')}</option>
-                <option value="days">{t('特定周几')}</option>
-                <option value="once">{t('仅一次')}</option>
-                <option value="cron">{t('自定义')}</option>
-                <option value="manual">{t('手动触发')}</option>
-              </select>
+              <ChoiceMenu theme={theme} disabled={busy} value={draft.preset} label={t('重复')}
+                choices={AUTOMATION_PRESET_ORDER.map(value => ({ value, label: presetLabels[value] }))}
+                onChange={value => setDraft(current => selectPreset(current, value as AutomationPreset))}/>
               {draft.preset === 'hourly' && <input type="number" min={0} max={59} value={minuteValue} aria-label={t('分钟')}
                 onChange={event => setMinute(event.target.value)}/>}
-              {draft.preset === 'weekly' && <select value={draft.weekday} aria-label={t('星期')}
-                onChange={event => setDraft(current => ({ ...current, weekday: event.target.value as AutomationDraft['weekday'] }))}>
-                {AUTOMATION_WEEKDAYS.map(weekday => <option key={weekday} value={weekday}>{t({ monday: '周一', tuesday: '周二', wednesday: '周三', thursday: '周四', friday: '周五', saturday: '周六', sunday: '周日' }[weekday])}</option>)}
-              </select>}
-              {draft.preset === 'monthly' && <select value={draft.dayOfMonth} aria-label={t('每月第几日')}
-                onChange={event => setDraft(current => ({ ...current, dayOfMonth: event.target.value }))}>
-                {Array.from({ length: 31 }, (_, index) => String(index + 1)).map(day => <option key={day} value={day}>{day}</option>)}
-              </select>}
+              {draft.preset === 'weekly' && <ChoiceMenu theme={theme} disabled={busy} value={draft.weekday} label={t('星期')}
+                choices={AUTOMATION_WEEKDAYS.map(value => ({ value, label: weekdayShortLabel(value) }))}
+                onChange={value => setDraft(current => ({ ...current, weekday: value as AutomationDraft['weekday'] }))}/>}
+              {draft.preset === 'monthly' && <ChoiceMenu theme={theme} disabled={busy} value={draft.dayOfMonth} label={t('每月第几日')}
+                choices={Array.from({ length: 31 }, (_, index) => ({ value: String(index + 1), label: String(index + 1) }))}
+                onChange={value => setDraft(current => ({ ...current, dayOfMonth: value }))}/>}
               {draft.preset === 'days' && AUTOMATION_WEEKDAYS.map(weekday => <button type="button" key={weekday}
                 aria-pressed={draft.weekdays.includes(weekday)}
                 onClick={() => setDraft(current => toggleWeekdaySelection(current, weekday))}>
-                {t({ monday: '周一', tuesday: '周二', wednesday: '周三', thursday: '周四', friday: '周五', saturday: '周六', sunday: '周日' }[weekday])}
+                {weekdayShortLabel(weekday)}
               </button>)}
               {draft.preset === 'once' && <input type="date" value={draft.date} aria-label={t('日期')}
                 onChange={event => setDraft(current => ({ ...current, date: event.target.value }))}/>}
@@ -532,8 +530,8 @@ export function AutomationWorkspace({ environment, agents, theme, onOpenThread, 
             </div>
             {draft.preset === 'cron' && <small>{t('分钟 · 小时 · 日期 · 月份 · 星期')}</small>}
             <NextRunsPreview draft={draft} service={service} paused={selected?.enabled === false}/>
-          </fieldset>
-          <fieldset className="ln-automation-field"><legend>{t('通知方式')}</legend>
+          </section>
+          <section className="ln-automation-card"><h2>{t('通知方式')}</h2>
             {selected
               ? <p className="ln-automation-meta">{channels.length ? channels.map(channelLabel).join('、') : t('无')}</p>
               : <div className="ln-automation-choices">
@@ -543,7 +541,7 @@ export function AutomationWorkspace({ environment, agents, theme, onOpenThread, 
                 </label>)}
               </div>}
             <small>{t('通知会发到你和机器人的私聊。发送失败时只重发通知，不会重复执行任务。')}</small>
-          </fieldset>
+          </section>
         </fieldset>
         {missing && missingField && <p className="ln-automation-missing" role="alert">{t(missingCopy[missingField] ?? '操作未完成')}</p>}
         {receipt && <p className="ln-automation-meta" role="status">{receipt}</p>}

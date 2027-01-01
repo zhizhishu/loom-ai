@@ -372,6 +372,11 @@ export function RunProgress({ runs, nameFor, waitingRuns, pendingApprovalRunIds,
   </div>
 }
 
+/** A successful reply is itself the completion marker. Never infer a match from agent or time. */
+export function showRunEvent(run: Pick<AgentRunView, 'id' | 'status'>, replied: ReadonlySet<string>): boolean {
+  return run.status !== 'succeeded' || !replied.has(run.id)
+}
+
 /** Mikka `chat-event-line.tsx:15-29` 的 runFinished：一行灰字事件，不说模型内部细节。 */
 export function runEventStatusLabel(status: AgentRunView['status']): string {
   if (status === 'succeeded') return uiAttribute('运行完成')

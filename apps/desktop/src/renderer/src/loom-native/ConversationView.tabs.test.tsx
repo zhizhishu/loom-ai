@@ -142,6 +142,31 @@ const resultBundles = () => [bundleWith('th-1', [artifact({})])]
 const logOf = (host: HTMLElement): HTMLElement => host.querySelector<HTMLElement>('[data-slot="chat-announcer"]') as HTMLElement
 
 describe('聊天/成果 tabs', () => {
+  it('keeps the member, project and results actions inside the identity menu', async () => {
+    const { client } = fakeClient()
+    const onManageMembers = vi.fn(), onWorkspaceManager = vi.fn()
+    const screen = await render(view(client, groupThread(), resultBundles(), { onManageMembers, onWorkspaceManager }))
+    try {
+      const header = screen.host.querySelector<HTMLElement>('.ln-chat-header')!
+      expect(header.querySelector('.ln-chat-root,.ln-chat-members-trigger')).toBeNull()
+      const identity = header.querySelector<HTMLButtonElement>('.ln-identity-pill')!
+      const choose = async (part: string) => {
+        await click(identity)
+        const action = Array.from(document.querySelectorAll<HTMLElement>('.ln-context-action-menu [role="menuitem"]'))
+          .find(element => element.textContent?.includes(part))
+        expect(action).toBeDefined()
+        await click(action!)
+      }
+      await choose('管理群聊成员')
+      expect(onManageMembers).toHaveBeenCalledOnce()
+      await choose('当前工作目录')
+      expect(onWorkspaceManager).toHaveBeenCalledOnce()
+      await choose('成果')
+      expect(tabsOf(screen.host)[1].getAttribute('aria-selected')).toBe('true')
+      await choose('返回对话')
+      expect(screen.host.querySelector('.ln-transcript > .ln-transcript-inner')).not.toBeNull()
+    } finally { await screen.unmount() }
+  })
   it('connects tabs to persistent named tabpanels with one roving tab stop', async () => {
     const { client } = fakeClient()
     const screen = await render(view(client, groupThread(), resultBundles()))

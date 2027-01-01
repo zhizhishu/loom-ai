@@ -31,7 +31,11 @@ describe('WebKit startup without modern abort helpers', () => {
       return Response.json(session)
     }
     const client = new ConsoleClient(origin, fetcher, storage)
-    expect((await client.authStatus()).providers.github).toBe(true)
+    expect(await client.authStatus()).toMatchObject({
+      providers: { github: true, google: false }, ownerLogin: { github: true },
+      memberLogin: { password: true, github: true, google: false, inviteRequired: true },
+      ownerClaimRequired: false, lockdownActive: false
+    })
     await client.login('fixture')
     const first = client.subscribe(vi.fn(), vi.fn())
     const second = client.subscribe(vi.fn(), vi.fn())
@@ -44,6 +48,26 @@ describe('WebKit startup without modern abort helpers', () => {
     client.clear()
     expect(streams[1].aborted).toBe(true)
     second(); restored.clear()
+  })
+
+  it('keeps the deployment and explicit login policy, and sends the invite wire intent', async () => {
+    missing('any', 'timeout')
+    const policy = {
+      deployment: 'personal', ownerClaimRequired: false, lockdownActive: true,
+      ownerLogin: { github: false }, memberLogin: { password: false, github: false, google: false, inviteRequired: true },
+      providers: { github: false, google: false }, bootstrapLocked: false, ownerGithubRequired: false,
+      ownerGithubBound: false, allowMemberLogin: false
+    }
+    let body: unknown
+    const client = new ConsoleClient(origin, async (url, init) => {
+      if (String(url).endsWith('/auth/status')) return Response.json(policy)
+      body = JSON.parse(String(init?.body))
+      return Response.json({}, { status: 400 })
+    })
+    expect(await client.authStatus()).toMatchObject(policy)
+    await expect(client.startOAuth('google', 'redeemInvite', { inviteToken: 'fixture' })).rejects.toThrow()
+    expect(body).toEqual({ intent: 'invite', inviteToken: 'fixture' })
+    client.clear()
   })
 
   it('propagates the first reason, including pre-abort, and detaches the other inputs', async () => {

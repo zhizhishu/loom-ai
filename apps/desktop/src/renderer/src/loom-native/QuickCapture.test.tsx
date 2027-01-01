@@ -233,13 +233,12 @@ function setupCaptureEnvironment(options: { toBlob?: (call: number) => Blob | nu
 }
 
 describe('QuickCapture capability and permission boundaries', () => {
-  it('hides the action when getDisplayMedia is unavailable and shows only a read-only hint', async () => {
+  it('omits the action and idle chrome when getDisplayMedia is unavailable', async () => {
     stubMediaDevices({})
     await mount(<QuickCapture file={null} onFile={() => {}}/>)
     expect(startButton()).toBeNull()
     expect(document.querySelectorAll('button')).toHaveLength(0)
-    expect(document.querySelector('[data-testid="quick-capture-unsupported"]')?.textContent)
-      .toContain('当前环境不支持屏幕框选')
+    expect(document.querySelector('[data-testid="quick-capture"]')?.textContent).toBe('')
   })
 
   it('shows a friendly read-only notice for denied permission without leaking the raw error', async () => {
@@ -574,8 +573,8 @@ describe('QuickCapture release on assistant switch, close and pending picker', (
     const confirmed = onFile.mock.calls[0][0] as File
     expect(document.querySelector('[data-testid="quick-capture-confirmed"]')?.textContent)
       .toContain(CAPTURE_FILE_NAME)
-    expect(document.querySelector('[data-testid="quick-capture-keep-hint"]')?.textContent)
-      .toContain('移除附件即可清除')
+    expect(document.querySelector('[data-testid="quick-capture-keep-hint"]')).toBeNull()
+    expect(document.querySelector('[data-testid="quick-capture-open-review"]')).not.toBeNull()
     expect(urls.revoke).toHaveBeenCalledWith(previewUrl)
     const confirmedThumbnail = urls.thumbnails()[0]!
     expect(confirmedThumbnail).not.toBe(previewUrl)

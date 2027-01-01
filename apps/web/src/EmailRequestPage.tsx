@@ -67,7 +67,7 @@ export function EmailRequestPage({ link, mailEnabled, request, verify, onLogin }
       </header>
       {processed && <p role="status" className="web-login-help">{t(verification ? '邮箱已验证。' : '如果这个邮箱注册过，我们已发送邮件。此提示不代表邮件已送达。')}</p>}
       {invalid ? <p role="alert" className="web-login-error">{t('链接无效、已过期或已使用，请重新获取。')}</p>
-        : (!verification || !processed) && <form onSubmit={event => { void submit(event) }} aria-busy={pending}>
+        : (verification ? !processed : mailEnabled === true) && <form onSubmit={event => { void submit(event) }} aria-busy={pending}>
           {!verification && <><label className="web-login-label" htmlFor="recovery-email">{t('邮箱')}</label>
             <div className="web-login-field"><input id="recovery-email" name="email" type="email" autoComplete="email" required disabled={pending} /></div></>}
           {error && <p role="alert" className="web-login-error">{t(error)}</p>}
@@ -77,7 +77,7 @@ export function EmailRequestPage({ link, mailEnabled, request, verify, onLogin }
       {!verification && <>
         {mailEnabled === null && <p className="web-login-help" role="status">{t('正在读取邮件服务…')}</p>}
         {mailEnabled === false && <p className="web-login-help">{t('请联系管理员重置密码')}</p>}
-        <p className="web-login-help">{t('如果你使用 GitHub/Google 注册，请使用 GitHub/Google 登录。')}</p>
+        {mailEnabled && <p className="web-login-help">{t('如果你使用 GitHub/Google 注册，请使用 GitHub/Google 登录。')}</p>}
       </>}
       <p className="web-login-help"><button type="button" disabled={pending} onClick={onLogin}>{t('返回登录')}</button></p>
     </section>

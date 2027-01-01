@@ -26,7 +26,7 @@ import { useComposerSendPreference } from './ComposerSendPreference'
 import { Icon, IconButton } from './icons'
 import { MessageAttachments, PendingAttachments, addPickedAttachments, pasteAttachments, type AttachmentPreviewLoader } from './UserAttachments'
 import { USER_ATTACHMENT_ACCEPT } from './user-attachments'
-import { RunEventLine, RunProgress, ThinkingLoader } from './RunningActivity'
+import { RunEventLine, RunProgress, ThinkingLoader, showRunEvent } from './RunningActivity'
 import { ThinkingBubbles, ThinkingShell } from './ThinkingBubble'
 import { snapshotThinkingByRun, toolEvidenceRevision } from './useLoomData'
 export { mergeLiveThinking, snapshotLiveThinking, type LiveThinkingUpdate } from './useLoomData'
@@ -66,6 +66,7 @@ import { ForegroundAsk, useForegroundAsk } from './ForegroundAsk'
 import { knownSubagentUsage, subagentUsageText, type SubagentUsage } from './subagent-usage'
 import type { OutgoingSend } from './outgoing-sends'
 import './run-status.css'
+import './conversation-rokbot.css'
 
 /** 群成员系统行（验收 C2）：由 timeline 的群成员变更事件生成，是聊天流条目，不写库、不进「会话记录」。 */
 export type MemberSystemLine = {
@@ -447,18 +448,23 @@ export function ApprovalRequestCard({ approval, agentName, busy, onResolve }: {
 
 /** The user's own row, shown as soon as send is pressed. Delivery identity stays with
  * Core's threadMessageId; this row disappears when that id arrives in the snapshot. */
-function OptimisticUserMessage({ send, pending }: { send: OutgoingSend; pending: boolean }) {
+function OptimisticUserMessage({ send, pending, group, onCopy, feedback }: {
+  send: OutgoingSend; pending: boolean; group: string; onCopy(id: string, text: string): Promise<void>; feedback?: boolean
+}) {
   const quoted = splitQuote(withQuote(send.draft.text, send.draft.quote ?? null))
   const timeText = new Date(send.createdAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
   const senderName = uiAttribute(CURRENT_USER_LABEL)
-  return <article className="ln-message is-user" data-optimistic={send.localId} data-state={pending ? 'confirming' : send.status} aria-label={`${senderName}，${timeText}`} aria-busy={send.status === 'confirmed' ? undefined : true}>
-    <span className="ln-message-avatar" aria-hidden="true"><span className="ln-message-user-avatar">{uiAttribute(CURRENT_USER_LABEL)}</span></span>
+  return <article className={`ln-message is-user${group}`} data-optimistic={send.localId} data-state={pending ? 'confirming' : send.status} aria-label={`${senderName}，${timeText}`} aria-busy={send.status === 'confirmed' ? undefined : true}>
     <div className="ln-message-body">
-      <div className="ln-message-header ln-message-author"><span>{senderName}</span><time dateTime={send.createdAt}>{timeText}</time></div>
       <div className="ln-message-content">
         {pending ? <p role="status">{uiAttribute('待确认…')}</p> : <CollapsibleMessage>{quoted.quote && <ArtifactQuoteLine quote={quoted.quote}/>}<AgentMarkdown text={quoted.text}/></CollapsibleMessage>}
         {!pending && send.draft.files.length > 0 && <div className="ln-message-files">{send.draft.files.map((file, index) =>
           <span className="ln-file-card" key={`${send.localId}:${index}:${file.name}`}>{file.name}</span>)}</div>}
+      </div>
+      <div className="ln-message-actions"><time dateTime={send.createdAt}>{timeText}</time>
+        {!pending && quoted.text && <button type="button" aria-label={uiAttribute('复制消息')} onClick={() => { void onCopy(send.localId, quoted.text) }}>
+          <Icon name={feedback ? 'check' : 'copy'} size={13}/></button>}
+        {feedback !== undefined && <span role="status">{feedback ? uiAttribute('已复制') : uiAttribute('未能复制，请手动选择消息。')}</span>}
       </div>
     </div>
   </article>
@@ -957,7 +963,13 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
     const entries: ChatFlowEntry[] = visibleMessages.map(message => ({ kind: 'message' as const, key: `message:${message.id}`, at: message.createdAt, message }))
     for (const line of memberLines) entries.push({ kind: 'member-line', key: line.key, at: line.createdAt, line })
     for (const line of subagentLines) entries.push({ kind: 'subagent-line', key: line.key, at: line.at, line })
-    for (const run of terminalRuns) entries.push({ kind: 'run-event', key: `run-event:${run.id}`, at: run.endedAt ?? run.createdAt, run })
+    const replied = new Set<string>()
+    for (const message of visibleMessages) {
+      if (message.authorType === 'agent' && !message.withdrawn && message.sourceAgentRunId && message.body.trim()) replied.add(message.sourceAgentRunId)
+    }
+    for (const run of terminalRuns) {
+      if (showRunEvent(run, replied)) entries.push({ kind: 'run-event', key: `run-event:${run.id}`, at: run.endedAt ?? run.createdAt, run })
+    }
     // ISO 时间字符串按字典序即按时间序；等值时 sort 稳定，消息保持原序，系统行排在同刻消息之后。
     entries.sort((left, right) => left.at.localeCompare(right.at))
     // Unconfirmed rows are newer than every authoritative row already in the flow.
@@ -973,6 +985,12 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
   useEffect(() => { mentionToken.current = null; setMention(null); setMentionIndex(0); setSegment('chat'); setProgressExpanded(false); setAskMode(false) }, [item?.id, snapshot?.thread.id])
   const [chatMenu, setChatMenu] = useState<{ id: string; point: { x: number; y: number } } | null>(null)
   const headerMenuId = useId()
+  const moreMenuId = useId()
+  const headerActions = useRef<HTMLDivElement>(null)
+  const openHeaderMenu = (id: string, trigger: HTMLElement) => {
+    const rect = trigger.getBoundingClientRect()
+    setChatMenu({ id, point: { x: rect.left, y: rect.bottom + 6 } })
+  }
   const { bindItem } = useSortableList({
     ids: [], onReorder: () => {},
     onLongPressMenu: (id, point) => setChatMenu({ id, point })
@@ -1112,7 +1130,16 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
     : retryAnchor && (retryAnchor.authorType === 'user' || retryAnchor.authorType === 'external_principal') && retryAnchor.id !== lastInput.id
       ? t('最新消息不是这次请求，请从原消息重新发送。') : undefined
   const menuItems: ContextActionItem[] = []
-  const menuAgent = chatMenu?.id === headerMenuId ? activeAgent : displayAgents.find(agent => agent.agentId === chatMenu?.id)
+  const isHeaderMenu = chatMenu?.id === headerMenuId || chatMenu?.id === moreMenuId
+  const menuAgent = isHeaderMenu ? activeAgent : displayAgents.find(agent => agent.agentId === chatMenu?.id)
+  if (chatMenu?.id === moreMenuId) {
+    if (activeSegment === 'chat' && snapshot && threadId && item?.threadId === threadId) menuItems.push({
+      id: 'find', icon: 'search', label: t('在会话消息中查找'),
+      onSelect: () => headerActions.current?.querySelector<HTMLButtonElement>('.ln-thread-find-trigger')?.click()
+    })
+    menuItems.push({ id: 'work', icon: 'board', label: t('打开工作面板'), onSelect: onShowWork })
+  }
+  if (isHeaderMenu && (!isGroup || !manageMembers)) menuItems.push({ id: 'profile', icon: 'user', label: t('助手资料'), onSelect: onProfile })
   if (chatMenu && menuAgent) {
     if (onEditAssistant) menuItems.push({
       id: 'edit', icon: 'settings', label: interfaceLanguage === 'en' ? 'Assistant settings' : '打开助手设置',
@@ -1124,27 +1151,41 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
   if (chatMenu && snapshot && manageMembers) menuItems.push({
     id: 'members', icon: 'people', label: uiAttribute('管理群聊成员'), onSelect: manageMembers
   })
+  if (isHeaderMenu && snapshot && onWorkspaceManager) menuItems.push({
+    id: 'workspace', icon: 'files', label: t('当前工作目录：{0}，点此管理项目', snapshot.thread.projectPath || t(HOST_DEFAULT_ROOT_LABEL)), onSelect: onWorkspaceManager
+  })
+  if (isHeaderMenu && hasResults) menuItems.push({
+    id: 'results', icon: activeSegment === 'chat' ? 'file' : 'chat', label: activeSegment === 'chat' ? t('成果') : t('返回对话'),
+    onSelect: () => activateSegment(activeSegment === 'chat' ? 'results' : 'chat')
+  })
   return <AgentOpenUiProvider value={openUiHost}>
   <AgentCitationContext.Provider value={citationContext}>
   <main className="ln-conversation" aria-label={t('与{0}的对话', title)}>
     <header className="ln-chat-header">
-      {sidebarHidden && <IconButton icon="panel" label={t('展开会话列表')} onClick={onShowSidebar} className="ln-chat-sidebar-toggle"/>}
-      <button type="button" className="ln-identity-pill" {...bindItem(headerMenuId)} onClick={isGroup && manageMembers ? manageMembers : onProfile}>{isGroup ? <GroupAvatar title={title} members={activeMembers} size={23}/> : <Avatar agent={activeAgent} name={title} size={23}/>}<strong>{title}</strong></button>
-      {snapshot && onWorkspaceManager && <button type="button" className="ln-chat-root"
-        title={t('当前工作目录：{0}，点此管理项目', snapshot.thread.projectPath || t(HOST_DEFAULT_ROOT_LABEL))}
-        aria-label={t('管理工作目录')} onClick={onWorkspaceManager}><Icon name="files" size={13}/>
-        <span>{snapshot.thread.projectBindingKind==='directory'
-          ? (snapshot.thread.projectPath.split(/[\\/]/).filter(Boolean).pop()||uiAttribute('当前项目'))
-          : uiAttribute(HOST_DEFAULT_ROOT_LABEL)}</span></button>}
-      {manageMembers && snapshot && <button type="button" className="ln-chat-members-trigger" aria-label={uiAttribute("管理群聊成员")} onClick={manageMembers}><Icon name="people" size={15}/><span>{uiAttribute("{0} 位助手", snapshot.members.filter(member => member.membershipStatus === 'active').length)}</span></button>}
-      {activeSegment === 'chat' && snapshot && threadId && item?.threadId === threadId && <ThreadFindBar key={threadId}
-        threadId={threadId} messages={snapshot.messages} transcript={scroll} pauseFollowing={pauseFollowing}/>}
-      {inspectorHidden && <IconButton icon="board" label={t('打开工作面板')} onClick={onShowWork} className="ln-chat-work-toggle"/>}
+      <div className="ln-chat-start">
+        {sidebarHidden && <IconButton icon="panel" label={t('展开会话列表')} onClick={onShowSidebar} className="ln-chat-sidebar-toggle"/>}
+        <button type="button" aria-label={t('返回会话列表')} onClick={onShowSidebar} className="ln-icon-button ln-chat-back">
+          <svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12.5 4 6.5 10l6 6"/></svg>
+        </button>
+      </div>
+      <button type="button" className="ln-identity-pill" {...bindItem(headerMenuId)} aria-haspopup="menu" aria-expanded={chatMenu?.id === headerMenuId}
+        onClick={event => openHeaderMenu(headerMenuId, event.currentTarget)}>
+        {isGroup ? <GroupAvatar title={title} members={activeMembers} size={24}/> : <Avatar agent={activeAgent} name={title} size={24}/>}
+        <strong>{title}</strong>{isGroup && <small>{uiAttribute('{0} 位助手', members.length)}</small>}
+        {activeSegment === 'results' && <small>{t('成果')}</small>}<Icon name="down" size={12}/>
+      </button>
+      <div ref={headerActions} className="ln-chat-end">
+        {activeSegment === 'chat' && snapshot && threadId && item?.threadId === threadId && <ThreadFindBar key={threadId}
+          threadId={threadId} messages={snapshot.messages} transcript={scroll} pauseFollowing={pauseFollowing}/>}
+        {inspectorHidden && <IconButton icon="board" label={t('打开工作面板')} onClick={onShowWork} className="ln-chat-work-toggle"/>}
+        <button type="button" className="ln-icon-button ln-chat-more" aria-label={t('更多操作')} aria-haspopup="menu" aria-expanded={chatMenu?.id === moreMenuId}
+          onClick={event => openHeaderMenu(moreMenuId, event.currentTarget)}><Icon name="more" size={18}/></button>
+      </div>
     </header>
     <div className="ln-sr-only" role="log" aria-label={t('新回复')} aria-live="polite" aria-relevant="additions" aria-atomic="false" data-slot="chat-announcer">
       {chatAnnouncements.map(announcement => <p key={announcement.id}>{announcement.text}</p>)}
     </div>
-    {/* 聊天 | 成果（Mikka ThreadSegments）：线程产出过什么才出现，否则顶栏保持原样。 */}
+    {/* Keep arrow-key tab navigation available on focus, not a second permanent header. */}
     {hasResults && <div className="ln-thread-tabs-row">
       <div className="ln-segment-tabs ln-thread-tabs" role="tablist" aria-label={t('聊天与成果')}>
         <button ref={chatTab} type="button" role="tab" id={chatTabId} aria-selected={activeSegment === 'chat'}
@@ -1157,7 +1198,7 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
           onKeyDown={handleTabKeyDown}>{t('成果')}</button>
       </div>
     </div>}
-    <div className="ln-transcript" ref={scroll}
+    <div ref={scroll} className="ln-transcript"
       role={hasResults ? 'tabpanel' : undefined} id={hasResults ? chatPanelId : undefined}
       aria-labelledby={hasResults ? chatTabId : undefined} tabIndex={hasResults ? 0 : undefined}
       hidden={activeSegment !== 'chat'} onScroll={event => {
@@ -1171,7 +1212,7 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
         setLeftBottomKey(current => current ?? lastId ?? null)
       }
     }}>
-      {activeSegment === 'chat' && <>
+      {activeSegment === 'chat' && <div className="ln-transcript-inner">
       {loading && !flowEntries.length && <div className="ln-chat-loading" role="status" aria-label="正在读取对话…"><span className="ln-sr-only">正在读取对话…</span><i/><i/><i/></div>}
       {showStarterEmpty && <Empty className="ln-chat-empty"><EmptyHeader><EmptyMedia>{isGroup ? <GroupAvatar title={title} members={activeMembers} size={56}/> : <Avatar agent={activeAgent} name={title} size={56}/>}</EmptyMedia><h1 className="ln-empty__title" data-slot="empty-title">{title}</h1><EmptyDescription>{item?.threadId ? t('发条消息，开始对话') : t('今天想一起做点什么？')}</EmptyDescription></EmptyHeader><EmptyContent><div className="ln-empty-starters" aria-label={t('试试这些例子')}>{[
         { icon:'board' as const, title:t('制定项目计划'), detail:t('列出每个阶段要做的事'), prompt:t('帮我把一个新项目拆解成清晰的阶段、交付物和可执行任务。') },
@@ -1197,15 +1238,20 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
         }
         if (entry.kind === 'run-event') {
           const run = entry.run
-          // 思考块属于助手消息：回复落地时它在那条消息里，这里不再放一份（不双份）；只有回复缺失
-          // 的 run 才用同款助手气泡壳占位——绝不裸放成状态行。RunEventLine 本身不动。
+          // A missing reply may still have thinking or tool evidence. Keep its shell with the event.
           return <Fragment key={entry.key}>
             {thinkingShell(run)}
             <RunEventLine run={run} agentName={displayAgents.find(agent => agent.agentId === run.agentId)?.displayName || uiAttribute('助手')}
               onJump={id => { if (!jumpToMessage(id)) setChatNotice(t('这条消息不在当前记录中。')) }}/>
           </Fragment>
         }
-        if (entry.kind === 'outgoing') return <OptimisticUserMessage key={entry.key} send={entry.send} pending={pendingConfirmation.has(entry.send.localId)}/>
+        if (entry.kind === 'outgoing') {
+          const adjacent = (other?: ChatFlowEntry) => other?.kind === 'outgoing' && Math.abs(Date.parse(other.at) - Date.parse(entry.at)) < 300_000
+          const before = adjacent(flowEntries[entryIndex - 1]), after = adjacent(flowEntries[entryIndex + 1])
+          return <OptimisticUserMessage key={entry.key} send={entry.send} pending={pendingConfirmation.has(entry.send.localId)}
+            group={before ? after ? ' is-group-middle' : ' is-group-end' : after ? ' is-group-start' : ''}
+            onCopy={copyMessage} feedback={copyFeedback?.id === entry.send.localId ? copyFeedback.ok : undefined}/>
+        }
         const message = entry.message
         const user = message.authorType === 'user' || message.authorType === 'external_principal'
         const author = displayAgents.find(agent => agent.agentId === message.authorId)
@@ -1234,20 +1280,22 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
         const groupClass = groupedWithPrevious ? groupedWithNext ? ' is-group-middle' : ' is-group-end' : groupedWithNext ? ' is-group-start' : ''
         const senderName = user ? uiAttribute(CURRENT_USER_LABEL) : author?.displayName || message.authorDisplayName || uiAttribute('助手')
         const timeText = new Date(message.createdAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
-        return <article className={`ln-message ${user ? 'is-user' : 'is-assistant'} ${handoff ? 'is-record' : ''}${groupClass}`} key={message.id} data-message-id={message.id} aria-label={`${senderName}，${timeText}`}>
-          {groupedWithNext
+        // Run citations can still find a completed reply after its redundant event line disappears.
+        const completedRun = !user && message.sourceAgentRunId && runById.get(message.sourceAgentRunId)?.status === 'succeeded'
+          ? message.sourceAgentRunId : undefined
+        return <article className={`ln-message ${user ? 'is-user' : 'is-assistant'} ${handoff ? 'is-record' : ''}${groupClass}`} key={message.id}
+          data-message-id={message.id} data-run-id={completedRun} aria-label={`${senderName}，${timeText}`}>
+          {!user && (groupedWithNext
             ? <span className="ln-message-avatar is-placeholder" aria-hidden="true" />
-            : !user && author && onEditAssistant
+            : author && onEditAssistant
               ? <button className="ln-message-avatar" type="button" aria-label={senderName} aria-haspopup="menu"
                   {...bindItem(author.agentId)} onClick={event => {
                     const rect = event.currentTarget.getBoundingClientRect()
                     setChatMenu({ id: author.agentId, point: { x: rect.right, y: rect.bottom } })
                   }}><Avatar agent={author} name={senderName} size={28}/></button>
-              : <span className="ln-message-avatar" aria-hidden="true">{user
-                ? <span className="ln-message-user-avatar">{uiAttribute(CURRENT_USER_LABEL)}</span>
-                : <Avatar agent={author} name={senderName} size={28}/>}</span>}
+              : <span className="ln-message-avatar" aria-hidden="true"><Avatar agent={author} name={senderName} size={28}/></span>)}
           <div className="ln-message-body">
-            {!groupedWithPrevious && <div className="ln-message-header ln-message-author"><span>{senderName}</span><time dateTime={message.createdAt}>{timeText}</time></div>}
+            {!user && !groupedWithPrevious && <div className="ln-message-header ln-message-author"><span>{senderName}</span><time dateTime={message.createdAt}>{timeText}</time></div>}
             {/* 思考、工具行与回复共用一个气泡背景；只有该 run 自己的封口块才能进入这个容器。 */}
             {handoff && messageRuns.length === 0 ? messageContent
               : <div className={`ln-message-content${messageRuns.length ? ' ln-message-with-thinking' : ''}`}>
@@ -1262,7 +1310,7 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
             {message.id===lastMessage?.id && message.authorType==='agent' && currentList?.error && /\.(?:xlsx?|csv|tsv|docx|pptx|pdf|html?|png|jpe?g|webp)\b/i.test(message.body) &&
               <p className="ln-composer-hint" role="status">无法读取交付文件：{currentList.error} <button type="button" onClick={()=>setFileRetry(n=>n+1)}>重新读取</button></p>}
             {message.attachments.length > 0 && snapshot && <MessageAttachments attachments={message.attachments} threadId={snapshot.thread.id} messageId={message.id} loadPreview={onPreviewAttachment} onOpen={attachmentId => onAttachment(message.id, attachmentId)}/>}
-            <div className="ln-message-actions"><button type="button" aria-label={t('复制消息')} title={t('复制消息')} onClick={() => { void copyMessage(message.id, quoted.text) }}><Icon name={copyFeedback?.id === message.id && copyFeedback.ok ? 'check' : 'copy'} size={13}/></button>{copyFeedback?.id === message.id && <span role="status">{copyFeedback.ok ? t('已复制') : t('未能复制，请手动选择消息。')}</span>}{groupedWithPrevious && <time dateTime={message.createdAt}>{timeText}</time>}</div>
+            <div className="ln-message-actions"><button type="button" aria-label={t('复制消息')} title={t('复制消息')} onClick={() => { void copyMessage(message.id, quoted.text) }}><Icon name={copyFeedback?.id === message.id && copyFeedback.ok ? 'check' : 'copy'} size={13}/></button>{copyFeedback?.id === message.id && <span role="status">{copyFeedback.ok ? t('已复制') : t('未能复制，请手动选择消息。')}</span>}{(user || groupedWithPrevious) && <time dateTime={message.createdAt}>{timeText}</time>}</div>
           </div>
         </article>
       })}
@@ -1287,7 +1335,7 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
       {wakeLines.map(line => <p key={`wake:${line.recipientAgentId}`} className="ln-wake-restore" role={line.working ? 'status' : 'alert'} data-state={line.state}>{line.label}</p>)}
       {endedRun?.status === 'failed' && <RunFailure run={endedRun} runs={snapshot?.agentRuns ?? []} agent={displayAgents.find(agent => agent.agentId === endedRun.agentId) ?? null} sending={sending} onRetry={retryHint ? undefined : onRetryRun} retryHint={retryHint} onConfigure={onConfigureRuntime} onOpenRuntimeSetup={onOpenRuntimeSetup} platform={hostPlatform}/>}
       {systemMessages.length > 0 && <details className="ln-system-records"><summary>{t('会话记录')} <span>{systemMessages.length}</span></summary>{systemMessages.map(message => <AgentMarkdown key={message.id} text={message.body}/>)}</details>}
-      </>}
+      </div>}
     </div>
     {hasResults && <ThreadResults entries={resultEntries} onArtifact={onArtifact}
       id={resultsPanelId} labelledBy={resultsTabId} active={activeSegment === 'results'}/>}
@@ -1450,7 +1498,7 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
       </form>}
     </div>
     <ContextActionMenu open={!!chatMenu && menuItems.length > 0} anchor={chatMenu?.point ?? null}
-      title={chatMenu?.id === headerMenuId ? title : menuAgent?.displayName} items={menuItems}
+      title={isHeaderMenu ? title : menuAgent?.displayName} items={menuItems}
       theme={theme} onClose={() => setChatMenu(null)}/>
   </main>
   </AgentCitationContext.Provider>
