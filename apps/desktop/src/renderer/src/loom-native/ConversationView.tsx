@@ -1819,7 +1819,7 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
           {client && modelAgent && onRuntimeSaved && onModelCatalogRetry &&
             <ComposerModelPicker key={JSON.stringify([item?.threadId ?? item?.id, modelAgent.agentId])} client={client} agent={modelAgent}
               permissions={computerAgents} catalog={modelCatalog} theme={theme} onSaved={onRuntimeSaved} onRetry={onModelCatalogRetry}/>}
-        <ComposerVoiceButton key={JSON.stringify([item?.id, threadId])} draft={draft} onDraft={onDraft} onNotice={setChatNotice}/>
+        <ComposerVoiceButton key={`voice:${JSON.stringify([item?.id, threadId])}`} draft={draft} onDraft={onDraft} onNotice={setChatNotice}/>
         <button className="ln-send-button" type="submit" aria-label={sendLabel} title={!hasDraftContent ? (sending ? t('正在发送') : t('先输入消息或添加附件')) : sendLabel} disabled={!hasDraftContent || complexBlocked}>{(sending && !hasDraftContent) || complexBlocked ? <span className="ln-spinner"/> : <Icon name="up" size={17}/>}</button></footer>
       </form>}
     </div>
