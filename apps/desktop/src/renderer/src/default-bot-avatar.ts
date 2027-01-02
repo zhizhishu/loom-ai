@@ -2,23 +2,27 @@ import {
   OPEN_BOT_AVATAR_COLORS,
   OPEN_BOT_AVATAR_SHAPES,
   ORGANIC_AVATAR_COLORS,
+  SPIRIT_BOT_AVATAR_SHAPES,
   openBotAvatarShape,
   type OpenBotAvatarShape,
   type OrganicAvatar
 } from './open-bot-avatar-catalog'
 
-/** Legacy catalog fallback. Never reinterpret a user's saved cat as a LOOM face. */
+/** Only used when the built-in Pi primary has no saved avatar. */
 export const BUILTIN_PRIMARY_BOT_AVATAR = {
-  shapeId: 'cat',
-  color: '#f4c026'
+  shapeId: 'ghost',
+  color: '#ec4899'
 } as const
 
-const SILHOUETTES = ['squircle', 'pebble', 'cloud', 'flower', 'clover', 'sparkle', 'tile', 'blob'] as const
+const SILHOUETTES = [
+  'star', 'clover', 'flower', 'cloud', 'heart', 'teardrop', 'sparkle', 'pebble', 'gem', 'leaf',
+  'blob', 'squircle', 'shield', 'dome', 'egg', 'hex', 'house', 'tablet', 'wedge', 'tile'
+] as const
 
 export interface DefaultBotAvatar {
-  /** Legacy shape and color remain valid for consumers of the upstream engine. */
   shape: OpenBotAvatarShape
   color: string
+  /** For standalone callers that explicitly request an organic face. */
   organic: OrganicAvatar
 }
 
@@ -38,8 +42,8 @@ export function isBuiltinPrimaryAssistant(isBuiltinPiPrimary: boolean | null | u
 
 /**
  * The animated shape and body color for an assistant that has no saved avatar.
- * Both come from the agentId, so one assistant looks the same in every surface
- * and across restarts. `null` means the shipped shape library is unusable: only
+ * The primary is fixed; all other assistants are stable by agentId across
+ * surfaces and restarts. `null` means the shipped shape library is unusable: only
  * then does the caller fall back to the initials badge.
  */
 export function defaultBotAvatar(
@@ -49,21 +53,31 @@ export function defaultBotAvatar(
   const blinkDelay = (stableAvatarHash(`blink:${agentId}`) % 3200) / 1000
   if (isBuiltinPrimaryAssistant(isBuiltinPiPrimary)) {
     const primary = openBotAvatarShape(BUILTIN_PRIMARY_BOT_AVATAR.shapeId)
-    if (primary) return { shape: primary, color: BUILTIN_PRIMARY_BOT_AVATAR.color,
-      organic: { shape: 'loom', color: '#5B5CE6', blinkDelay } }
+    if (primary) {
+      const color = BUILTIN_PRIMARY_BOT_AVATAR.color
+      return { shape: primary, color, organic: { shape: 'loom', color, blinkDelay } }
+    }
   }
-  if (OPEN_BOT_AVATAR_SHAPES.length === 0) return null
-  const shape = OPEN_BOT_AVATAR_SHAPES[
-    stableAvatarHash(`shape:${agentId}`) % OPEN_BOT_AVATAR_SHAPES.length
-  ]
+  const pool = SPIRIT_BOT_AVATAR_SHAPES.length ? SPIRIT_BOT_AVATAR_SHAPES : OPEN_BOT_AVATAR_SHAPES
+  if (pool.length === 0) return null
+  const shape = pool[stableAvatarHash(`shape:${agentId}`) % pool.length]
   // Fold both halves so consecutive ids vary without sharing the palette's low-bit cycle.
   const seed = stableAvatarHash(`organic:${agentId}`)
   const silhouette = SILHOUETTES[((seed ^ (seed >>> 16)) >>> 0) % SILHOUETTES.length]
-  const color = ORGANIC_AVATAR_COLORS[stableAvatarHash(`body:${agentId}`) % ORGANIC_AVATAR_COLORS.length]
-  return { shape, color: defaultBotAvatarColor(agentId), organic: { shape: silhouette, color, blinkDelay } }
+  const organicColor = ORGANIC_AVATAR_COLORS[stableAvatarHash(`body:${agentId}`) % ORGANIC_AVATAR_COLORS.length]
+  return {
+    shape,
+    color: defaultBotAvatarColor(agentId),
+    organic: { shape: silhouette, color: organicColor, blinkDelay }
+  }
 }
 
-/** Legacy engine and resource-failure initial color, never written to the profile. */
+/** Match the speaker accent to the default catalog avatar's body. */
+export function botAccentColor(agentId: string, isBuiltinPiPrimary?: boolean | null): string {
+  return defaultBotAvatar(agentId, isBuiltinPiPrimary)?.color ?? defaultBotAvatarColor(agentId)
+}
+
+/** Body and fallback initial color, never written to the profile. */
 export function defaultBotAvatarColor(agentId: string): string {
   return OPEN_BOT_AVATAR_COLORS[
     stableAvatarHash(`color:${agentId}`) % OPEN_BOT_AVATAR_COLORS.length

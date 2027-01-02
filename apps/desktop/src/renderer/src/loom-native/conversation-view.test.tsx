@@ -4,9 +4,10 @@ import { createRoot } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ThreadClientProvider, type ThreadClient } from '../camp-client'
+import { botAccentColor } from '../default-bot-avatar'
 import type { SpeechRecognitionEventLike } from './voice-draft'
 import type { AgentProfile, ConversationItem, ThreadSnapshot } from './types'
-import type { ActionApprovalView, DomainEventView, LoomArtifact, LoomCandidate, MissionRecord } from '@contracts'
+import { botMemberAvatarRef, type ActionApprovalView, type DomainEventView, type LoomArtifact, type LoomCandidate, type MissionRecord } from '@contracts'
 import { ApprovalRequestCard, ConversationView } from './ConversationView'
 import { ArtifactQuoteChip } from './ArtifactQuote'
 import type { WorkBundle } from './types'
@@ -116,11 +117,11 @@ describe('composer address names the group, not the lead assistant', () => {
     expect(direct).not.toContain('aria-label="提及助手"')
   })
 
-  it('shows the group as stacked member portraits, not one assistant avatar', () => {
+  it('shows the group as a composite title disc and lead creature badge', () => {
     const group = view(snapshot('发版群', [member('a1', 'Nova'), member('a2', 'Iris')]))
-    expect(group).toContain('ln-group-avatar')
+    expect(group).toContain('ln-group-avatar is-composite')
+    expect(group).toContain('ln-group-composite-disc')
     expect(group).toContain('data-agent="a1"')
-    expect(group).toContain('data-agent="a2"')
   })
 })
 
@@ -1121,7 +1122,7 @@ describe('living conversation and message groups', () => {
     expect(listening).toContain('data-face="listening" data-animated="true" data-pokeable="true"')
   })
 
-  it('keeps sidecar replies separate and aligns the only portrait, title and animation at the head of a group', () => {
+  it('keeps sidecar replies separate, names the group once and places its living portrait at the tail', () => {
     const html = view(optionalThread({ messages: [
       reply({ id: 'quick', sequence: 1, sourceAgentRunId: null }), reply({ id: 'head', sequence: 2 }),
       reply({ id: 'middle', sequence: 3 }), reply({ id: 'end', sequence: 4 })
@@ -1129,27 +1130,48 @@ describe('living conversation and message groups', () => {
     const [quick, head, middle, end] = html.match(/<article\b[^>]*data-message-id="[^"]+"[\s\S]*?<\/article>/g) ?? []
     expect(quick).not.toContain('is-group-')
     expect(quick).toContain('class="ln-message-avatar"')
-    expect(quick).not.toContain('data-animated')
+    expect(quick).toContain('data-animated="true"')
     expect(head).toContain('is-group-start')
-    expect(head).toContain('class="ln-message-avatar"')
-    expect(head).toContain('data-animated="true"')
     expect(head).toContain('ln-message-author')
+    expect(head).toContain(`--ln-author-accent:${botAccentColor('a1')}`)
+    expect(head).toMatch(/>Nova<\/span><time datetime="[^"]+"/i)
     expect(middle).toContain('is-group-middle')
-    expect(end).toContain('is-group-end')
-    for (const part of [middle, end]) {
+    for (const part of [head, middle]) {
       expect(part).toContain('ln-message-avatar is-placeholder')
-      expect(part).not.toContain('ln-message-author')
+      expect(part).not.toContain('member-avatar')
     }
+    expect(end).toContain('is-group-end')
+    expect(end).toContain('class="ln-message-avatar"')
+    expect(end).toContain('data-animated="true"')
+    for (const part of [middle, end]) expect(part).not.toContain('ln-message-author')
   })
 
-  it.each(['你好', '新任务：帮我检查文档'])('only suppresses old routing advice with an explicit shell opt-in: %s', draft => {
-    const base = optionalThread({ agentRuns: [thinkingRun()] })
+  it('matches the built-in primary author accent to the pink ghost', () => {
+    const html = view(optionalThread({ messages: [reply()] }), item(), null, {
+      agents: [{ ...nova, isBuiltinPiPrimary: true }]
+    })
+    expect(html).toContain('--ln-author-accent:#ec4899')
+  })
+
+  it('matches a saved bot color even when it overrides the primary ghost', () => {
+    const avatarRef = botMemberAvatarRef('rocket', '#7a7a7a', '00000000-0000-4000-8000-000000000001')
+    const html = view(optionalThread({ messages: [reply()] }), item(), null, {
+      agents: [{ ...nova, isBuiltinPiPrimary: true, avatarRef }]
+    })
+    expect(html).toContain('--ln-author-accent:#7a7a7a')
+  })
+
+  it.each(['你好', '新任务：帮我检查文档', '顺便兼容一下手机', '换个方法：先跑测试'])('leaves routing advice to Dual-Brain when enabled: %s', draft => {
+    const base = optionalThread({ agentRuns: [thinkingRun({ canSteer: true })] })
     const props = { client: testClient, draft }
-    expect(view(base, item(), null, props)).toContain('data-slot="midturn-suggestion"')
+    expect(view(base, item(), null, { ...props, dualBrainAutoRoute: false })).toContain('data-slot="midturn-suggestion"')
     const auto = view(base, item(), null, { ...props, dualBrainAutoRoute: true })
     expect(auto).not.toContain('data-slot="midturn-suggestion"')
-    expect(auto).toContain('data-testid="foreground-open"')
-    expect(auto).toContain('title="无痕临时快问"')
+    expect(auto).not.toContain('data-testid="foreground-open"')
+    expect(auto).not.toContain('data-testid="chat-task-capsule"')
+    expect(auto.match(/data-testid="run-progress-toggle"/g)).toHaveLength(1)
+    expect(auto.match(/class="ln-send-button"/g)).toHaveLength(1)
+    expect(auto).toContain('aria-label="发送消息"')
   })
 })
 
@@ -1252,6 +1274,23 @@ describe('mounted conversation controls', () => {
     expect(key('Escape')).toBe(true)
     expect(active()).toBeUndefined()
     expect(onDraft).toHaveBeenCalledTimes(2)
+    expect(onSend).not.toHaveBeenCalled()
+  })
+
+  it('opens the profile drawer from /model without sending a message or invoking the shell router', async () => {
+    const onToggleProfileDrawer = vi.fn(), onProfile = vi.fn(), onSlashCommand = vi.fn()
+    const { host, key, onSend, onDraft, update } = await mount({ draft: '/model', onToggleProfileDrawer, onProfile, onSlashCommand })
+    const option = host.querySelector('[data-slot="slash-commands"] [role="option"]')!
+    expect(option.querySelector('strong')?.textContent).toBe('/model')
+    expect(option.querySelector('span')?.textContent).toBe('打开角色详情与模型切换')
+    expect(key('Enter')).toBe(true)
+    expect(onToggleProfileDrawer).toHaveBeenCalledOnce()
+    expect(onProfile).not.toHaveBeenCalled()
+    expect(onSlashCommand).not.toHaveBeenCalled()
+    expect(onDraft).toHaveBeenCalledWith('')
+    await update({ draft: '/mo', onToggleProfileDrawer: undefined, onSlashCommand: undefined })
+    expect(key('Tab')).toBe(true)
+    expect(onProfile).toHaveBeenCalledOnce()
     expect(onSend).not.toHaveBeenCalled()
   })
 

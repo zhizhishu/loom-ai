@@ -5,7 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { BusinessEnvironment } from '../business-environment'
 import { ThreadClientProvider } from '../camp-client'
 import { LoomApp } from './LoomApp'
-import type { WorkBundle } from './types'
+import { Inspector } from './Inspector'
+import type { AgentProfile, WorkBundle } from './types'
 import { htmlSourceQuote, withQuote } from './artifact-quote'
 
 ;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -127,6 +128,60 @@ describe('workspace navigation and focus', () => {
     await act(async () => { window.dispatchEvent(new CustomEvent('loom:open-threads')) })
     expect(find('.ln-conversation')).not.toBeNull()
     expect(find('.ln-sidebar')).not.toBeNull()
+  })
+})
+
+describe('conversation profile drawer', () => {
+  const solo: AgentProfile = {
+    agentId: 'solo', displayName: 'Nova', avatarRef: null, accent: null, teamRole: '翻译官',
+    professionalResponsibilities: '', personalityTraits: [], workingPrinciples: '', growthTopic: '',
+    defaultCapabilities: [], presence: 'present', runtimeReadiness: { status: 'ready', blockers: [] },
+    memberOrder: 0, version: 1, createdAt: '', updatedAt: '', removedAt: null,
+    runtimeConfiguration: { adapterKind: 'pi', model: { mode: 'runtime_default' },
+      permissions: { adapterKind: 'pi', schemaVersion: 1, values: {} } }
+  }
+  async function profile(members: AgentProfile[]) {
+    const actions = { onManageMembers: vi.fn(), onManageAssistant: vi.fn(), onMode: vi.fn(), onArtifact: vi.fn() }
+    const { client } = connection().environment
+    await act(async () => root.render(<ThreadClientProvider client={client}>
+      <Inspector {...actions} mode="profile" tab="details" threadId="here" conversationTitle="翻译室"
+        agents={members} agent={solo} activeMembers={members} isGroupConversation={members.length > 1}
+        client={client} bundles={data.bundles} loading={false} expanded={false}
+        runtimeCatalog={{ status: 'ready', models: [] }} onRuntimeSaved={vi.fn()} onModelCatalogRetry={vi.fn()}
+        onTab={vi.fn()} onClose={vi.fn()} onExpand={vi.fn()} onOpenConversation={vi.fn()}/>
+    </ThreadClientProvider>))
+    return actions
+  }
+
+  it('opens on the model controls and keeps library, membership and work actions separate', async () => {
+    const actions = await profile([solo])
+    expect(find('.ln-profile-sheet-hero .ln-avatar')?.style.getPropertyValue('--ln-avatar-size')).toBe('76px')
+    expect(find('.ln-profile-sheet-hero h2')?.textContent).toBe('翻译室')
+    expect(Array.from(document.querySelectorAll('.ln-profile-sheet-tabs [role="tab"]'), tab => tab.textContent))
+      .toEqual(['详情', '资料库', '成员'])
+    expect(find('[data-testid="profile-tab-details"]')?.getAttribute('aria-selected')).toBe('true')
+    expect(find('.ln-profile-model-controls [data-testid="composer-model"]')).not.toBeNull()
+    expect(find('[data-testid="composer-thinking"]')).not.toBeNull()
+    await click('[data-testid="profile-tab-library"]')
+    expect(document.querySelectorAll('.ln-asset-row')).toHaveLength(1)
+    await click('.ln-asset-row')
+    expect(actions.onArtifact).toHaveBeenCalledWith(expect.objectContaining({ artifact: data.bundles[0].artifacts[0] }))
+    await click('[data-testid="profile-tab-members"]')
+    expect(find('.ln-profile-members strong')?.textContent).toBe('Nova')
+    await click('[data-testid="profile-add-member"]')
+    expect(actions.onManageMembers).toHaveBeenCalledOnce()
+    await click('[data-testid="inspector-switch-workbench"]')
+    expect(actions.onMode).toHaveBeenCalledWith('work')
+  })
+
+  it('shows the group roster with a composite hero badge without exposing the lead’s model picker', async () => {
+    const actions = await profile([solo, { ...solo, agentId: 'review', displayName: 'Iris' }])
+    expect(find('.ln-profile-sheet-hero .ln-group-avatar.is-composite .ln-group-composite-disc')).not.toBeNull()
+    expect(document.querySelectorAll('.ln-profile-sheet-hero .ln-group-avatar.is-composite .ln-avatar')).toHaveLength(1)
+    expect(find('[data-testid="composer-model"]')).toBeNull()
+    await click('[data-testid="profile-tab-members"]')
+    await click('.ln-profile-members button:nth-child(2)')
+    expect(actions.onManageAssistant).toHaveBeenCalledWith('review')
   })
 })
 

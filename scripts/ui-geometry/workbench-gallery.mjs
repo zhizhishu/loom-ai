@@ -7,7 +7,7 @@ const views = [
   { key: 'desktop', width: 1440, height: 900, theme: 'day' },
   { key: 'mobile', width: 390, height: 844, theme: 'night' }
 ]
-const stages = ['single-collapsed', 'single-expanded', 'foreground-ask', 'multi-collapsed', 'multi-expanded', 'quick-assistant', 'settings', 'engines', 'mcp', 'computers', 'reader', 'focus']
+const stages = ['single-collapsed', 'single-expanded', 'profile-drawer', 'multi-collapsed', 'multi-expanded', 'quick-assistant', 'settings', 'engines', 'mcp', 'computers', 'reader', 'focus']
 
 // Runtime.evaluate uses returnByValue. Keep the live React node in the page and send only a boolean.
 export async function rememberGalleryEditor(browser) {
@@ -54,6 +54,7 @@ export async function expectGalleryArtifactFocus(browser, selector, stage) {
 export async function captureGallery(browser, origin, out) {
   const q = s => 'document.querySelector(' + JSON.stringify(s) + ')'
   const present = s => `(() => { const e = ${q(s)}; if (!e) return false; const r = e.getBoundingClientRect(); return e.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) && r.width > 0 && r.height > 0 })()`
+  const editor = '.ln-composer textarea:enabled:not([readonly])'
   const waitPresent = s => browser.wait(present(s))
   const click = async s => {
     await waitPresent(s)
@@ -163,27 +164,23 @@ export async function captureGallery(browser, origin, out) {
 
       await click(toggle)
       await browser.wait(q(toggle) + '.getAttribute("aria-expanded") === "true" && document.activeElement === ' + q(toggle))
-      await browser.wait('document.querySelectorAll(".ln-run-list .ln-run-task").length === 1 && !' + q('[data-testid="foreground-ask"]'))
-      await waitPresent('.ln-composer textarea')
+      await browser.wait('document.querySelectorAll(".ln-run-list .ln-run-task").length === 1')
+      await waitPresent(editor)
+      await rememberGalleryEditor(browser)
       shots.push(await shot('gallery-' + view.key + '-single-expanded', view, 'single-running',
         'expanded progress leaves the ordinary draft editable'))
 
-      await click('[data-testid="foreground-open"]')
-      await waitPresent('[data-testid="foreground-ask"]')
-      await waitPresent('[data-testid="foreground-ask-input"]')
-      await browser.wait('!' + q('.ln-composer textarea') + ' && ' + q('[data-testid="foreground-mode-ask"]') + '.getAttribute("aria-pressed") === "true"')
-      await browser.wait('document.activeElement === ' + q('[data-testid="foreground-ask-input"]'))
-
-      await insert('[data-testid="foreground-ask-input"]', '现在进展到哪一步了？')
-      await browser.wait(q('[data-testid="foreground-ask-submit"]') + '?.disabled === false')
-      await click('[data-testid="foreground-ask-submit"]')
-      await waitPresent('[data-testid="foreground-ask-answer"]')
-      await browser.wait(q('[data-testid="foreground-ask-answer"]') + '.textContent.includes("尚未发现阻塞")')
-      await browser.wait(q('[data-testid="foreground-ask-input"]') + '.value === "现在进展到哪一步了？"')
-      shots.push(await shot('gallery-' + view.key + '-foreground-ask', view, 'single-running',
-        'same composer slot: isolated answer and question visible without the main editor'))
-      await click('[data-testid="foreground-close"]')
-      await browser.wait('!' + q('[data-testid="foreground-ask"]') + ' && document.activeElement === ' + q('.ln-composer textarea'))
+      await click('.ln-identity-pill')
+      await waitPresent('.ln-profile-sheet-hero')
+      await browser.wait('document.querySelectorAll(".ln-profile-sheet-tabs [role=tab]").length === 3')
+      await waitPresent('[data-testid="profile-tab-details"][aria-selected="true"]')
+      await waitPresent('[data-testid="inspector-switch-workbench"]')
+      await waitPresent('.ln-profile-model-controls [data-testid="composer-model"]')
+      await browser.wait(q(editor) + ' === window.galleryEditor')
+      shots.push(await shot('gallery-' + view.key + '-profile-drawer', view, 'single-running',
+        'inspector profile drawer open during active run; ordinary composer remains editable'))
+      await click('.ln-inspector-header [aria-label="关闭右侧面板"]')
+      await browser.wait('!' + q('.ln-inspector') + ' && ' + present(editor))
 
       await open(view, 'multi-running')
       await waitPresent(toggle)
@@ -195,9 +192,8 @@ export async function captureGallery(browser, origin, out) {
       await click(toggle)
       await browser.wait('document.querySelectorAll(".ln-run-list .ln-run-task").length === 2 && ' + q(toggle) + '.getAttribute("aria-expanded") === "true"')
       await browser.wait('[\"run-a\", \"run-b\"].every(id => ' + q('.ln-run-list') + '?.querySelector(\'[data-run-id="\' + id + \'"]\'))')
-      await browser.wait('!' + q('[data-testid="foreground-ask"]'))
       shots.push(await shot('gallery-' + view.key + '-multi-expanded', view, 'multi-running',
-        'multi-assistant running; capsule expanded with two assistant rows; no single-chat foreground ask'))
+        'multi-assistant running; capsule expanded with two assistant rows'))
 
       await open(view, 'single-running')
       const quickDrawer = await openSidebar()
@@ -230,7 +226,7 @@ export async function captureGallery(browser, origin, out) {
       await waitPresent('.ln-settings')
       await waitPresent('h1.ln-settings-title')
       await waitPresent('#notification-push-bark-server')
-      const current = view.key === 'mobile' ? '.ln-settings-current-item[aria-current="page"]' : '.ln-settings-item.is-active[aria-current="page"]'
+      const current = view.key === 'mobile' ? '.ln-settings-current .ln-settings-title' : '.ln-settings-item.is-active[aria-current="page"]'
       await waitPresent(current)
       await browser.wait(q('h1.ln-settings-title') + '.textContent.trim() === "偏好设置" && ' + q(current) + '?.textContent.trim() === "偏好设置"')
       shots.push(await shot('gallery-' + view.key + '-settings', view, 'single-running',

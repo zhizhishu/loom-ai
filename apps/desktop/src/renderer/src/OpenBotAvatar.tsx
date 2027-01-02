@@ -88,7 +88,7 @@ export interface OpenBotAvatarOptions {
   definition: AvatarDefinition
   /** Body color, `#rrggbb` or any CSS color. */
   color: string
-  /** Legacy catalog animation, independent of the organic face states. */
+  /** Explicit engine mood, overriding the one inferred from the living state. */
   motion?: AvatarMotion
   /** Accessible name; empty string marks the avatar decorative. */
   label: string
@@ -158,20 +158,33 @@ export interface LivingAvatarProps {
 export interface OpenBotAvatarProps extends OpenBotAvatarOptions, LivingAvatarProps {
   agentId?: string
   className?: string
-  /** Display-only default. Persisted catalog choices still use their exact engine definition. */
+  /** Optional standalone SVG face instead of the catalog engine. */
   organic?: OrganicAvatar
 }
 
 const SHAPE_EYE_CALIBRATION: Record<OrganicAvatar['shape'], { cx: number; cy: number; gap: number; scale: number }> = {
-  loom: { cx: 50, cy: 48, gap: 29, scale: .98 },
-  blob: { cx: 50, cy: 45, gap: 29, scale: .98 },
-  squircle: { cx: 50, cy: 45, gap: 29, scale: .98 },
-  pebble: { cx: 49, cy: 45, gap: 29, scale: .96 },
-  cloud: { cx: 50, cy: 48, gap: 28, scale: .88 },
-  flower: { cx: 50, cy: 48, gap: 28, scale: .88 },
-  clover: { cx: 50, cy: 48, gap: 28, scale: .88 },
-  sparkle: { cx: 50, cy: 48, gap: 25, scale: .78 },
-  tile: { cx: 50, cy: 45, gap: 29, scale: .96 }
+  loom: { cx: 50, cy: 48, gap: 29, scale: 0.98 },
+  blob: { cx: 50, cy: 45, gap: 29, scale: 0.98 },
+  cloud: { cx: 50, cy: 48, gap: 28, scale: 0.88 },
+  square: { cx: 50, cy: 45, gap: 29, scale: 0.96 },
+  sparkle: { cx: 50, cy: 48, gap: 25, scale: 0.78 },
+  clover: { cx: 50, cy: 48, gap: 28, scale: 0.88 },
+  heart: { cx: 48, cy: 43, gap: 26, scale: 0.85 },
+  flower: { cx: 50, cy: 48, gap: 28, scale: 0.88 },
+  teardrop: { cx: 50, cy: 56, gap: 26, scale: 0.84 },
+  tablet: { cx: 50, cy: 46, gap: 28, scale: 0.92 },
+  wedge: { cx: 54, cy: 55, gap: 25, scale: 0.82 },
+  house: { cx: 52, cy: 52, gap: 26, scale: 0.86 },
+  star: { cx: 50, cy: 48, gap: 25, scale: 0.78 },
+  hex: { cx: 50, cy: 46, gap: 28, scale: 0.90 },
+  squircle: { cx: 50, cy: 45, gap: 29, scale: 0.98 },
+  pebble: { cx: 49, cy: 45, gap: 29, scale: 0.96 },
+  shield: { cx: 50, cy: 44, gap: 27, scale: 0.88 },
+  gem: { cx: 50, cy: 48, gap: 26, scale: 0.85 },
+  dome: { cx: 50, cy: 52, gap: 28, scale: 0.90 },
+  leaf: { cx: 52, cy: 48, gap: 26, scale: 0.84 },
+  egg: { cx: 50, cy: 52, gap: 27, scale: 0.88 },
+  tile: { cx: 50, cy: 45, gap: 29, scale: 0.96 }
 }
 
 const WIGGLE = new Set<BotLivingState>(['thinking', 'working', 'searching', 'spawning'])
@@ -257,13 +270,19 @@ export function LivingAvatarFrame({ livingState, thinking, showRunningDot, showP
   </span>
 }
 
+function catalogMotionForState(state: BotLivingState): AvatarMotion {
+  if (state === 'finished') return 'happy'
+  if (state === 'thinking' || state === 'working' || state === 'searching' || state === 'spawning') return 'thinking'
+  return 'idle'
+}
+
 export function OpenBotAvatar(props: OpenBotAvatarProps): React.JSX.Element {
   const { organic, className, agentId, label, idleAnimated } = props
   return <LivingAvatarFrame {...props} className={className ? `open-bot-avatar ${className}` : 'open-bot-avatar'}>
     {(state, motion) => organic
       ? <OrganicFace face={organic} label={label} agentId={agentId ?? (label || String(organic.blinkDelay))}
-          state={state} animate={motion && (state !== 'idle' || !!idleAnimated)}/>
-      : <CatalogFace {...props} motion={props.motion ?? (state === 'thinking' ? 'thinking' : 'idle')} reducedMotion={!motion}/>}
+          state={state} animate={motion && (state !== 'idle' || !!idleAnimated)} followPointer={props.followPointer ?? true}/>
+      : <CatalogFace {...props} motion={props.motion ?? catalogMotionForState(state)} reducedMotion={!motion}/>}
   </LivingAvatarFrame>
 }
 
@@ -293,15 +312,91 @@ function LivingEyes({ state, halfGap, closed }: { state: BotLivingState; halfGap
         d={state === 'finished' ? 'M-4.5 2Q0 -5.5 4.5 2' : 'M-4 -4L4 4M4 -4L-4 4'}/>)}
     </g>
     case 'drowsy': return <>{[-halfGap, halfGap].map(x => <rect key={x} x={x - 6} y="-2" width="12" height="4" rx="2" opacity=".88"/>)}</>
-    default: return <g className="ln-living-blink" data-closed={closed || undefined} fill="#fffdf9">
+    default: return <g className="ln-living-blink" data-closed={closed || undefined} fill="#fff3f8">
+      {!closed && <>
+        <ellipse cx={-halfGap - 8.5} cy="12.5" rx="5.2" ry="2.6" fill="#ff8ec6" fillOpacity="0.26"/>
+        <ellipse cx={halfGap + 8.5} cy="12.5" rx="5.2" ry="2.6" fill="#ff8ec6" fillOpacity="0.26"/>
+      </>}
       {[-halfGap, halfGap].map(x => <rect key={x} data-eye={x < 0 ? 'left' : 'right'} x={x - 6} y="-13.2" width="12" height="26.4" rx="6"/>)}
+      {!closed && [-halfGap, halfGap].map(x => <circle key={x} cx={x - 1.6} cy="-7.5" r="2.4" fill="white"/>)}
     </g>
   }
 }
 
-function OrganicFace({ face, label, agentId, state, animate }: {
-  face: OrganicAvatar; label: string; agentId: string; state: BotLivingState; animate: boolean
+type GazeTarget = {
+  svgEl: SVGSVGElement
+  eyesGroupEl: SVGGElement
+  bodyGroupEl: SVGGElement
+  x: number
+  y: number
+}
+
+const gazeTargets = new Set<GazeTarget>()
+let gazeFrame: number | null = null
+let pointerX = 0, pointerY = 0
+
+function updateGaze() {
+  gazeFrame = null
+  // Read each center once per frame, before any writes. Scrolling and resizing cannot leave stale bounds.
+  for (const target of gazeTargets) {
+    const { left, top, width, height } = target.svgEl.getBoundingClientRect()
+    const dx = pointerX - left - width / 2
+    const dy = pointerY - top - height / 2
+    const distance = Math.max(64, Math.hypot(dx, dy))
+    target.x = dx / distance
+    target.y = dy / distance
+  }
+  for (const { eyesGroupEl, bodyGroupEl, x, y } of gazeTargets) {
+    eyesGroupEl.style.transform = `translate3d(${x * 3.8}px, ${y * 3.8}px, 0)`
+    bodyGroupEl.style.transform = `translate3d(${x * 1.1}px, ${y * 1.1}px, 0)`
+  }
+}
+
+function onGazeMove(event: PointerEvent) {
+  pointerX = event.clientX
+  pointerY = event.clientY
+  gazeFrame ??= window.requestAnimationFrame(updateGaze)
+}
+
+function resetGaze({ eyesGroupEl, bodyGroupEl }: GazeTarget) {
+  eyesGroupEl.style.transform = ''
+  bodyGroupEl.style.transform = ''
+}
+
+function onGazeBlur() {
+  if (gazeFrame !== null) window.cancelAnimationFrame(gazeFrame)
+  gazeFrame = null
+  gazeTargets.forEach(resetGaze)
+}
+
+function trackGaze(svgEl: SVGSVGElement, eyesGroupEl: SVGGElement, bodyGroupEl: SVGGElement) {
+  const target = { svgEl, eyesGroupEl, bodyGroupEl, x: 0, y: 0 }
+  gazeTargets.add(target)
+  if (gazeTargets.size === 1) {
+    window.addEventListener('pointermove', onGazeMove, { passive: true })
+    window.addEventListener('blur', onGazeBlur, { passive: true })
+  }
+  return () => {
+    gazeTargets.delete(target)
+    resetGaze(target)
+    if (gazeTargets.size) return
+    window.removeEventListener('pointermove', onGazeMove)
+    window.removeEventListener('blur', onGazeBlur)
+    onGazeBlur()
+  }
+}
+
+function OrganicFace({ face, label, agentId, state, animate, followPointer }: {
+  face: OrganicAvatar; label: string; agentId: string; state: BotLivingState; animate: boolean; followPointer: boolean
 }) {
+  const svg = useRef<SVGSVGElement>(null)
+  const eyes = useRef<SVGGElement>(null)
+  const body = useRef<SVGGElement>(null)
+  useEffect(() => {
+    if (animate && followPointer && svg.current && eyes.current && body.current) {
+      return trackGaze(svg.current, eyes.current, body.current)
+    }
+  }, [animate, followPointer])
   const closed = useIrregularBlink(agentId, animate && BLINK.has(state))
   const uid = `loom-face-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`
   const { color, shape } = face
@@ -310,27 +405,30 @@ function OrganicFace({ face, label, agentId, state, animate }: {
   const active = WIGGLE.has(state) || state === 'waiting'
   const bodyClass = state === 'streaming' ? 'ln-living-sway' : active ? 'ln-living-breathe' : 'ln-living-idle'
   const fastOrbit = active || state === 'streaming' || state === 'listening'
-  return <svg data-organic-shape={shape} viewBox="0 0 100 100" width="100%" height="100%" role={label ? 'img' : undefined}
+  const hasSatellite = shape === 'loom' || /^#(?:0f172a|2a2d34)$/i.test(color)
+  return <svg ref={svg} data-organic-shape={shape} viewBox="0 0 100 100" width="100%" height="100%" role={label ? 'img' : undefined}
       aria-label={label || undefined} aria-hidden={!label || undefined} focusable="false">
       <defs>
-        <radialGradient id={uid} cx="38%" cy="30%" r="72%">
-          <stop offset="0%" stopColor={`color-mix(in srgb, ${color} 94%, #fffbf5)`}/>
-          <stop offset="56%" stopColor={color}/>
-          <stop offset="100%" stopColor={`color-mix(in srgb, ${color} 90%, #1d1815)`}/>
+        <radialGradient id={uid} cx="36%" cy="26%" r="76%">
+          <stop offset="0%" stopColor={`color-mix(in srgb, ${color} 80%, #fff7fb)`}/>
+          <stop offset="54%" stopColor={color}/>
+          <stop offset="100%" stopColor={`color-mix(in srgb, ${color} 82%, #140f1d)`}/>
         </radialGradient>
-        <radialGradient id={`${uid}-gloss`} cx="36%" cy="28%" r="58%">
-          <stop stopColor="#fffdf9" stopOpacity="0.05"/><stop offset="100%" stopColor="#fffdf9" stopOpacity="0"/>
+        <radialGradient id={`${uid}-gloss`} cx="34%" cy="24%" r="54%">
+          <stop offset="0%" stopColor="#fffdf9" stopOpacity="0.22"/><stop offset="100%" stopColor="#fffdf9" stopOpacity="0"/>
         </radialGradient>
       </defs>
-      <g className={bodyClass}>
+      <g ref={body} className={`ln-living-body ${bodyClass}`}>
         <path d={path} fill={`url(#${uid})`}/>
         <path d={path} fill={`url(#${uid}-gloss)`} stroke="#000" strokeOpacity="0.06" strokeWidth="1.2" strokeLinejoin="round"/>
         <g data-testid={`living-face-${state}`} fill="white"
           transform={`translate(${cx} ${cy}) scale(${state === 'listening' ? scale * 1.06 : scale})`}>
-          <LivingEyes state={state} halfGap={gap / 2} closed={closed}/>
+          <g ref={eyes} className="ln-living-gaze">
+            <LivingEyes state={state} halfGap={gap / 2} closed={closed}/>
+          </g>
         </g>
       </g>
-      {shape === 'loom' && <g transform="translate(50 50) scale(1 .88)">
+      {hasSatellite && <g transform="translate(50 50) scale(1 .88)">
         <g className={fastOrbit ? 'rok-orb-satellite rok-orb-satellite-active' : 'rok-orb-satellite'}>
           <circle cx="44" r="4.6" fill={`color-mix(in srgb, ${color} 44%, white)`} stroke="#0f172a" strokeOpacity=".14" strokeWidth=".7"/>
         </g>
@@ -338,7 +436,7 @@ function OrganicFace({ face, label, agentId, state, animate }: {
     </svg>
 }
 
-/** Upstream engine remains mounted only for an explicit catalog choice. */
+/** Default and saved bot avatars share the same engine host. */
 function CatalogFace({
   definition,
   color,
@@ -375,5 +473,5 @@ function CatalogFace({
       reducedMotion: !animate
     })
   }, [definition, color, motion, label, followPointer, still, animate])
-  return <span ref={host} className="ln-living-catalog"/>
+  return <span ref={host} className="ln-living-catalog" data-bot-shape={definition.id} data-bot-color={color}/>
 }

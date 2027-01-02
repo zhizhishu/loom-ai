@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ThreadClient } from '../camp-client'
 import { OpenBotAvatar } from '../OpenBotAvatar'
+import { LoomMark } from './Avatar'
 import { AvatarCropDialog } from '../AvatarCropDialog'
 import { normalizeMemberAvatarSource, type NormalizedMemberAvatarSource } from '../member-avatar-image'
 import { avatarDisplayStyle } from '../member-avatar-crop'
@@ -14,7 +15,7 @@ import {
   saveAssistantUploadedAvatar,
   assistantAvatarErrorKey
 } from './assistant-avatar'
-import { UiText, getInterfaceLanguage, uiAttribute } from '../interface-language'
+import { UiText, getInterfaceLanguage, uiAttribute, useInterfaceLanguage } from '../interface-language'
 
 const han = /[\u3400-\u9fff]/u
 function avatarErrorText(cause: unknown, fallback: string): string {
@@ -40,10 +41,13 @@ export function AssistantAvatarPicker({ client, value, disabled, onBusyChange, o
   onBusyChange?(busy: boolean): void
   onChange(value: string | null): void
 }) {
+  const en = useInterfaceLanguage() === 'en'
   const saved = assistantAvatarChoice(value)
   const fallback = ASSISTANT_AVATAR_SHAPES[0] ?? null
-  const [shapeId, setShapeId] = useState(saved?.shapeId ?? fallback?.id ?? '')
-  const [color, setColor] = useState(saved?.color ?? fallback?.defaultColor ?? '#f97316')
+  const initialShapeId = saved?.shapeId ?? fallback?.id ?? ''
+  const initialColor = saved?.color ?? fallback?.defaultColor ?? ASSISTANT_AVATAR_COLORS[0]
+  const [shapeId, setShapeId] = useState(initialShapeId)
+  const [color, setColor] = useState(initialColor)
   const [busy, setBusy] = useState(false)
   const [cropSource, setCropSource] = useState<NormalizedMemberAvatarSource | null>(null)
   const [previewShape, setPreviewShape] = useState(false)
@@ -51,15 +55,15 @@ export function AssistantAvatarPicker({ client, value, disabled, onBusyChange, o
   const { url, image, loading } = useManagedAvatarUrl(picture, 'icon', client?.memberAvatars?.read ?? null)
   const [error, setError] = useState('')
   const attempt = useRef(0)
+  // Older saved shapes can still be previewed and reapplied outside the grid.
   const shape = openBotAvatarShape(shapeId) ?? fallback
 
   useEffect(() => () => { attempt.current++ }, [])
   useEffect(() => {
     setPreviewShape(false)
-    if (!saved) return
-    setShapeId(saved.shapeId)
-    setColor(saved.color)
-  }, [value, saved?.shapeId, saved?.color])
+    setShapeId(initialShapeId)
+    setColor(initialColor)
+  }, [value, initialShapeId, initialColor])
   useEffect(() => {
     onBusyChange?.(busy || Boolean(cropSource))
     return () => onBusyChange?.(false)
@@ -112,6 +116,12 @@ export function AssistantAvatarPicker({ client, value, disabled, onBusyChange, o
         : <OpenBotAvatar definition={shape.definition} color={color} label="" followPointer className="ln-assistant-avatar-stage"/>}
     </div>
     <div className="ln-assistant-avatar-body">
+      <button type="button" className="ln-assistant-avatar-auto" disabled={disabled || busy}
+        onClick={() => onChange(null)}>
+        <LoomMark/>{uiAttribute(en
+          ? 'Automatic avatar (sakura-pink Little Q for the primary Pi assistant, colorful spirits for other assistants)'
+          : '自动头像（Pi 主助手用樱花粉小 Q，其他助手自动匹配小精灵）')}
+      </button>
       <div className="ln-assistant-avatar-shapes" role="group" aria-label={uiAttribute("头像外形")}>
         {ASSISTANT_AVATAR_SHAPES.map(item => <button key={item.id} type="button" className="ln-assistant-avatar-shape"
           aria-pressed={!picture && item.id === shape.id} aria-label={item.name} title={item.name} disabled={disabled || busy}

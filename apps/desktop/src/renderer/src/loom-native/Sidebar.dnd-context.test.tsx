@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, type ReactElement } from 'react'
+import { act, createRef, type ReactElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ContextActionMenu } from './ContextActionMenu'
@@ -39,6 +39,30 @@ afterEach(async () => {
 const buttons = () => Array.from(document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'))
 
 describe('会话列表排序和操作菜单', () => {
+  it('labels mixed runs without wrapping or moving rows, and exposes one assistant shortcut', async () => {
+    const navigation = {
+      attentionCount: 0, apps: [], searchRef: createRef<HTMLButtonElement>(), settingsRef: createRef<HTMLButtonElement>(),
+      appsRef: createRef<HTMLButtonElement>(), onSearch: vi.fn(), onSettings: vi.fn(), onWork: vi.fn(), onLibrary: vi.fn(),
+      onCreateAssistant: vi.fn(), onQuickAsk: vi.fn(), quickAskUnavailable: false,
+      profile: { shortcutKey: 'Ctrl', onSettings: vi.fn() }, updateBadge: null
+    }
+    const items = [room, assistant, { ...room, id: 'r2', threadId: 'r2' }, { ...assistant, id: 'agent:a2', agentId: 'a2' }]
+    await mount(<Sidebar {...base} items={items} navigation={navigation} onReorder={vi.fn()}/>)
+    const rows = host.querySelectorAll<HTMLElement>('.ln-conversations > .ln-conversation-row')
+    expect(Array.from(rows, row => row.dataset.sortableId)).toEqual(items.map(item => item.id))
+    expect(host.querySelectorAll('.ln-sidebar-section-head button')).toHaveLength(1)
+    expect(host.querySelector('.ln-sidebar-work')?.textContent).toBe('')
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="sidebar-new-chat-pill"]')!.click()
+      host.querySelector<HTMLButtonElement>('[data-testid="sidebar-library-pill"]')!.click()
+      host.querySelector<HTMLButtonElement>('.ln-sidebar-section-head button')!.click()
+    })
+    expect(base.onCreate).toHaveBeenCalledOnce()
+    expect(navigation.onLibrary).toHaveBeenCalledOnce()
+    expect(navigation.onCreateAssistant).toHaveBeenCalledOnce()
+    expect(base.onSelect).not.toHaveBeenCalled()
+  })
+
   it('保留传入的手动顺序，拖拽只回传可见的普通行', async () => {
     const onReorder = vi.fn()
     const newer = { ...room, id: 'r2', threadId: 'r2', updatedAt: '2026-12-10T10:00:00Z' }
@@ -46,7 +70,7 @@ describe('会话列表排序和操作菜单', () => {
     await mount(<Sidebar {...base} agents={[primary]} items={[room, assistant, newer]} onReorder={onReorder}/>)
     const rows = Array.from(host.querySelectorAll<HTMLElement>('[data-sortable-id]'))
     expect(rows.map(row => row.dataset.sortableId)).toEqual(['r1', 'r2'])
-    expect(host.querySelector('.ln-primary-hero')).not.toBeNull()
+    expect(host.querySelector('.ln-conversations > .ln-primary-hero')).not.toBeNull()
     Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => rows[1] })
     const pointer = (type: string, clientY: number) => new PointerEvent(type, { bubbles: true, button: 0, pointerId: 1, pointerType: 'mouse', clientY })
     await act(async () => {

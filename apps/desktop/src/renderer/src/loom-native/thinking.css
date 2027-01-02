@@ -1,37 +1,21 @@
 @layer components {
-.ln-message-with-thinking {
+.ln-conversation .ln-thinking-bubble {
   box-sizing: border-box;
   min-width: 0;
   max-width: 100%;
-  width: fit-content;
-  padding: 12px 16px;
-  border-radius: 14px;
-  background: var(--ln-bubble);
-}
-
-.ln-message-with-thinking .ln-markdown > p:last-child {
-  margin-bottom: 0;
-}
-
-.ln-thinking-bubble {
-  box-sizing: border-box;
-  min-width: 0;
-  max-width: 100%;
-  margin: 0 0 4px;
-  font-size: 13px;
-  line-height: 20px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  font-size: 12px;
+  line-height: 18px;
   color: var(--ln-muted);
 }
 
 .ln-thinking-pulse {
   min-width: 0;
   max-width: 100%;
-}
-
-/* 工具卡/回复紧跟思考块时不再叠一份间距；思考行默认收起，只在原位留一行摘要。 */
-.ln-message-with-thinking > .ln-thinking-bubble:last-child,
-.ln-thinking-bubble:has(+ .ln-chat-tools-shell) {
-  margin-bottom: 0;
 }
 
 /* 折叠体：外层 grid 0fr -> 1fr，hidden 时仍保持 grid，退出动画能跑完再切 visibility。 */
@@ -62,9 +46,8 @@
   padding: var(--ln-space-2) var(--ln-space-3);
   overflow-y: auto;
   overscroll-behavior: contain;
-  border: 1px solid color-mix(in srgb, var(--ln-text) 7%, transparent);
-  border-radius: var(--ln-radius-md);
-  background: color-mix(in srgb, var(--ln-bg) 52%, transparent);
+  border-radius: var(--ln-radius-lg);
+  background: var(--ln-soft-fill);
   color: color-mix(in srgb, var(--ln-text) 38%, var(--ln-muted));
   font-family: inherit;
   font-size: 13px;

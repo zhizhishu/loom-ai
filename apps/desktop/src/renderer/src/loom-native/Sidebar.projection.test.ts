@@ -37,6 +37,17 @@ describe('会话列表直接使用传入的名册', () => {
     expect(html).not.toContain('Retired')
   })
 
+  it('shows the brand and section labels, reserving timestamps for chat rows', () => {
+    const html = renderToStaticMarkup(createElement(Sidebar, {
+      agents, items: items.map(item => ({ ...item, updatedAt: '2026-12-10T10:00:00Z' })), selectedId: null,
+      loading: false, onSelect: vi.fn(), onCreate: vi.fn(), onCollapse: vi.fn()
+    }))
+    expect(html).toContain('class="ln-brand-mark"')
+    expect(html).toContain('>助手</div>')
+    expect(html).toContain('>对话与群组</div>')
+    expect(html.match(/<time>/g)).toHaveLength(1)
+  })
+
   it('lifts the flagged built-in assistant into a hero even when it is not first', () => {
     const html = renderSidebar()
     expect(html).toContain('ln-primary-hero')

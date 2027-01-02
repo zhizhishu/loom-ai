@@ -14,7 +14,7 @@ import {
 } from '../member-avatar-image'
 import {
   OPEN_BOT_AVATAR_COLORS,
-  OPEN_BOT_AVATAR_SHAPES,
+  SPIRIT_BOT_AVATAR_SHAPES,
   openBotAvatarShape,
   type OpenBotAvatarShape
 } from '../open-bot-avatar-catalog'
@@ -34,11 +34,8 @@ export function assistantAvatarErrorKey(cause: unknown): string | null {
 /** The same still edge the managed member avatar path already accepts. */
 const ASSISTANT_AVATAR_STILL_EDGE = 512
 
-/**
- * The whole curated upstream shape library plus its palette. A shape carries no
- * name, role or person: applying one only writes the ref the user picked.
- */
-export const ASSISTANT_AVATAR_SHAPES: readonly OpenBotAvatarShape[] = OPEN_BOT_AVATAR_SHAPES
+/** Only new choices are filtered. Reading and saving still use the full catalog. */
+export const ASSISTANT_AVATAR_SHAPES: readonly OpenBotAvatarShape[] = SPIRIT_BOT_AVATAR_SHAPES
 export const ASSISTANT_AVATAR_COLORS = OPEN_BOT_AVATAR_COLORS
 
 type AvatarStore = Pick<ThreadClient, 'memberAvatars'>

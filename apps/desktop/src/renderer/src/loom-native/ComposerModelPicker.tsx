@@ -67,7 +67,7 @@ export function explicitModelSelection(row: ModelDescriptor, adapterKind?: strin
 
 type PickerProps = {
   client: ThreadClient; agent: AgentProfile; permissions?: ComputerAgentPort | null; catalog: ComposerModelCatalog
-  theme?: 'day' | 'night'; onSaved: RuntimeSaved; onRetry(): void; onUnconfirmed?(): void; surface?: 'composer' | 'settings'
+  theme?: 'day' | 'night'; menuSide?: 'top' | 'bottom'; onSaved: RuntimeSaved; onRetry(): void; onUnconfirmed?(): void; surface?: 'composer' | 'settings'
 }
 
 export function ComposerModelPicker(props: PickerProps) {
@@ -82,7 +82,7 @@ type Review = {
 }
 type Operation = { version: number; intent?: string }
 
-function ModelPicker({ client, agent: profile, permissions, catalog, theme = 'day', onSaved, onRetry, onUnconfirmed, surface = 'composer' }: PickerProps) {
+function ModelPicker({ client, agent: profile, permissions, catalog, theme = 'day', menuSide = 'top', onSaved, onRetry, onUnconfirmed, surface = 'composer' }: PickerProps) {
   const t = useUiText()
   const [busy, setBusy] = useState<'save' | 'read' | null>(null)
   const [notice, setNotice] = useState<{ version: number; error?: boolean; text: string } | null>(null)
@@ -283,7 +283,7 @@ function ModelPicker({ client, agent: profile, permissions, catalog, theme = 'da
       onClick={event => { if (event.button === 0 && !event.ctrlKey) setMenu(current => current ?? 'model') }}>
       <span className="ln-composer-picker-label">{surface === 'composer' ? shortLabel : label}</span><Icon name={surface === 'composer' ? 'down' : 'sparkle'} size={14}/>
     </button></Menu.Trigger><Menu.Portal><div className="ln-portal" data-theme={theme}>
-    <Menu.Content className="ln-choice-menu" side="top" align="start" sideOffset={6} collisionPadding={8} aria-labelledby={undefined}
+    <Menu.Content className="ln-choice-menu" side={menuSide} align="start" sideOffset={6} collisionPadding={8} aria-labelledby={undefined}
       aria-label={menu === 'access' ? t('助手操作模式') : t('模型')} style={{ maxWidth: 'calc(100vw - 16px)', maxHeight: 'var(--radix-dropdown-menu-content-available-height)', overflowY: 'auto' }}
       onEscapeKeyDown={event => {
         if (composing.current || event.isComposing || event.keyCode === 229) event.preventDefault()
@@ -330,7 +330,7 @@ function ModelPicker({ client, agent: profile, permissions, catalog, theme = 'da
       disabled={unavailable} title={hint}>
       <span className="ln-composer-picker-label">{shownLevel && !(explicit && !selected) ? t('思考：{0}', displayLevel(shownLevel)) : t('思考')}</span><Icon name="bulb" size={16}/>
     </button></Menu.Trigger><Menu.Portal><div className="ln-portal" data-theme={theme}>
-      <Menu.Content className="ln-choice-menu" side="top" align="end" sideOffset={6} collisionPadding={8}
+      <Menu.Content className="ln-choice-menu" side={menuSide} align="end" sideOffset={6} collisionPadding={8}
         aria-label={t('思考档位')} style={{ maxWidth: 'calc(100vw - 16px)', maxHeight: 'var(--radix-dropdown-menu-content-available-height)', overflowY: 'auto' }}>
         {reviewPanel}
         {thinking.map(option => <div key={option.key}><Menu.Label>{thinking.length === 1 ? t('思考档位') : option.label}</Menu.Label>

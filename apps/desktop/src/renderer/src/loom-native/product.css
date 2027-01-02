@@ -9,6 +9,39 @@
 .ln-frame{background:var(--ln-bg);border:0;box-shadow:none}
 .ln-sidebar{background:var(--ln-side)}
 .ln-conversation{background:var(--ln-bg)}
+
+/* Keep the actions in view; only the flat conversation list scrolls. */
+.ln-sidebar-brand { display:flex; align-items:center; gap:4px; }
+.ln-sidebar-head .ln-sidebar-work:not(:hover) { color:var(--ln-muted); }
+.ln-sidebar-quick-actions { display:grid; gap:5px; flex:none; padding:8px 12px 4px; }
+.ln-new-chat-pill,.ln-library-pill {
+  display:flex; align-items:center; gap:10px; border-radius:999px; white-space:nowrap;
+  font-size:14px; font-weight:500; text-align:start;
+}
+.ln-new-chat-pill {
+  background:var(--ln-surface, #ffffff); border:1px solid color-mix(in srgb,var(--ln-line) 70%,transparent);
+  min-height:40px; padding:6px 14px 6px 8px; box-shadow:0 1px 3px rgba(15,23,42,0.04);
+}
+.ln-app[data-theme=night] .ln-new-chat-pill { --ln-surface:var(--ln-elevated); }
+.ln-new-chat-pill>span {
+  display:grid; place-items:center; width:24px; height:24px; border-radius:50%; background:#2b8eff; color:white;
+}
+.ln-new-chat-pill:hover { border-color:color-mix(in srgb,var(--ln-text) 18%,transparent); }
+.ln-library-pill { min-height:36px; padding:6px 12px; gap:13px; }
+.ln-library-pill:hover:enabled { background:var(--ln-hover); }
+.ln-sidebar-section-head {
+  display:flex; align-items:center; justify-content:space-between; min-height:32px; padding-inline:10px 4px;
+  font-size:12px; font-weight:600; color:var(--ln-muted); white-space:nowrap;
+}
+.ln-conversation-row+.ln-sidebar-section-head { margin-top:10px; }
+.ln-sidebar-section-head .ln-icon-button { width:26px; height:26px; border-radius:50%; }
+.ln-sidebar-section-head svg { width:15px; height:15px; }
+@container sidebar (max-width:260px) {
+  html[data-loom-platform=darwin] .ln-sidebar .ln-sidebar-head { margin-top:env(titlebar-area-height,36px); padding-inline:10px; }
+}
+@media(max-width:420px) {
+  html[data-loom-platform=win32] .ln-sidebar .ln-sidebar-head { margin-top:env(titlebar-area-height,44px); padding-right:10px; }
+}
 .ln-surface-dialog.ln-rename-dialog{width:min(400px,calc(100vw - 32px))}
 .ln-rename-dialog>form{padding:18px 22px;overflow:auto}
 .ln-rename-dialog .ln-form-actions{border-top:0;padding-top:0}
@@ -119,6 +152,62 @@ button.ln-toggle::after{content:"";position:absolute;inset:-11px -3px;background
 .ln-computer-grant-row strong { font-size:12px; }
 .ln-computer-grant-row small { font-size:12px; color:var(--ln-muted); }
 .ln-computer-mode{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin:10px 0}.ln-computer-mode>span{font-size:12px;color:var(--ln-muted);margin-right:auto}
+
+/* Conversation profile shares the dock's scrollport and header, not its workspace tabs. */
+.ln-profile-workbench {
+  display:inline-flex; align-items:center; gap:6px; min-height:32px; padding:4px 12px; border-radius:999px;
+  font-size:12px; color:var(--ln-muted); background:var(--ln-soft-fill); white-space:nowrap;
+}
+.ln-workspace-dock .ln-inspector-scroll.ln-profile-scroll { scrollbar-gutter:stable both-edges; }
+.ln-profile-sheet-hero { display:flex; align-items:center; flex-direction:column; padding:16px 0 22px; text-align:center; }
+.ln-profile-sheet-hero h2 { margin-top:14px; font-size:19px; font-weight:700; line-height:1.4; }
+.ln-profile-sheet-hero p { margin-top:4px; color:var(--ln-muted); font-size:13px; }
+.ln-profile-sheet-hero :is(h2,p) { max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.ln-profile-sheet { max-width:480px; margin-inline:auto; padding-bottom:max(24px,env(safe-area-inset-bottom)); }
+.ln-profile-sheet-tabs {
+  display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); max-width:308px; margin:0 auto 20px; padding:4px;
+  background:var(--ln-soft-fill); border-radius:999px;
+}
+.ln-profile-sheet-tabs button {
+  min-height:34px; padding:4px; border-radius:999px; color:var(--ln-muted); white-space:nowrap; font-size:13px; font-weight:500;
+}
+.ln-profile-sheet-tabs button[aria-selected=true] { color:var(--ln-text); background:var(--ln-elevated); box-shadow:var(--ln-shadow); }
+.ln-profile-sheet-tabs button:hover { color:var(--ln-text); }
+.ln-profile-card,.ln-profile-actions-list,.ln-profile-members {
+  border-radius:var(--ln-radius-surface); border:1px solid var(--ln-soft-line); background:var(--ln-elevated);
+}
+.ln-profile-card { margin-bottom:12px; padding:14px; }
+.ln-profile-card h3 { margin-bottom:10px; font-size:12px; font-weight:600; color:var(--ln-muted); }
+.ln-profile-model-controls { display:flex; flex-wrap:wrap; gap:8px; }
+.ln-profile-model-controls .ln-composer-picker {
+  flex:1 1 100px; max-width:100%; min-height:44px; justify-content:space-between; font-size:13px; white-space:nowrap;
+}
+.ln-profile-model-controls .is-model { flex-basis:158px; }
+.ln-profile-model-controls svg,.ln-profile-actions-list svg { flex:none; color:var(--ln-muted); }
+.ln-profile-actions-list,.ln-profile-members { padding:5px; }
+.ln-profile-actions-list>button,.ln-profile-members>button {
+  display:flex; align-items:center; gap:10px; width:100%; min-height:46px; padding:9px 10px; text-align:start;
+  border-radius:10px; font-size:13px;
+}
+.ln-profile-actions-list>button { text-wrap:pretty; }
+.ln-profile-actions-list svg:last-child { margin-inline-start:auto; }
+.ln-profile-workbench:hover,.ln-profile-model-controls button:hover:enabled,
+.ln-profile-actions-list>button:hover,.ln-profile-members>button:hover:enabled { background:var(--ln-hover); color:var(--ln-text); }
+.ln-profile-members strong,.ln-profile-members small { min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.ln-profile-members strong { font-weight:600; font-size:14px; }
+.ln-profile-members small:not(:empty) {
+  max-width:44%; margin-inline-start:auto; padding:2px 8px; border-radius:999px;
+  color:var(--ln-muted); background:var(--ln-soft-fill); font-size:12px;
+}
+.ln-profile-add-member { color:var(--ln-accent); white-space:nowrap; }
+.ln-profile-add-member svg { margin-inline:7px; }
+@container inspector (max-width:300px) {
+  .ln-profile-sheet-tabs button { padding-inline:1px; font-size:12px; }
+}
+@media(max-width:520px){
+  .ln-sidebar-head button,.ln-sidebar-quick-actions button,.ln-sidebar-section-head button,.ln-hidden-row button,
+  .ln-profile-workbench,.ln-profile-scroll button { min-height:44px; min-width:44px; }
+}
 
 /* A single contextual workspace; readable materials instead of repeated drawers. */
 .ln-workspace-dock .ln-inspector-header{height:48px;flex-basis:48px;gap:8px;padding:0 12px 0 16px}
