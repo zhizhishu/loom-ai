@@ -5,15 +5,24 @@ import { join } from 'node:path'
 export async function checkControls(browser, origin, out, width, height) {
   const url = origin + '/controls?width=' + width
   const q = s => 'document.querySelector(' + JSON.stringify(s) + ')'
-  const engine = q('[data-testid="composer-model"]')
+  const engine = q('.ln-inspector .ln-profile-model-controls [data-testid="composer-model"]')
   const canvas = q('.ln-rfb canvas')
   const save = async name => {
     await browser.evaluate('Promise.all(document.getAnimations().filter(a => a.effect?.getTiming().iterations !== Infinity).map(a => a.finished.catch(()=>{}))).then(()=>true)')
     await browser.capture(join(out, width + '-G10-' + name + '.png'))
   }
   const click = async selector => browser.click(q(selector))
+  const enginePoint = () => browser.evaluate(`(() => {
+    const el = ${engine}
+    const r = el.getBoundingClientRect()
+    const x = r.x + r.width / 2, y = r.y + r.height / 2
+    const min = innerWidth <= 520 ? 44 : 1
+    if (r.width < min || r.height < min || !el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })
+      || !el.contains(document.elementFromPoint(x, y))) throw Error('Unreachable profile model picker: ' + JSON.stringify(r))
+    return { x, y }
+  })()`)
   const openAccessMenu = async () => {
-    const point = await browser.evaluate('(() => {const b=' + engine + '.getBoundingClientRect();return {x:b.x+b.width/2,y:b.y+b.height/2}})()')
+    const point = await enginePoint()
     if (width < 520) {
       await browser.send('Emulation.setTouchEmulationEnabled',{enabled:true})
       try {
@@ -47,10 +56,12 @@ export async function checkControls(browser, origin, out, width, height) {
   await browser.send('Page.navigate', {url})
   await browser.wait('location.href === ' + JSON.stringify(url) + ' && !!' + engine)
   assert.equal(await browser.evaluate(engine + '.textContent'), 'deepseek-v4.1-flash')
+  assert.equal(await browser.evaluate('document.querySelectorAll("[data-testid=composer-model]").length'), 1)
+  assert.equal(await browser.evaluate('document.querySelectorAll(".ln-composer-footer .ln-composer-picker").length'), 0)
   assert.equal(await browser.evaluate('document.querySelectorAll(".ln-composer-footer .ln-permission-chip").length'), 0)
   await save('single')
+  const tap = await enginePoint()
   if (width < 520) {
-    const tap = await browser.evaluate('(() => {const b=' + engine + '.getBoundingClientRect();return {x:b.x+b.width/2,y:b.y+b.height/2}})()')
     await browser.send('Emulation.setTouchEmulationEnabled',{enabled:true})
     try {
       await browser.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[tap]})

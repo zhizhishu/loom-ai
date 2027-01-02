@@ -1,9 +1,10 @@
 import { useState } from 'react'
 import { ThreadClientProvider } from '@/camp-client'
 import { ConversationView } from '@/loom-native/ConversationView'
+import { Inspector } from '@/loom-native/Inspector'
 import { RfbViewport } from '@/loom-native/RfbViewport'
+import type { ComposerModelCatalog } from '@/loom-native/ComposerModelPicker'
 import type { BuiltinComputerPort, ComputerAgentMode, ComputerAgentPort } from '@/loom-native/host-services'
-import type { RuntimeSetupRead } from '@/loom-native/runtime-setup-service'
 import type { AgentProfile, ThreadSnapshot } from '@/loom-native/types'
 import { client } from './fixture'
 
@@ -15,6 +16,7 @@ const agent = { agentId:'solo', displayName:'测试助手', presence:'present', 
 const duo = { agentId:'duo', displayName:'二号助手', presence:'present', teamRole:'助手',
   runtimeConfiguration:{adapterKind:'pi', model:{mode:'runtime_default'}},
   runtimeReadiness:{status:'ready', blockers:[]}, version:1 } as unknown as AgentProfile
+const agents = [agent, duo]
 const makeSnapshot = (id: string, target: AgentProfile, title: string) => ({
   thread:{ id, title, defaultLeadAgentId:target.agentId, version:1 },
   members:[{...target, membershipStatus:'active', profilePresence:'present'}], messages:[], approvals:[],
@@ -29,9 +31,10 @@ const threadCases = [
   { item:{id:'one',threadId:'one',agentId:'solo',missionId:null,title:'单聊测试',subtitle:'',unread:false,updatedAt:null}, snapshot:makeSnapshot('one',agent,'单聊测试') },
   { item:{id:'one-b',threadId:'one-b',agentId:'solo',missionId:null,title:'单聊二窗',subtitle:'',unread:false,updatedAt:null}, snapshot:makeSnapshot('one-b',agent,'单聊二窗') }
 ]
-const catalog = {status:'ready',installations:[{adapterKind:'pi',installationClass:'managed_default',authScope:'default',
-  enabled:true,pathState:'valid',snapshot:{models:[{id:'pi://runtime-default',displayName:'Pi native default',isDefault:true,options:[]},
-    {id:'pi://model?provider=loom&id='+sample,displayName:sample,isDefault:false,options:[]}]}}]} as unknown as RuntimeSetupRead
+const catalog: ComposerModelCatalog = { status: 'ready', models: [
+  { id: 'pi://runtime-default', displayName: 'Pi native default', isDefault: true, hidden: false, deprecated: false, options: [] },
+  { id: 'pi://model?provider=loom&id=' + sample, displayName: sample, isDefault: false, hidden: false, deprecated: false, options: [] }
+] }
 const stats = { connects:0, writes:0, reads:[] as string[], written:[] as string[], clicks:[] as number[][] }
 const modes: Record<string, ComputerAgentMode> = { solo: 'ask', duo: 'ask' }
 const permissions = {
@@ -69,20 +72,27 @@ export function ControlsFixture() {
   const [desktop, setDesktop] = useState(false)
   const [threadIndex, setThreadIndex] = useState(0)
   const active = threadCases[threadIndex] ?? threadCases[0]
+  const currentAgent = agents.find(candidate => candidate.agentId === active.item.agentId) ?? agent
   Object.assign(window, {
     controlStats:stats,
     showDesktop:()=>setDesktop(true),
     switchThread:(index:number)=>setThreadIndex(index % threadCases.length)
   })
-  return <ThreadClientProvider client={client}><div className="ln-app" data-theme="day"><section className="ln-frame">
+  const overlay = !desktop && window.innerWidth <= 800
+  return <ThreadClientProvider client={client}><div className="ln-app" data-theme="day"><section className="ln-frame" data-inspector-overlay={overlay || undefined}>
     {desktop ? <aside className="ln-inspector" style={{width:410,maxWidth:'100%',flex:'0 1 410px'}}>
       <div className="ln-inspector-scroll"><div className="ln-computer-panel">
         <RfbViewport port={port as BuiltinComputerPort} canControl onDisconnect={noop}/>
-      </div></div></aside> : <ConversationView item={active.item}
-      snapshot={active.snapshot} client={client} agents={[agent, duo]} bundles={[]} computerAgents={permissions} runtimeCatalog={catalog}
-      onRuntimeSaved={async()=>{ throw Error('unexpected runtime save') }} onModelCatalogRetry={noop}
-      loading={false} sending={false} draft="" files={[]} error={null} onDraft={noop} onFiles={noop} onSend={noop}
-      onProfile={noop} onArtifact={noop} onShowSidebar={noop} sidebarHidden={false} onShowWork={noop} inspectorHidden={false}
-      onAttachment={noop} onResolveApproval={noop} approvalBusy={false}/>}
+      </div></div></aside> : <>
+      <ConversationView item={active.item} snapshot={active.snapshot} client={client} agents={agents} bundles={[]}
+        loading={false} sending={false} draft="" files={[]} error={null} onDraft={noop} onFiles={noop} onSend={noop}
+        onProfile={noop} onArtifact={noop} onShowSidebar={noop} sidebarHidden={false} onShowWork={noop} inspectorHidden={false}
+        onAttachment={noop} onResolveApproval={noop} approvalBusy={false}/>
+      <Inspector mode="profile" tab="details" client={client} agents={agents} agent={currentAgent} activeMembers={[currentAgent]}
+        bundles={[]} threadId={active.item.threadId} conversationTitle={active.item.title} loading={false} expanded={false}
+        runtimeCatalog={catalog} computerAgents={permissions}
+        onRuntimeSaved={async()=>{ throw Error('unexpected runtime save') }} onModelCatalogRetry={noop}
+        onTab={noop} onMode={noop} onClose={noop} onExpand={noop} onArtifact={noop} onOpenConversation={noop}/>
+    </>}
   </section></div></ThreadClientProvider>
 }
