@@ -3,12 +3,12 @@ import type { AgentRunView } from '@contracts'
 import { formatExecutionDuration } from '../execution-run-summary'
 import { runtimeFailureMessage } from '../RuntimeFailureNotice'
 import { agentRunPresentation } from '../../../shared/execution-presentation'
-import { uiAttribute } from '../interface-language'
+import { uiAttribute, useInterfaceLanguage } from '../interface-language'
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from './EmptyState'
 import { Icon } from './icons'
 import { manualRetryUx } from './retry-ux'
 import { formatRunProgressSummary, type RunProgressKind } from './run-progress-summary'
-import { Avatar } from './Avatar'
+import { Avatar, type BotLivingState } from './Avatar'
 import type { AgentProfile } from './types'
 import './run-status.css'
 import './running-activity.css'
@@ -214,8 +214,9 @@ export function ThinkingLoader({
 }
 
 /** Working rows use the same quiet transcript line as terminal events. */
-export function RunningActivity({ label, className, stopping = false, runId, onStop, children, leading }: {
+export function RunningActivity({ label, className, stopping = false, runId, onStop, children, leading, phaseHint }: {
   label: string
+  phaseHint?: ReactNode
   className?: string
   stopping?: boolean
   runId?: string
@@ -233,7 +234,7 @@ export function RunningActivity({ label, className, stopping = false, runId, onS
     >
       {leading}
       {label && (leading
-        ? <span className="ln-activity-shimmer" role="status" aria-live="polite" data-text={label}>{label}</span>
+        ? <span className="ln-activity-shimmer" role="status" aria-live="polite" data-text={label}>{label}{phaseHint}</span>
         : <ThinkingLoader size="sm" variant="plain" phases={[label]}/>)}
       {children}
       {onStop && <button
@@ -317,9 +318,31 @@ export type RunProgressProps = RunProgressSource & {
   onExpandedChange: (value: boolean) => void
   questionHint?: boolean
   leadAgent?: AgentProfile | null
+  livingState?: BotLivingState
 }
 
-export function RunProgress({ onStopRun, expanded, onExpandedChange, questionHint = false, leadAgent = null, ...source }: RunProgressProps) {
+const RUN_PHASES = [
+  { zh: '正在理清思路…', en: 'Thinking it through…' },
+  { zh: '正在拆解步骤…', en: 'Breaking down the steps…' },
+  { zh: '正在核对细节…', en: 'Checking details…' }
+]
+
+/** Keep the first paint and the live-region name stable. Stop rotating once real steps are available. */
+function RunPhaseHint({ toolCount }: { toolCount?: number | null }) {
+  const en = useInterfaceLanguage() === 'en'
+  const [phase, setPhase] = useState(-1)
+  const showStep = phase >= 0 && typeof toolCount === 'number' && Number.isSafeInteger(toolCount) && toolCount > 0
+  useEffect(() => {
+    if (showStep) return
+    const timer = window.setInterval(() => setPhase(index => (index + 1) % RUN_PHASES.length), 3200)
+    return () => window.clearInterval(timer)
+  }, [showStep])
+  if (phase < 0) return null
+  const hint = showStep ? (en ? `Working on step ${toolCount}…` : `正在推进第 ${toolCount} 步…`) : RUN_PHASES[phase][en ? 'en' : 'zh']
+  return <span aria-hidden="true"> · {hint}</span>
+}
+
+export function RunProgress({ onStopRun, expanded, onExpandedChange, questionHint = false, leadAgent = null, livingState, ...source }: RunProgressProps) {
   const panelId = useId()
   const rows = runProgressRows(source)
   if (!rows.length) return null
@@ -357,8 +380,10 @@ export function RunProgress({ onStopRun, expanded, onExpandedChange, questionHin
     ? expanded ? uiAttribute('收起进度') : questionHint ? uiAttribute('查看当前进度') : uiAttribute('查看进度')
     : label
   return <div>
-    <RunningActivity leading={<Avatar agent={leadAgent} size={26} livingState={realBlockers ? 'waiting' : 'working'}
-      showPendingDot={realBlockers} idleAnimated pokeable/>}
+    <RunningActivity leading={<Avatar agent={leadAgent} size={26}
+      livingState={livingState ?? (realBlockers ? 'blocked' : counts.queued && !counts.running ? 'spawning' : 'working')}
+      showPendingDot={realBlockers || livingState === 'blocked' || livingState === 'waiting'} idleAnimated pokeable/>}
+      phaseHint={single?.state.kind === 'running' && <RunPhaseHint key={`${single.run.id}:${single.run.executionEpoch}`} toolCount={single.run.executionToolCount}/>}
       label={single ? label : ''} stopping={single?.state.kind === 'stopping'} runId={single?.run.id}
       onStop={single && onStopRun && single.canStop ? () => onStopRun(single.run) : undefined}>
       <button type="button" className="ln-action" data-testid="run-progress-toggle" aria-expanded={expanded} aria-controls={panelId} onClick={() => onExpandedChange(!expanded)}>

@@ -70,6 +70,33 @@ describe('living organic avatars', () => {
       || (delay >= 340 && delay <= 520 && delays[index - 1] >= 2200))).toBe(true)
   })
 
+  it('animates only opted-in idle portraits and keeps a welcome poke target through listening', () => {
+    const host = document.createElement('div')
+    const root = createRoot(host)
+    const previous = document.documentElement.dataset.motionPreference
+    try {
+      document.documentElement.dataset.motionPreference = 'system'
+      act(() => root.render(face({ livingState: 'idle' })))
+      expect(host.querySelector('[data-living-motion], button')).toBeNull()
+      act(() => root.render(face({ livingState: 'idle', idleAnimated: true, pokeable: true })))
+      const poke = host.querySelector<HTMLButtonElement>('button.ln-living-poke')!
+      expect(host.querySelector('[data-living-motion] [data-testid="living-face-idle"]')).not.toBeNull()
+      act(() => poke.click())
+      expect(poke.dataset.pokeEffect).toBe('spin')
+      act(() => root.render(face({ livingState: 'listening', idleAnimated: true, pokeable: true })))
+      expect(poke.querySelector('[data-testid="living-face-listening"]')).not.toBeNull()
+      act(() => poke.click())
+      expect(poke.dataset.pokeEffect).toBe('bounce')
+      act(() => root.render(face({ livingState: 'drowsy' })))
+      expect(host.querySelectorAll('[data-testid="living-face-drowsy"] rect[height="4"]')).toHaveLength(2)
+      expect(host.querySelector('button')).toBeNull()
+    } finally {
+      act(() => root.unmount())
+      if (previous === undefined) delete document.documentElement.dataset.motionPreference
+      else document.documentElement.dataset.motionPreference = previous
+    }
+  })
+
   it('cycles standalone pokes and stops motion when the app switches preference', () => {
     const host = document.createElement('div')
     const root = createRoot(host)
