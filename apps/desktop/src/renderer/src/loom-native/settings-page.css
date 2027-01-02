@@ -57,8 +57,11 @@
   outline:2px solid var(--ln-focus,#505050);
   outline-offset:-2px;
 }
-.ln-settings-body .is-search-highlight{animation:ln-settings-hit 1.6s ease-out}
-@keyframes ln-settings-hit{from{background-color:var(--ln-selected)}}
+.ln-settings-body .is-search-highlight{animation:ln-settings-hit 1.6s ease-out;scroll-margin-block:12px}
+@keyframes ln-settings-hit{
+  0%,45%{background-color:color-mix(in srgb,var(--ln-accent,#1049cf) 14%,var(--ln-bg))}
+  22%,72%{background-color:color-mix(in srgb,var(--ln-accent,#1049cf) 6%,var(--ln-bg))}
+}
 @media (prefers-reduced-motion: reduce){.ln-settings-body .is-search-highlight{animation:none}}
 :root[data-motion-preference=reduce] .ln-settings-body .is-search-highlight{animation:none}
 .ln-app .ln-settings-title{
@@ -113,6 +116,49 @@
   font-size:13px;
   color:var(--ln-text);
 }
+
+/* Keep direct results and the existing filtered sections in one focus order. */
+.ln-settings [data-slot="settings-search-hits"]{
+  min-width:0;
+  padding:4px 0 8px;
+  border-bottom:1px solid var(--ln-soft-line,rgba(0,0,0,.08));
+}
+.ln-settings-hits{
+  display:grid;
+  gap:3px;
+  max-height:min(38vh,320px);
+  overflow-y:auto;
+  scrollbar-width:thin;
+  scroll-padding-block:3px;
+}
+.ln-settings-hit{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:6px;
+  width:100%;
+  min-width:0;
+  min-height:38px;
+  padding:7px 8px;
+  border-radius:9px;
+  text-align:left;
+  color:var(--ln-text);
+  cursor:pointer;
+}
+.ln-settings-hit strong{font-size:13px;font-weight:500;line-height:1.4;overflow-wrap:anywhere}
+.ln-settings-hit small{
+  flex:none;
+  max-width:48%;
+  padding:2px 6px;
+  border-radius:7px;
+  color:var(--ln-muted);
+  background:var(--ln-bg);
+  font-size:11px;
+  line-height:1.35;
+  overflow-wrap:anywhere;
+}
+.ln-settings-hit:hover{background:var(--ln-hover)}
+.ln-settings-hit:focus-visible{background:var(--ln-selected);outline:2px solid var(--ln-focus);outline-offset:-2px}
 
 /* 没有命中的分区：一行实话，不画成空名单。 */
 .ln-settings-empty{
@@ -238,6 +284,8 @@
   .ln-settings-panel>.ln-settings-item{margin-top:12px}
   .ln-settings-search input{font-size:16px;min-height:44px}
   .ln-settings-item{min-height:44px;font-size:14px}
+  .ln-settings-hit{min-height:44px}
+  .ln-settings-hit strong{font-size:14px}
   .ln-settings-body{padding:18px 14px 40px;min-height:0;scroll-padding-top:12px}
   .ln-settings-language label{min-height:44px}
 }
