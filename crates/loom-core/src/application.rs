@@ -1137,8 +1137,7 @@ fn configured_fastloop_provider(
     Ok((endpoint, model, fastloop_key(db, &env_name)?))
 }
 
-// Sidecars read the managed files before acquiring SQLite, then take only the
-// credential and the thread snapshot under the database lock.
+// Sidecars read the managed files outside SQLite, only after replay and local status checks.
 fn fastloop_settings(dir: &Path, mode: FastloopMode) -> Result<(String, String, String)> {
     let home = loom_core::pi_provider_settings::runtime_home(&dir.canonicalize()?);
     let settings: Value = serde_json::from_slice(&std::fs::read(home.join("settings.json"))?)?;
@@ -1216,6 +1215,7 @@ fn fastloop_key(db: &rusqlite::Connection, env_name: &str) -> Result<String> {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct SidecarParams {
+    kind: Option<String>,
     agent_id: Option<String>,
     user_display_name: Option<String>,
     effort: Option<String>,
@@ -1289,7 +1289,7 @@ fn sidecar_recent_messages(db: &rusqlite::Connection, thread: &str) -> Result<Ve
     Ok(messages)
 }
 
-fn sidecar_live_status(db: &rusqlite::Connection, thread: &str) -> Result<String> {
+fn sidecar_live_status(db: &rusqlite::Connection, thread: &str) -> Result<Option<String>> {
     // Match thread.runs ownership, including pre-batch rows. Only summarize
     // public step metadata; never send reasoning, tool arguments or file bodies.
     let mut stmt = db.prepare(
@@ -1353,83 +1353,192 @@ fn sidecar_live_status(db: &rusqlite::Connection, thread: &str) -> Result<String
             },
         )?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    Ok(if runs.is_empty() {
-        "目前没有在处理的事，不能据此判断之前的工作是否成功。".into()
-    } else {
-        runs.join("；")
-    })
+    Ok((!runs.is_empty()).then(|| runs.join("；")))
 }
 
-/// Like runtime::persist_recipient_free_agent_publication, but there is no
-/// TerminalTarget: a sidecar must never borrow a running agent's identity/epoch.
-fn publish_sidecar_reply(
-    db: &mut Database,
+fn sidecar_progress_reply(
+    db: &rusqlite::Connection,
     thread: &str,
-    member: &SidecarMember,
-    question: &str,
-    operation: &str,
-    text: &str,
+    active: Option<&str>,
 ) -> Result<String> {
-    use crate::camp_content::{StructuredThreadMessageSegment, canonical_content_digest};
-    let content = [StructuredThreadMessageSegment::Text {
-        text: text.to_owned(),
-    }];
-    let digest = canonical_content_digest(&content)?;
-    let id = uuid::Uuid::new_v4().to_string();
-    let now = chrono::Utc::now().to_rfc3339();
-    let output = db.message_changes.clone();
-    let tx = db
-        .connection_mut()
-        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-    let changes = crate::message_changes::MessageChanges::begin(&tx, output);
-    // Re-check the membership lifetime after HTTP, including leave/rejoin.
-    let current = sidecar_member(&tx, thread, Some(&member.id))?;
-    anyhow::ensure!(current.version == member.version, "sidecar_member_changed");
-    let sequence: i64 = tx.query_row(
-        "UPDATE camp SET last_message_sequence=last_message_sequence+1,
-             version=version+1, updated_at=?2 WHERE id=?1 RETURNING last_message_sequence",
-        rusqlite::params![thread, now],
+    if let Some(status) = active {
+        return Ok(format!(
+            "我还在处理刚才的任务（{status}），有新进展就告诉你。你也可以先跟我聊点别的。"
+        ));
+    }
+    // The first delivery may be waiting for its run. Absence of a live run
+    // alone is never proof of success, especially during the optimistic send.
+    let last: Option<String> = db.query_row(
+        "SELECT CASE WHEN EXISTS(SELECT 1 FROM camp_message_delivery
+            WHERE camp_id=?1 AND status IN ('waiting','claimed')) THEN 'queued' ELSE (
+            SELECT r.status FROM agent_run r JOIN conversation c ON c.id=r.conversation_id
+            LEFT JOIN camp_turn t ON t.id=r.camp_turn_id
+            WHERE c.camp_id=?1 AND COALESCE(r.camp_id,t.camp_id)=?1 AND c.kind<>'single_chat'
+              AND r.invocation_kind NOT IN ('single_chat','a2a','gather_completion')
+            ORDER BY r.created_at DESC, r.id DESC LIMIT 1) END",
+        [thread],
         |r| r.get(0),
     )?;
+    Ok(match last.as_deref() {
+        Some("queued") => "我收到刚才的任务啦，正在排队，开始处理后就能看到进度了。",
+        Some("succeeded") => "我已经处理完刚才的任务啦，你可以直接看上面的结果。",
+        Some("failed") => "刚才的任务没能完成，你可以看一下上面的提示，我也可以帮你一起排查。",
+        Some("cancelled") => "我已经停下刚才的任务了。想继续的话，告诉我就好。",
+        _ => "我这边暂时没看到正在执行的任务。如果你刚发了消息，可能还在等它接入。",
+    }
+    .to_owned())
+}
+
+fn stored_sidecar_reply(
+    db: &rusqlite::Connection,
+    envelope: &CommandEnvelope<SendUserThreadMessageCommand>,
+    member: &SidecarMember,
+    prompt: &str,
+    sidecar_id: &str,
+    reply_operation: &str,
+) -> Result<Option<Value>> {
+    let tid = &envelope.payload.camp_id;
+    // Verify both identities and the original question, not just a command id:
+    // a retry may not retrieve another member's reply or a withdrawn message.
+    db.query_row(
+        "SELECT a.id, a.body, u.id FROM camp_message a JOIN camp_message u ON u.id=a.reply_to_camp_message_id
+         WHERE a.camp_id=?1 AND a.source_operation_id=?2 AND a.author_type='agent' AND a.author_id=?3
+           AND u.camp_id=?1 AND u.source_operation_id=?4 AND u.body=?5 AND u.author_type='user' AND u.author_id=?6
+           AND a.tombstoned_at IS NULL AND u.tombstoned_at IS NULL
+           AND a.recall_state<>'withdrawn' AND u.recall_state<>'withdrawn'",
+        rusqlite::params![tid, reply_operation, member.id, envelope.command_id, prompt, CURRENT_USER_ID],
+        |r| Ok(json!({"threadId":tid, "text":r.get::<_, String>(1)?, "sidecar":true,
+            "sidecarId":sidecar_id, "agentId":member.id, "userMessageId":r.get::<_, String>(2)?,
+            "assistantMessageId":r.get::<_, String>(0)?})),
+    )
+    .optional()
+    .map_err(Into::into)
+}
+
+/// `send_user_camp_message` owns and commits its own gateway transaction. For
+/// this text-only, execution-free send, put both publications in ONE handler
+/// under the same user command receipt, so even a failed reply INSERT rolls back
+/// the question, indexes, sequences and change hints. No run identity is borrowed.
+fn publish_sidecar_reply(
+    tx: &rusqlite::Transaction<'_>,
+    envelope: &CommandEnvelope<SendUserThreadMessageCommand>,
+    member: &SidecarMember,
+    reply_operation: &str,
+    text: &str,
+) -> Result<CommandHandlerResult> {
+    use crate::camp_content::{
+        StructuredThreadMessageSegment, canonical_content_digest, composer_document_to_content,
+        validate_user_authored_content,
+    };
+    use crate::collaboration::{ThreadMessageAddress, append_domain_event, resolve_group_address};
+
+    let thread = envelope.payload.camp_id.as_str();
+    // Re-check the membership lifetime after HTTP, including leave/rejoin.
+    let current = sidecar_member(tx, thread, Some(&member.id))?;
+    anyhow::ensure!(current.version == member.version, "sidecar_member_changed");
+    let question = composer_document_to_content(&envelope.payload.content)?;
+    validate_user_authored_content(&question)?;
+    let [StructuredThreadMessageSegment::Text { text: prompt }] = question.as_slice() else {
+        anyhow::bail!("invalid_sidecar_question");
+    };
+    let address = resolve_group_address(tx, thread, &ThreadMessageAddress::Default, &envelope.actor)?
+        .map_err(|_| anyhow::anyhow!("sidecar_question_rejected"))?;
+    let recipients = address.agent_ids();
+    let addressed = serde_json::to_string(&recipients)?;
+    let answer = [StructuredThreadMessageSegment::Text {
+        text: text.to_owned(),
+    }];
+    let user_id = uuid::Uuid::new_v4().to_string();
+    let assistant_id = uuid::Uuid::new_v4().to_string();
+    let now = chrono::Utc::now().to_rfc3339();
+    let pending: bool = tx.query_row(
+        "SELECT activation_state='pending' FROM camp WHERE id=?1",
+        [thread],
+        |r| r.get(0),
+    )?;
+    // Match the normal first plain-text send's activation and generated title.
+    let title: String = prompt
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(80)
+        .collect();
+    let sequence: i64 = tx.query_row(
+        "UPDATE camp SET last_message_sequence=last_message_sequence+2, activation_state='active',
+             title=CASE WHEN name_origin='default' THEN ?3 ELSE title END,
+             name_origin=CASE WHEN name_origin='default' THEN 'generated' ELSE name_origin END,
+             version=version+2, updated_at=?2 WHERE id=?1 RETURNING last_message_sequence-1",
+        rusqlite::params![thread, now, title],
+        |r| r.get(0),
+    )?;
+    if pending {
+        append_domain_event(
+            tx,
+            "camp.activated",
+            Some(thread),
+            Some(("camp", thread)),
+            &envelope.actor,
+            None,
+            &json!({"activationState":"active"}),
+        )?;
+    }
     tx.execute(
         "INSERT INTO camp_message(
-            id, camp_id, sequence, author_type, author_id, source_agent_run_id, body,
-            structured_content_json, content_digest, source_attachments_json,
-            address_mode, addressed_agent_ids_json, reply_to_camp_message_id,
-            camp_turn_id, agent_run_id, tombstoned_at, version, created_at, updated_at,
-            effective_recipient_ids_json, recipient_set_digest, recipient_presentation_json,
-            source_operation_id, origin_kind, recall_state
-         ) VALUES (?1,?2,?3,'agent',?4,NULL,?5,?6,?7,'[]','default','[]',?8,
-                   NULL,NULL,NULL,1,?9,?9,'[]',NULL,'{}',?10,'agent','ineligible')",
-        rusqlite::params![
-            id,
-            thread,
-            sequence,
-            member.id,
-            text,
-            serde_json::to_string(&content)?,
-            digest,
-            question,
-            now,
-            operation
-        ],
+            id, camp_id, sequence, author_type, author_id, body, structured_content_json,
+            content_digest, address_mode, addressed_agent_ids_json, reply_to_camp_message_id,
+            created_at, updated_at, source_operation_id, origin_kind, recall_state
+         ) VALUES
+            (:user_id,:thread,:seq,'user',:user,:prompt,:question,:question_digest,
+             'default',:addressed,NULL,:now,:now,:operation,'local_composer','ineligible'),
+            (:assistant_id,:thread,:seq+1,'agent',:agent,:text,:answer,:answer_digest,
+             'default','[]',:user_id,:now,:now,:reply_operation,'agent','ineligible')",
+        rusqlite::named_params! {
+            ":user_id": user_id, ":assistant_id": assistant_id, ":thread": thread,
+            ":seq": sequence, ":user": CURRENT_USER_ID, ":agent": member.id,
+            ":prompt": prompt, ":text": text, ":addressed": addressed, ":now": now,
+            ":question": serde_json::to_string(&question)?, ":answer": serde_json::to_string(&answer)?,
+            ":question_digest": canonical_content_digest(&question)?,
+            ":answer_digest": canonical_content_digest(&answer)?,
+            ":operation": envelope.command_id, ":reply_operation": reply_operation,
+        },
     )?;
-    crate::context_index::index_camp_message(&tx, &id, thread, text, "[]")?;
-    crate::collaboration::append_domain_event(
-        &tx,
+    crate::context_index::index_camp_message(tx, &user_id, thread, prompt, &addressed)?;
+    crate::context_index::index_camp_message(tx, &assistant_id, thread, text, "[]")?;
+    let mut payload = json!({"sequence":sequence, "addressSource":address.source(),
+        "addressRoute":address.route_label(), "addressedAgentIds":recipients, "deliveryIds":[]});
+    append_domain_event(
+        tx,
         "camp_message.sent",
         Some(thread),
-        Some(("camp_message", &id)),
+        Some(("camp_message", &user_id)),
+        &envelope.actor,
+        None,
+        &payload,
+    )?;
+    append_domain_event(
+        tx,
+        "camp_message.sent",
+        Some(thread),
+        Some(("camp_message", &assistant_id)),
         &ActorRef::System {
             component_id: "muse.fastloop".into(),
         },
         None,
-        &json!({"sequence":sequence, "publicationKind":"sidecar", "recipientFree":true,
+        &json!({"sequence":sequence+1, "publicationKind":"sidecar", "recipientFree":true,
                 "addressedAgentIds":[], "deliveryIds":[]}),
     )?;
-    crate::message_changes::record(&tx, thread, false, &[]);
-    changes.commit(tx)?;
-    Ok(id)
+    crate::message_changes::record(tx, thread, true, &[]);
+    payload["threadMessageId"] = json!(user_id);
+    payload["assistantMessageId"] = json!(assistant_id);
+    Ok(CommandHandlerResult::applied(
+        "camp_message.sent",
+        payload,
+        Some(crate::command::EntityReference {
+            entity_type: "camp_message".into(),
+            entity_id: user_id,
+        }),
+    ))
 }
 
 fn request_runs_outside_main_queue(method: &str) -> bool {
@@ -3291,6 +3400,8 @@ struct Core {
     memory_distiller: Arc<crate::memory_distill::Distiller>,
     // Always acquire before database; pure-text publication bypasses this guard.
     pasted_text_operations: Mutex<()>,
+    // Only retries of the very same sidecar wait for one another during HTTP.
+    sidecar_operations: Mutex<HashMap<String, std::sync::Weak<Mutex<()>>>>,
     // Trusted transport identity only: once confined, this instance never widens again.
     tenant_confined_attachment_policy: std::sync::atomic::AtomicBool,
     notification_interruption_reader: Mutex<NotificationInterruptionReader>,
@@ -15512,7 +15623,21 @@ impl Core {
         );
         let operation = format!("muse.sidecar:{tid}:{sidecar_id}");
         let reply_operation = format!("{operation}:reply");
-        let (endpoint, model, env_name) = fastloop_settings(&self.data_dir, FastloopMode::Sidecar)?;
+        // The question is no longer an early durable lock. Serialize identical
+        // operation ids in memory, without blocking other threads or status calls.
+        let flight = {
+            let mut flights = self.sidecar_operations.lock().await;
+            flights.retain(|_, gate| gate.strong_count() > 0);
+            let gate = flights.entry(operation.clone()).or_default();
+            gate.upgrade().unwrap_or_else(|| {
+                let lock = Arc::new(Mutex::new(()));
+                *gate = Arc::downgrade(&lock);
+                lock
+            })
+        };
+        let _flight = flight.lock().await;
+        let local_status = input.kind.as_deref() == Some("sidecar_status")
+            || (input.kind.is_none() && muse_fastloop::is_pure_status_query(prompt));
         let envelope = SendThreadMessageParams {
             command_id: format!("{operation}:question"),
             camp_id: thread.clone(),
@@ -15531,100 +15656,120 @@ impl Core {
             execution: None,
         }
         .envelope();
-        let (api_key, member, stored, status, user_id) = {
-            let mut db = self.database.lock().await;
+        let replay = |db: &Database, member: &SidecarMember| {
+            stored_sidecar_reply(
+                db.connection(),
+                &envelope,
+                member,
+                prompt,
+                &sidecar_id,
+                &reply_operation,
+            )
+        };
+        let (member, stored, status) = {
+            let db = self.database.lock().await;
             let member = sidecar_member(db.connection(), tid, input.agent_id.as_deref())?;
-            let api_key = fastloop_key(db.connection(), &env_name)?;
-            let stored = sidecar_recent_messages(db.connection(), tid)?;
-            let status = sidecar_live_status(db.connection(), tid)?;
-            let execution = CollaborationService::default()
-                .with_source_policy_for_request(true, &db)
-                .send_user_camp_message(&mut db, &envelope)?;
+            if let Some(reply) = replay(&db, &member)? {
+                return Ok(reply);
+            }
+            // An old receipt with no matching visible pair must not be rebilled.
+            anyhow::ensure!(
+                DomainCommandGateway.replay_if_recorded(&db, &envelope)?.is_none(),
+                "sidecar_reply_unavailable"
+            );
+            let active = sidecar_live_status(db.connection(), tid)?;
+            if local_status {
+                let reply = sidecar_progress_reply(db.connection(), tid, active.as_deref())?;
+                (member, Vec::new(), reply)
+            } else {
+                let stored = sidecar_recent_messages(db.connection(), tid)?;
+                let status = active.unwrap_or_else(|| {
+                    "目前没有在处理的事，不能据此判断之前的工作是否成功。".into()
+                });
+                (member, stored, status)
+            }
+        };
+        let emit_text = |delta: &str| {
+            emit(
+                &self.output,
+                "muse.fastloop.delta",
+                json!({
+                    "threadId":tid, "sidecar":true, "sidecarId":sidecar_id,
+                    "agentId":member.id, "kind":"text", "delta":delta,
+                }),
+            );
+        };
+        let text = if local_status {
+            // No settings, credentials, memory retrieval or upstream tokens.
+            emit_text(&status);
+            status
+        } else {
+            let (endpoint, model, env_name) = fastloop_settings(&self.data_dir, FastloopMode::Sidecar)?;
+            let api_key = {
+                let db = self.database.lock().await;
+                fastloop_key(db.connection(), &env_name)?
+            };
+            let mut history = muse_fastloop::sidecar_history(stored, params.get("history"));
+            history.push(json!({"role":"user", "content":prompt}));
+            let system = muse_fastloop::sidecar_system_prompt(
+                &member.name,
+                &member.role,
+                &member.responsibilities,
+                &member.principles,
+                input.user_display_name.as_deref(),
+                &status,
+                &chrono::Local::now()
+                    .format("%Y-%m-%d %H:%M %:z")
+                    .to_string(),
+            );
+            let dir = self.data_dir.clone();
+            let query = prompt.to_owned();
+            let memories = tokio::task::spawn_blocking(move || {
+                crate::muse_memory::MemoryStore::open(&dir)
+                    .and_then(|store| store.search_idf(&query, 32))
+                    .unwrap_or_default()
+            })
+            .await?;
+            let memory: Vec<_> = memories.iter().map(|m| m.text.as_str()).collect();
+            let step = muse_fastloop::FastloopStep {
+                endpoint: &endpoint,
+                api_key: Some(&api_key),
+                model: &model,
+                system: &system,
+                memory: &memory,
+                memory_budget_bytes: 4096,
+                tools: &[],
+                effort: Some(input.effort.as_deref().unwrap_or("off")),
+                max_tokens: 2048,
+                public_reasoning: false,
+            };
+            muse_fastloop::request_sidecar(&step, &mut history, &mut |delta| {
+                if let muse_fastloop::FastloopDelta::Text(delta) = delta {
+                    emit_text(&delta);
+                }
+            })
+            .await
+            .map_err(anyhow::Error::msg)?
+        };
+        anyhow::ensure!(!text.trim().is_empty(), "sidecar_empty_reply");
+        let receipt = {
+            let mut db = self.database.lock().await;
+            let execution = DomainCommandGateway.execute(&mut db, &envelope, |tx| {
+                publish_sidecar_reply(tx, &envelope, &member, &reply_operation, &text)
+            })?;
+            if execution.replayed {
+                return replay(&db, &member)?.context("sidecar_reply_unavailable");
+            }
             anyhow::ensure!(
                 execution.result.status == CommandResultStatus::Applied,
                 "sidecar_question_rejected"
             );
-            let user_id = execution.result.payload["threadMessageId"]
-                .as_str()
-                .context("sidecar_question_missing")?
-                .to_owned();
-            if execution.replayed {
-                // The user command receipt fences simultaneous requests as well as
-                // retries. Never bill a second request or return another agent's text.
-                let (id, text): (String, String) = db.connection().query_row(
-                    "SELECT a.id, a.body FROM camp_message a JOIN camp_message u ON u.id=a.reply_to_camp_message_id
-                     WHERE a.camp_id=?1 AND a.source_operation_id=?2 AND a.author_type='agent' AND a.author_id=?3
-                       AND u.camp_id=?1 AND u.id=?4 AND u.body=?5 AND u.author_type='user'
-                       AND a.tombstoned_at IS NULL AND u.tombstoned_at IS NULL
-                       AND a.recall_state<>'withdrawn' AND u.recall_state<>'withdrawn'",
-                    rusqlite::params![tid, reply_operation, member.id, user_id, prompt], |r| Ok((r.get(0)?, r.get(1)?)),
-                ).optional()?.context("sidecar_reply_unavailable")?;
-                return Ok(
-                    json!({"threadId":tid, "text":text, "sidecar":true, "sidecarId":sidecar_id,
-                    "agentId":member.id, "userMessageId":user_id, "assistantMessageId":id}),
-                );
-            }
-            (api_key, member, stored, status, user_id)
+            execution.result.payload
         };
         emit_navigation_invalidated(&self.output, "camp.messages.send", Some(tid));
-
-        let mut history = muse_fastloop::sidecar_history(stored, params.get("history"));
-        history.push(json!({"role":"user", "content":prompt}));
-        let system = muse_fastloop::sidecar_system_prompt(
-            &member.name,
-            &member.role,
-            &member.responsibilities,
-            &member.principles,
-            input.user_display_name.as_deref(),
-            &status,
-            &chrono::Local::now()
-                .format("%Y-%m-%d %H:%M %:z")
-                .to_string(),
-        );
-        let dir = self.data_dir.clone();
-        let query = prompt.to_owned();
-        let memories = tokio::task::spawn_blocking(move || {
-            crate::muse_memory::MemoryStore::open(&dir)
-                .and_then(|store| store.search_idf(&query, 32))
-                .unwrap_or_default()
-        })
-        .await?;
-        let memory: Vec<_> = memories.iter().map(|m| m.text.as_str()).collect();
-        let step = muse_fastloop::FastloopStep {
-            endpoint: &endpoint,
-            api_key: Some(&api_key),
-            model: &model,
-            system: &system,
-            memory: &memory,
-            memory_budget_bytes: 4096,
-            tools: &[],
-            effort: Some(input.effort.as_deref().unwrap_or("off")),
-            max_tokens: 2048,
-            public_reasoning: false,
-        };
-        let text = muse_fastloop::request_sidecar(&step, &mut history, &mut |delta| {
-            if let muse_fastloop::FastloopDelta::Text(delta) = delta {
-                emit(
-                    &self.output,
-                    "muse.fastloop.delta",
-                    json!({
-                        "threadId":tid, "sidecar":true, "sidecarId":sidecar_id,
-                        "agentId":member.id, "kind":"text", "delta":delta,
-                    }),
-                );
-            }
-        })
-        .await
-        .map_err(anyhow::Error::msg)?;
-        let assistant_id = {
-            let mut db = self.database.lock().await;
-            publish_sidecar_reply(&mut db, tid, &member, &user_id, &reply_operation, &text)?
-        };
-        emit_navigation_invalidated(&self.output, "camp.messages.send", Some(tid));
-        Ok(
-            json!({"threadId":tid, "text":text, "sidecar":true, "sidecarId":sidecar_id,
-            "agentId":member.id, "userMessageId":user_id, "assistantMessageId":assistant_id}),
-        )
+        Ok(json!({"threadId":tid, "text":text, "sidecar":true, "sidecarId":sidecar_id,
+            "agentId":member.id, "userMessageId":receipt["threadMessageId"],
+            "assistantMessageId":receipt["assistantMessageId"]}))
     }
 
     async fn send_test_camp_message_request(
@@ -24891,6 +25036,7 @@ async fn run_core(
         )),
         database: Arc::new(Mutex::new(database)),
         pasted_text_operations: Mutex::new(()),
+        sidecar_operations: Mutex::default(),
         subsystems: CoreSubsystems::new(),
         subsystem_initialization: Mutex::new(SubsystemInitialization::default()),
         removed_skill_project_roots,
@@ -34548,6 +34694,7 @@ mod tests {
             ),
             database: Arc::new(Mutex::new(database)),
             pasted_text_operations: Mutex::new(()),
+            sidecar_operations: Mutex::default(),
             automation_scheduler_control: RwLock::new(None),
             subsystems: ready_subsystems_for_test(),
             subsystem_initialization: Mutex::new(SubsystemInitialization::default()),
@@ -44817,13 +44964,22 @@ for line in sys.stdin:
             let db = tokio::time::timeout(Duration::from_secs(2), core.database.lock())
                 .await
                 .unwrap();
-            assert_eq!(
-                sidecar_recent_messages(db.connection(), &tid).unwrap(),
-                vec![json!({"role":"user", "content":"blocked-background"})]
-            );
+            assert!(sidecar_recent_messages(db.connection(), &tid).unwrap().is_empty());
+            assert!(events.try_recv().is_err());
         }
+        let other = core.clone();
+        let duplicate = sidecar_test_request(params.clone());
+        let retry = tokio::spawn(async move {
+            response_for_request(&other, &duplicate, Instant::now()).await
+        });
+        tokio::task::yield_now().await;
         gate.release.notify_one();
         let result = pending.await.unwrap().result.unwrap();
+        let replay = tokio::time::timeout(Duration::from_secs(5), retry)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(replay.result.unwrap(), result);
         assert_eq!(result["text"], "answer:blocked-background");
         assert_eq!(result["agentId"], "agent_1");
         assert_eq!(result["sidecarId"], "flight");
@@ -44837,20 +44993,17 @@ for line in sys.stdin:
                 .map(|frame| frame["method"].as_str().unwrap())
                 .collect::<Vec<_>>(),
             [
-                "thread.messages.changed",
-                "navigation.invalidated",
                 "muse.fastloop.delta",
                 "thread.messages.changed",
                 "navigation.invalidated"
             ]
         );
         assert_eq!(
-            frames[2]["params"],
+            frames[0]["params"],
             json!({"threadId":tid,"sidecar":true,"sidecarId":"flight",
             "agentId":"agent_1","kind":"text","delta":"answer:blocked-background"})
         );
-        assert_eq!(frames[0]["params"]["indexChanged"], true);
-        assert_eq!(frames[3]["params"]["indexChanged"], false);
+        assert_eq!(frames[1]["params"]["indexChanged"], true);
         let replay =
             response_for_request(&core, &sidecar_test_request(params), Instant::now()).await;
         assert_eq!(replay.result.unwrap(), result);
@@ -44921,15 +45074,13 @@ for line in sys.stdin:
             .unwrap();
         assert!(!result["sidecarId"].as_str().unwrap().is_empty());
         {
-            let requests = seen.lock().await;
-            let messages = &requests[1]["messages"];
-            assert_eq!(
-                messages[2],
-                json!({"role":"assistant","content":"answer:blocked-background"})
-            );
-            let status = messages[0]["content"].as_str().unwrap();
+            assert_eq!(seen.lock().await.len(), 1, "status must not contact the provider");
+            let status = result["text"].as_str().unwrap();
             assert!(status.contains("1 条工具或步骤记录") && status.contains("命令开始"));
             assert!(status.contains("有问题等你回答") && !status.contains("private"));
+            let delta: Value = serde_json::from_str(&events.try_recv().unwrap()).unwrap();
+            assert_eq!(delta["method"], "muse.fastloop.delta");
+            assert_eq!(delta["params"]["delta"], status);
         }
         {
             let db = core.database.lock().await;
@@ -44945,7 +45096,55 @@ for line in sys.stdin:
     }
 
     #[tokio::test]
-    async fn sidecar_validates_membership_preserves_failed_question_and_handles_responses_effort() {
+    async fn sidecar_status_needs_no_provider_and_reply_failure_rolls_back_the_whole_pair() {
+        let (core, root, _, seen, server, mut events, _) = fastloop_fixture().await;
+        let tid = sidecar_test_thread(&core, &root).await;
+        std::fs::remove_file(root.join("core-data/runtime-home/pi/settings.json")).unwrap();
+        let ask = sidecar_test_request(json!({"threadId":tid,"text":"这一轮怎么样？",
+            "sidecar":true,"kind":"sidecar_status","sidecarId":"local"}));
+        let chat = sidecar_test_request(json!({"threadId":tid,"text":"你好","sidecar":true}));
+        assert!(response_for_request(&core, &chat, Instant::now()).await.error.is_some());
+        {
+            let db = core.database.lock().await;
+            db.connection().execute_batch(
+                "CREATE TEMP TRIGGER reject_sidecar BEFORE INSERT ON camp_message
+                 WHEN NEW.author_type='agent' BEGIN SELECT RAISE(ABORT,'reply failed'); END;",
+            ).unwrap();
+        }
+        assert!(response_for_request(&core, &ask, Instant::now()).await.error.is_some());
+        let preview: Value = serde_json::from_str(&events.try_recv().unwrap()).unwrap();
+        assert_eq!(preview["method"], "muse.fastloop.delta");
+        assert!(events.try_recv().is_err());
+        {
+            let db = core.database.lock().await;
+            let empty: bool = db.connection().query_row(
+                "SELECT last_message_sequence=0 AND NOT EXISTS(
+                    SELECT 1 FROM camp_message WHERE camp_id=?1) FROM camp WHERE id=?1",
+                [&tid], |r| r.get(0),
+            ).unwrap();
+            assert!(empty);
+            db.connection().execute_batch("DROP TRIGGER reject_sidecar").unwrap();
+        }
+        let result = response_for_request(&core, &ask, Instant::now()).await.result.unwrap();
+        assert!(result["text"].as_str().unwrap().contains("暂时没看到"));
+        let delta: Value = serde_json::from_str(&events.try_recv().unwrap()).unwrap();
+        assert_eq!(delta["params"]["delta"], result["text"]);
+        assert_eq!(delta["params"]["sidecarId"], "local");
+        for method in ["thread.messages.changed", "navigation.invalidated"] {
+            let event: Value = serde_json::from_str(&events.try_recv().unwrap()).unwrap();
+            assert_eq!(event["method"], method);
+        }
+        let replay = response_for_request(&core, &ask, Instant::now()).await;
+        assert_eq!(replay.result.unwrap(), result);
+        assert!(events.try_recv().is_err());
+        assert!(seen.lock().await.is_empty());
+        server.abort();
+        drop(core);
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[tokio::test]
+    async fn sidecar_validates_membership_discards_failed_question_and_handles_responses_effort() {
         let (core, root, endpoint, seen, server, _events, _gate) = fastloop_fixture().await;
         let tid = sidecar_test_thread(&core, &root).await;
         for params in [
@@ -44969,10 +45168,7 @@ for line in sys.stdin:
         );
         {
             let db = core.database.lock().await;
-            assert_eq!(
-                sidecar_recent_messages(db.connection(), &tid).unwrap(),
-                vec![json!({"role":"user", "content":"length-empty"})]
-            );
+            assert!(sidecar_recent_messages(db.connection(), &tid).unwrap().is_empty());
         }
         write_fastloop_provider(
             &root,
@@ -44993,7 +45189,7 @@ for line in sys.stdin:
         assert_eq!(requests[1]["reasoning"]["effort"], "low");
         assert!(requests[2].get("reasoning").is_none());
         assert!(requests[2].get("reasoning_effort").is_none());
-        assert_eq!(requests[2]["input"][1]["content"], "reject-effort");
+        assert_eq!(requests[2]["input"], json!([{"role":"user","content":"reject-effort"}]));
         assert!(
             requests[2]["instructions"]
                 .as_str()

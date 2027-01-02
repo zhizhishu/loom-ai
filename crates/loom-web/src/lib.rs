@@ -184,6 +184,8 @@ struct EventLog {
     epoch: String,
     state: std::sync::Mutex<EventLogState>,
     live: broadcast::Sender<HubEvent>,
+    // Same tenant boundary, separate backlog. Preview tokens are never resumable.
+    fastloop: broadcast::Sender<Value>,
 }
 
 /// What one reconnecting stream gets before it joins the live fan-out.
@@ -198,10 +200,12 @@ struct EventReplay {
 impl EventLog {
     fn new(epoch: impl Into<String>) -> Arc<Self> {
         let (live, _) = broadcast::channel(EVENT_HUB_CAPACITY);
+        let (fastloop, _) = broadcast::channel(EVENT_HUB_CAPACITY);
         Arc::new(Self {
             epoch: epoch.into(),
             state: Default::default(),
             live,
+            fastloop,
         })
     }
 
@@ -219,7 +223,18 @@ impl EventLog {
     /// Assign the next id, retain the frame for replay, then publish it. The ring
     /// is updated before the broadcast, so a snapshot always contains every id
     /// that was ever sent and no connection sees a duplicate or a hole.
-    fn record(&self, change: Value) {
+    fn record(&self, mut change: Value) {
+        // Both CoreService::subscribe and the tenant frame reader enter here.
+        // Never allocate an invalidation id, even for a malformed preview.
+        if change["method"] == "muse.fastloop.delta" {
+            if let Some(params) = change.get_mut("params")
+                && params["threadId"].as_str().is_some_and(|id| !id.is_empty())
+                && params["delta"].is_string()
+            {
+                let _ = self.fastloop.send(params.take());
+            }
+            return;
+        }
         let (seq, change) = {
             let mut state = self.lock();
             state.last_seq += 1;
@@ -3371,11 +3386,36 @@ fn invalidation_payload(
 }
 
 fn event_stream_response(
-    stream: impl futures_util::Stream<Item = Result<Event, Infallible>> + Send + 'static,
+    invalidations: impl futures_util::Stream<Item = Result<Event, Infallible>> + Send + 'static,
     evicted: oneshot::Receiver<()>,
+    mut fastloop: broadcast::Receiver<Value>,
+    visible: impl Fn(&str) -> bool + Send + 'static,
 ) -> Response {
     use futures_util::StreamExt;
 
+    // Poll the paced invalidation stream independently, even during replay. A
+    // missing token is repaired by the final message, never by a cursor reset.
+    let stream = async_stream::stream! {
+        tokio::pin!(invalidations);
+        loop {
+            tokio::select! {
+                biased;
+                frame = invalidations.next() => match frame {
+                    Some(frame) => yield frame,
+                    None => break,
+                },
+                delta = fastloop.recv() => match delta {
+                    Ok(payload) => {
+                        if payload["threadId"].as_str().is_some_and(&visible) {
+                            yield Ok(Event::default().event("fastloop").data(payload.to_string()));
+                        }
+                    }
+                    Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(broadcast::error::RecvError::Closed) => break,
+                },
+            }
+        }
+    };
     // Cancellation must also interrupt replay and its frame pacing, not just live.recv().
     let stream = stream.take_until(async move {
         if evicted.await.is_ok() {
@@ -3403,6 +3443,9 @@ async fn events(
     // Subscribe before snapshotting. Everything the snapshot already accounts
     // for is dropped by the watermark; everything later arrives on `live`.
     let mut live = state.events.subscribe();
+    let fastloop = state.events.fastloop.subscribe();
+    let preview_state = state.clone();
+    let preview_session = session.clone();
     let cursor = last_event_id(&headers);
     let replay = state.events.replay(cursor.as_ref());
     let mut revoked = session.revoked.subscribe();
@@ -3454,7 +3497,14 @@ async fn events(
             }
         }
     };
-    event_stream_response(stream, evicted)
+    event_stream_response(stream, evicted, fastloop, move |thread_id| {
+        preview_state.sessions.is_live(&preview_session)
+            && session_role(&preview_state, &preview_session) == Some(UserRole::Owner)
+            && (!preview_state.multiuser.enabled()
+                || preview_state
+                    .multiuser
+                    .camp_visible(&preview_session.cloud_user_id, thread_id))
+    })
 }
 
 /// The member invalidation stream. It subscribes to the member's **own** tenant
@@ -3476,6 +3526,8 @@ async fn member_events(state: WebState, session: Arc<Session>, headers: HeaderMa
     let log = tenant.events.clone();
     let epoch = log.epoch.clone();
     let mut live = log.subscribe();
+    let fastloop = log.fastloop.subscribe();
+    let preview_session = session.clone();
     let cursor = last_event_id(&headers);
     let replay = log.replay(cursor.as_ref());
     let sessions = state.sessions.clone();
@@ -3526,7 +3578,12 @@ async fn member_events(state: WebState, session: Arc<Session>, headers: HeaderMa
             }
         }
     };
-    event_stream_response(stream, evicted)
+    // A private tenant never consults the Owner's camp ids or event feed. This
+    // does not grant access to the owner-only chat.muse.* request methods.
+    event_stream_response(stream, evicted, fastloop, move |_| {
+        state.sessions.is_live(&preview_session)
+            && session_role(&state, &preview_session) == Some(UserRole::Member)
+    })
 }
 
 async fn index(State(state): State<WebState>) -> Response {
@@ -5653,6 +5710,50 @@ mod tests {
 
     /// Ids are assigned once, in order, and every live subscriber sees the same
     /// number for the same Core change.
+    #[tokio::test]
+    async fn fastloop_frames_are_live_only_visible_and_never_move_the_cursor() {
+        use futures_util::StreamExt;
+
+        let events = EventLog::new(EPOCH);
+        let other = EventLog::new("other-tenant");
+        let mut foreign = other.fastloop.subscribe();
+        let mut live = events.subscribe();
+        let (_keep, evicted) = tokio::sync::oneshot::channel();
+        let response = super::event_stream_response(
+            futures_util::stream::pending(),
+            evicted,
+            events.fastloop.subscribe(),
+            |thread| thread == "mine",
+        );
+        let mut body = response.into_body().into_data_stream();
+        events.record(json!({"method":"first"}));
+        for (thread, delta) in [("hidden", "private"), ("mine", "你"), ("mine", "好")] {
+            events.record(json!({"method":"muse.fastloop.delta",
+                "params":{"threadId":thread,"kind":"text","delta":delta}}));
+        }
+        events.record(json!({"method":"muse.fastloop.delta","params":{}}));
+        events.record(json!({"method":"second"}));
+        for expected in ["你", "好"] {
+            let bytes = tokio::time::timeout(std::time::Duration::from_secs(2), body.next())
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+            let frame = std::str::from_utf8(&bytes).unwrap();
+            assert!(frame.contains("event: fastloop") && frame.contains(expected));
+            assert!(!frame.contains("id:") && !frame.contains("private"));
+        }
+        assert!(foreign.try_recv().is_err());
+        for expected in [1, 2] {
+            assert!(matches!(live.try_recv(), Ok(HubEvent::Invalidate { seq, .. }) if seq == expected));
+        }
+        assert!(live.try_recv().is_err());
+        let replay = events.replay(Some(&cursor(EPOCH, 1)));
+        assert!(!replay.resync);
+        assert_eq!(replay.watermark, 2);
+        assert_eq!(replay.frames, vec![(2, json!({"method":"second"}))]);
+    }
+
     #[test]
     fn event_log_assigns_one_monotonic_id_per_change() {
         let events = EventLog::new(EPOCH);

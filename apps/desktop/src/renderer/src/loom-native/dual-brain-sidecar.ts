@@ -35,6 +35,8 @@ export interface UseDualBrainSidecarOptions {
     request<T = unknown>(method: string, params?: unknown): Promise<T>
     subscribe?: unknown
   } | null | undefined
+  /** Web's request adapter passes through the Host workbench, not ConsoleClient itself. */
+  eventSource?: object | null
   threadId: string | null | undefined
   agentId: string | null | undefined
   userDisplayName?: string | null
@@ -57,14 +59,15 @@ function committed(row: Record<string, unknown>): boolean {
   return typeof row.assistantMessageId === 'string' && row.assistantMessageId.trim().length > 0
 }
 
-function subscribeToDeltas(client: SidecarClient, listener: (payload: unknown) => void): (() => void) | undefined {
-  // Desktop forwards Core events through onEvent. Web's two-argument
+function subscribeToDeltas(client: SidecarClient, listener: (payload: unknown) => void, eventSource?: object | null): (() => void) | undefined {
+  // Prefer the native client. Web exposes the same port on its workbench;
   // subscribe(invalidate, status) is NOT a Core event feed.
-  const onEvent = 'onEvent' in client ? client.onEvent : undefined
+  const source = 'onEvent' in client && typeof client.onEvent === 'function' ? client : eventSource
+  const onEvent = source && 'onEvent' in source ? source.onEvent : undefined
   const subscribe = typeof onEvent === 'function' ? onEvent : client.subscribe
   if (typeof subscribe !== 'function' || (subscribe !== onEvent && subscribe.length > 1)) return
   try {
-    const off: unknown = subscribe.call(client, (event: unknown) => {
+    const off: unknown = subscribe.call(subscribe === onEvent ? source : client, (event: unknown) => {
       const row = record(event)
       if (row?.method === 'muse.fastloop.delta') listener(row.params)
       else if (row && !('method' in row)) listener(row)
@@ -83,7 +86,7 @@ export function useDualBrainSidecar(options: UseDualBrainSidecarOptions): {
   handleFastloopDelta: (payload: unknown) => void
   clearSidecarError: () => void
 } {
-  const { client, threadId } = options
+  const { client, threadId, eventSource } = options
   const [activePreview, setPreview] = useState<DualBrainSidecarPreview | null>(null)
   const [sidecarError, setError] = useState<string | null>(null)
   const [sendingSidecar, setSending] = useState(false)
@@ -116,7 +119,7 @@ export function useDualBrainSidecar(options: UseDualBrainSidecarOptions): {
       : preview)
   }, [])
 
-  useEffect(() => client ? subscribeToDeltas(client, handleFastloopDelta) : undefined, [client, handleFastloopDelta])
+  useEffect(() => client ? subscribeToDeltas(client, handleFastloopDelta, eventSource) : undefined, [client, handleFastloopDelta, eventSource])
 
   const sendSidecar = useCallback(async (text: string): Promise<boolean> => {
     const { client, threadId, agentId, userDisplayName } = current.current
@@ -131,8 +134,10 @@ export function useDualBrainSidecar(options: UseDualBrainSidecarOptions): {
     setError(null)
     let error: string | null = null
     try {
+      const kind = classifyDualBrainInterjection(text, false)
       const reply = record(await client.request('chat.muse.fastloop', {
-        ...pending, text: trimmed, sidecar: true, userDisplayName: userDisplayName ?? null, effort: 'off'
+        ...pending, text: trimmed, sidecar: true, userDisplayName: userDisplayName ?? null, effort: 'off',
+        ...(kind === 'sidecar_status' ? { kind } : {})
       }))
       if (!reply || !belongsTo(reply, pending) || !committed(reply)) error = 'sidecar_failed'
     } catch (failure) {
@@ -143,7 +148,7 @@ export function useDualBrainSidecar(options: UseDualBrainSidecarOptions): {
     setPreview(null)
     setSending(false)
     setError(error)
-    // The question can already be durable even on a provider error.
+    // Reconcile the committed pair (or clear a failed preview) before the caller falls back.
     try { current.current.onSettled?.() } catch { /* Refresh failures do not undo a committed reply. */ }
     return error === null
   }, [])
