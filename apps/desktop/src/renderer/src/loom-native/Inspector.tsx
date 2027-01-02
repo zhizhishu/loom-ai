@@ -5,12 +5,15 @@ import { ArtifactXlsxPreview } from './ArtifactXlsxPreview'
 import type { ChatDeliveredFile } from './chat-file-delivery'
 import type { ActionApprovalView } from '@contracts'
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import * as Tabs from '@radix-ui/react-tabs'
 import { loomLatestCandidate, type LoomDispatch } from '@contracts'
 import type { ThreadClient } from '../camp-client'
-import type { HostWorkbench } from './host-services'
+import type { ComputerAgentPort, HostWorkbench } from './host-services'
+import { ComposerModelPicker, type ComposerModelCatalog, type RuntimeSaved } from './ComposerModelPicker'
 import type { AgentProfile, ArtifactSelection, InspectorTab, InspectorMode, LoomReview, WorkBundle, WorkControlFacts, WorkItem } from './types'
 import type { PiQuestion } from './pi-questions'
 import { Avatar } from './Avatar'
+import { GroupAvatar } from './GroupAvatar'
 import { Icon, IconButton, type IconName } from './icons'
 import { AgentMarkdown } from './AgentMarkdown'
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from './EmptyState'
@@ -20,7 +23,8 @@ import { modeFor, panelFor, scopedBundles, type WorkspacePanel, type WorkspaceSc
 import { readArtifactPreview, artifactCandidateFacts, artifactReviewKind, artifactReviewLabel, type ArtifactReviewKind } from './artifact-service'
 import { summarizeAttention, type AttentionFact } from './attention'
 import { ContinueAgentRunButton } from '../ContinueAgentRunButton'
-import { uiAttribute } from '../interface-language'
+import { uiAttribute, useInterfaceLanguage } from '../interface-language'
+import { displayAgentName, displayAgentRole } from '../seed-copy'
 
 const ComputerWorkspace = lazy(() => import('./ComputerWorkspace').then(module => ({ default: module.ComputerWorkspace })))
 
@@ -219,6 +223,10 @@ type Props = {
   onArtifact(selection: ArtifactSelection): void; onOpenConversation(threadId: string): void; loading: boolean
   workbench?: HostWorkbench; client?: ThreadClient; theme?: 'day' | 'night'; allowNodeModeChange?: boolean
   onManageAssistant?(agentId?: string): void; onCapabilityDirty?(dirty: boolean): void; onLibrary?(): void
+  runtimeCatalog?: ComposerModelCatalog | null; onRuntimeSaved?: RuntimeSaved; onModelCatalogRetry?(): void
+  computerAgents?: ComputerAgentPort | null
+  activeMembers?: readonly AgentProfile[]; isGroupConversation?: boolean; onManageMembers?(): void
+  profileTab?: string; onProfileTabChange?(tab: string): void
   threadId?: string | null; conversationTitle?: string; onCreateWork?(): void; onConnectDevice?(): void
   selectedTaskId?: string | null; onTaskSelect?(taskId: string | null): void
 }
@@ -226,7 +234,11 @@ type Props = {
 /** One contextual workspace: tabs change the view, never the selected conversation. */
 export function Inspector({ reader, detail, approvals=[], approvalBusy=false, onShowReview, onBack, onResolve, onBatch, grants=[], onGrant, onRevoke, grantsError, onReloadGrants, agents, bundles, questions = [], agent, mode, tab, onMode, onClose, onExpand, expanded,
   onArtifact, onOpenConversation, loading, client, theme = 'day', onManageAssistant, workbench, allowNodeModeChange,
-  threadId = null, conversationTitle, onCreateWork, onConnectDevice, selectedTaskId: controlledTaskId, onTaskSelect }: Props) {
+  onLibrary, runtimeCatalog, onRuntimeSaved, onModelCatalogRetry, computerAgents, activeMembers = [],
+  isGroupConversation = activeMembers.length > 1, onManageMembers, profileTab, onProfileTabChange,
+  threadId = null, conversationTitle, onCreateWork, onConnectDevice,
+  selectedTaskId: controlledTaskId, onTaskSelect }: Props) {
+  const english = useInterfaceLanguage() === 'en'
   const panel = panelFor(mode, tab)
   const ownerChoices = useMemo(() => ownerFilterChoices(agents), [agents])
   const [scope, setScope] = useState<WorkspaceScope>('conversation')
@@ -238,7 +250,10 @@ export function Inspector({ reader, detail, approvals=[], approvalBusy=false, on
   const setSelectedTaskId = (value: string | null) => { setLocalTaskId(value); onTaskSelect?.(value) }
   const [assetView, setAssetView] = useState<'files' | 'lineage'>('files')
   useEffect(() => { setLocalTaskId(null); setQuery(''); setOwner('') }, [threadId])
-  const currentBundles = useMemo(() => scopedBundles(bundles, threadId, scope), [bundles, threadId, scope])
+  // The profile library belongs to this conversation, even after an all-work search.
+  const currentBundles = useMemo(() => mode === 'profile'
+    ? bundles.filter(bundle => threadId && bundle.mission.threadId === threadId)
+    : scopedBundles(bundles, threadId, scope), [bundles, threadId, scope, mode])
   const all = useMemo(() => flattenWork(currentBundles, questions), [currentBundles, questions])
   const shown = all.filter(item => (!query || `${item.task.title} ${item.task.description}`.toLocaleLowerCase().includes(query.toLocaleLowerCase())) && (!owner || item.task.assigneeAgentId === owner))
   const selectedTask = all.find(item => item.task.taskId === selectedTaskId) ?? null
@@ -259,7 +274,7 @@ export function Inspector({ reader, detail, approvals=[], approvalBusy=false, on
   const closeSearch = () => { setSearchOpen(false); setQuery('') }
   const changePanel = (value: WorkspacePanel) => { onMode(modeFor(value)); closeSearch() }
   const renderAssets = (onlyTask?: string) => {
-    const rows = assets.filter(selection => (!onlyTask || selection.artifact.taskId === onlyTask)
+    const rows = mode === 'profile' ? assets : assets.filter(selection => (!onlyTask || selection.artifact.taskId === onlyTask)
       && (!query || selection.artifact.relativePath.toLocaleLowerCase().includes(query.toLocaleLowerCase())))
     return <div className="ln-assets-list">{rows.map(selection => {
       // 成果行也读同一条规则：历史成果显示「已归档」，审查还在办时不会写成「等你」。
@@ -321,6 +336,82 @@ export function Inspector({ reader, detail, approvals=[], approvalBusy=false, on
           renderXlsx={(bytes,fileName)=><ArtifactXlsxPreview bytes={bytes} fileName={fileName}/>}/>:
         onResolve && onBatch && <ApprovalDrawerPanel approvals={approvals} agents={agents} busy={approvalBusy} onResolve={onResolve}
           key={detail.threadId} onBatch={onBatch} grants={grants} onGrant={onGrant} onRevoke={onRevoke} grantsError={grantsError} onReloadGrants={onReloadGrants}/>}</div>
+    </aside>
+  }
+  if (mode === 'profile') {
+    const members = activeMembers.length ? activeMembers : agent ? [agent] : []
+    const title = conversationTitle || (agent ? displayAgentName(agent) : 'LOOM')
+    const subtitle = agent ? displayAgentRole(agent)
+      : english ? `${activeMembers.length} members collaborating` : `${activeMembers.length} 位成员协作中`
+    return <aside className={dockClass} aria-label={uiAttribute('工作空间面板')}>
+      <header className="ln-inspector-header">
+        <button type="button" className="ln-profile-workbench" data-testid="inspector-switch-workbench" onClick={() => onMode('work')}>
+          <Icon name="board" size={15}/>{english ? 'Workbench' : '工作面板'}
+        </button>
+        <div className="ln-inspector-header-actions">
+          <IconButton icon="expand" label={expanded ? uiAttribute('还原面板') : uiAttribute('展开面板')} onClick={onExpand}/>
+          <IconButton icon="close" label={uiAttribute('关闭右侧面板')} onClick={onClose}/>
+        </div>
+      </header>
+      <div className="ln-inspector-scroll ln-profile-scroll">
+        <div className="ln-profile-sheet-hero">
+          {isGroupConversation && activeMembers.length > 1
+            ? <GroupAvatar title={conversationTitle || (english ? 'Group chat' : '群聊')} members={activeMembers} size={76}/>
+            : <Avatar agent={agent} name={conversationTitle || agent?.displayName || 'LOOM'} size={76} idleAnimated pokeable/>}
+          <h2>{title}</h2>
+          {subtitle && <p>{subtitle}</p>}
+        </div>
+        <Tabs.Root className="ln-profile-sheet" defaultValue="details" value={profileTab} onValueChange={onProfileTabChange}>
+          <Tabs.List className="ln-profile-sheet-tabs" aria-label={title}>
+            <Tabs.Trigger value="details" data-testid="profile-tab-details">{uiAttribute('详情')}</Tabs.Trigger>
+            <Tabs.Trigger value="library" data-testid="profile-tab-library">{english ? 'Library' : '资料库'}</Tabs.Trigger>
+            <Tabs.Trigger value="members" data-testid="profile-tab-members">{english ? 'Members' : '成员'}</Tabs.Trigger>
+          </Tabs.List>
+          <Tabs.Content value="details">
+            {!isGroupConversation && client && agent && onRuntimeSaved && onModelCatalogRetry &&
+              <section className="ln-profile-card">
+                <h3>{english ? 'Model & reasoning' : '模型与思考'}</h3>
+                <div className="ln-profile-model-controls">
+                  <ComposerModelPicker key={JSON.stringify([threadId ?? agent.agentId, agent.agentId])} client={client} agent={agent}
+                    permissions={computerAgents} catalog={runtimeCatalog ?? { status: 'loading', models: [] }} theme={theme}
+                    onSaved={onRuntimeSaved} onRetry={onModelCatalogRetry}/>
+                </div>
+              </section>}
+            <div className="ln-profile-actions-list">
+              {agent && onManageAssistant && <button type="button" onClick={() => onManageAssistant(agent.agentId)}>
+                <Icon name="user"/>{english ? 'Edit avatar & persona' : '更换头像与人设指令'}<Icon name="right" size={15}/>
+              </button>}
+              {onLibrary && <button type="button" onClick={onLibrary}>
+                <Icon name="sparkle"/>{english ? 'Skills & capability library' : '能力与技能资料库'}<Icon name="right" size={15}/>
+              </button>}
+              <button type="button" onClick={() => onMode('work')}>
+                <Icon name="board"/>{english ? 'Open engineering workbench' : '打开工程工作台（工作 · 流程 · 电脑）'}<Icon name="right" size={15}/>
+              </button>
+            </div>
+          </Tabs.Content>
+          <Tabs.Content value="library">
+            {assets.length ? renderAssets() : <Empty className="ln-empty--inline">
+              <EmptyHeader><EmptyMedia variant="icon"><Icon name="files"/></EmptyMedia>
+                <EmptyTitle>{english ? 'No files delivered in this chat yet' : '当前对话暂无交付资产'}</EmptyTitle>
+              </EmptyHeader>
+              {onLibrary && <EmptyContent><button type="button" className="ln-text-action" onClick={onLibrary}>
+                {english ? 'Browse capability library' : '浏览能力资料库'}
+              </button></EmptyContent>}
+            </Empty>}
+          </Tabs.Content>
+          <Tabs.Content value="members" className="ln-profile-members">
+            {members.map(member => <button type="button" key={member.agentId} disabled={!onManageAssistant}
+              onClick={() => onManageAssistant?.(member.agentId)}>
+              <Avatar agent={member} size={32} idleAnimated/>
+              <strong>{displayAgentName(member)}</strong><small>{displayAgentRole(member)}</small>
+            </button>)}
+            <button type="button" className="ln-profile-add-member" data-testid="profile-add-member"
+              disabled={!onManageMembers && !onCreateWork} onClick={onManageMembers ?? onCreateWork}>
+              <Icon name="plus"/>{english ? 'Add member' : '添加成员'}
+            </button>
+          </Tabs.Content>
+        </Tabs.Root>
+      </div>
     </aside>
   }
   return <aside className={dockClass} aria-label={uiAttribute("工作空间面板")}>

@@ -50,7 +50,7 @@ import { useAppUpdates } from '../useAppUpdates'
 import { UpdateRailBadge, updateApiForShell } from './UpdateRailBadge'
 import { createThreadForAgent, readThreadSnapshot, type SendRecipients, type SteerTarget } from './service'
 import { readRuntimeSetup, type RuntimeSetupRead } from './runtime-setup-service'
-import type { RuntimeSaved } from './ComposerModelPicker'
+import type { ComposerModelCatalog, RuntimeSaved } from './ComposerModelPicker'
 import type { MemberRuntimeConfiguration, ThreadSnapshot } from '@contracts'
 import { composerRecipients } from './group-mentions'
 import {
@@ -346,6 +346,16 @@ export async function grantPendingApproval(threadId: string, approvals: readonly
   } catch (e) { throw new Error('通行证已创建；本批审批请核对。' + (e instanceof Error ? e.message : '')) }
 }
 
+function profileModelCatalog(setup: RuntimeSetupRead | null, runtime: MemberRuntimeConfiguration | null): ComposerModelCatalog | null {
+  if (!setup) return null
+  if (setup.status === 'error') return { status: 'error', models: [], error: setup.message }
+  const installation = setup.installations.find(row => row.adapterKind === runtime?.adapterKind
+    && row.installationClass === 'managed_default' && row.authScope === 'default')
+  return installation?.enabled && installation.pathState === 'valid'
+    ? { status: 'ready', models: installation.snapshot?.models ?? [] }
+    : { status: 'error', models: [] }
+}
+
 export function LoomApp({ environment, onLogout, initialSettingsSection = null, onSettingsSectionChange }: Props) {
   const t = useUiText()
   const interfaceLanguage = useInterfaceLanguage()
@@ -440,6 +450,7 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
   },[panelWidths,sidebarOpen,inspectorOpen,expanded,readerDocked])
   const [inspectorMode, setInspectorMode] = useState<InspectorMode>(() => { try { return modeFor(readPanelPreference(sessionStorage.getItem('loom.workspace.panel'))) } catch { return 'work' } })
   const [tab, setTab] = useState<InspectorTab>('details')
+  const [profileTab, setProfileTab] = useState('details')
   const [theme, setTheme] = useState<'day' | 'night'>(() => sessionStorage.getItem('loom.native.theme') === 'night' ? 'night' : 'day')
   const [modal, setModal] = useState<'search' | 'history' | null>(null)
   const [quickAskOpen, setQuickAskOpen] = useState(false)
@@ -687,12 +698,12 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
       const target = back
         ? Array.from(frame.querySelectorAll<HTMLElement>('.ln-asset-row')).find(row =>
             row.dataset.missionId === bundle.mission.missionId && row.dataset.artifactId === file.artifactId)
-          ?? frame.querySelector<HTMLElement>('.ln-dock-tabs [aria-selected="true"]')
+          ?? frame.querySelector<HTMLElement>('.ln-dock-tabs [aria-selected="true"], .ln-profile-sheet-tabs [aria-selected="true"]')
         : artifact.opener?.isConnected ? artifact.opener : sidebarFocus() ?? frame.querySelector<HTMLElement>('.ln-chat-work-toggle')
       target?.focus({ preventScroll: !back })
     })
   }
-  const activeAgent = data.agents.find(agent => agent.agentId === (active?.agentId || data.snapshot?.thread.defaultLeadAgentId)) ?? null
+  const activeAgent = runtimeAgents.find(agent => agent.agentId === (active?.agentId || data.snapshot?.thread.defaultLeadAgentId)) ?? null
   const quickAskActiveMembers = data.snapshot?.thread.id === active?.threadId
     ? data.snapshot?.members.filter(member => member.membershipStatus === 'active') ?? []
     : []
@@ -700,6 +711,8 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
     && quickAskActiveMembers[0]?.agentId === activeAgent?.agentId ? activeAgent?.agentId ?? null : null
   const settingsAgent = quickAskSingleAgentId
     ? runtimeAgents.find(row => row.agentId === quickAskSingleAgentId && !row.removedAt && row.presence !== 'removed') : undefined
+  // A missing/stale roster is not a one-to-one chat. Never edit a group's lead while switching threads.
+  const canConfigureModel = active?.threadId ? Boolean(settingsAgent) : !data.snapshot && Boolean(active?.agentId)
   const quickAskContextRef = useRef({ client: environment.client, threadId: quickAskSingleAgentId ? active?.threadId ?? null : null, agentId: quickAskSingleAgentId })
   quickAskContextRef.current = { client: environment.client, threadId: quickAskSingleAgentId ? active?.threadId ?? null : null, agentId: quickAskSingleAgentId }
   // A stale sidecar also resolves false. Never resubmit its already-committed
@@ -809,7 +822,10 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
       else setMobileList(false)
     }))
   }
-  const showMembers = () => { if (active?.threadId) setMembersThreadId(active.threadId) }
+  const showMembers = () => {
+    if (active?.threadId) setMembersThreadId(active.threadId)
+    else beginConversation()
+  }
   const prepareThreadAction = async (kind: ThreadAction['kind'] | 'hide', item: ConversationItem) => {
     const { threadId } = item
     if (!threadId) return
@@ -1212,8 +1228,9 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
       context: { client: context.client, threadId: context.threadId, agentId: context.agentId }
     })
   }
-  const openWork = (mode: InspectorMode = 'work', item?: WorkItem) => leaveSettings(() => safeInspectorAction(() => { setSettingsSection(null)
+  const openInspector = (mode: InspectorMode = 'work', item?: WorkItem) => leaveSettings(() => safeInspectorAction(() => { setSettingsSection(null)
     leaveAutomations(() => {
+      if (mode === 'profile') setProfileTab('details')
       setAutomationsOpen(false); setCanvasOpen(false); setMobileList(false); setCapabilityDirty(false); setArtifactRoute(null); setRightDetail(null); setInspectorMode(mode); setInspectorOpen(true); setExpanded(false)
       if (!item) return
       const conversation = data.conversations.find(row => row.threadId === item.mission.threadId)
@@ -1224,6 +1241,11 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
       }
     })
   }))
+
+  const toggleProfileDrawer = () => {
+    if (inspectorOpen && inspectorMode === 'profile') closeInspector()
+    else openInspector('profile')
+  }
 
   // Quick ask only opens from a clean workspace surface: never over unsaved
   // settings/capability edits or another dialog, and never while IME is composing.
@@ -1285,7 +1307,10 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
     return () => window.removeEventListener('keydown', handler)
   }, [setSidebarOpen, openModal])
   useEffect(() => { sessionStorage.setItem('loom.native.theme', theme) }, [theme])
-  useEffect(() => { try { sessionStorage.setItem('loom.workspace.panel', panelFor(inspectorMode, tab)) } catch { /* View remains usable without storage. */ } }, [inspectorMode, tab])
+  useEffect(() => {
+    if (inspectorMode === 'profile') return
+    try { sessionStorage.setItem('loom.workspace.panel', panelFor(inspectorMode, tab)) } catch { /* View remains usable without storage. */ }
+  }, [inspectorMode, tab])
   const openAttachment = async (messageId: string, attachmentId: string) => {
     if (!data.snapshot) return
     const locator = { owner: 'message' as const, threadId: data.snapshot.thread.id, messageId, attachmentRefId: attachmentId }
@@ -1371,7 +1396,7 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
   ), [modal, query, data.conversations, data.agents, data.bundles, data.firstRunThreadId, interfaceLanguage])
   const openTaskCitation = (taskId: string) => {
     const item = flattenWork(data.bundles).find(row => row.task.taskId === taskId)
-    if (item) openWork('work', item)
+    if (item) openInspector('work', item)
   }
   const openRunSurface = () => {
     runSurfaceOpener.current = modal === 'search' ? searchOpener()
@@ -1401,7 +1426,7 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
       case 'threads': return openThreads()
       case 'automations': return openAutomations()
       case 'canvas': return openCanvas()
-      case 'work': return openWork()
+      case 'work': return openInspector()
       // These surfaces overlay the current page; opening them leaves its drafts mounted.
       case 'board': return setBoardOpen(true)
       case 'runs': return openRunSurface()
@@ -1452,13 +1477,16 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
   const conversationActions = {
     onStartNewTask: startNewTaskFromDraft,
     dualBrainAutoRoute: Boolean(quickAskSingleAgentId && environment.client),
-    onSlashCommand: (cmd: 'new' | 'settings' | 'canvas' | 'automations' | 'work') => {
+    onToggleProfileDrawer: toggleProfileDrawer,
+    onSlashCommand: (cmd: 'new' | 'settings' | 'canvas' | 'automations' | 'work' | 'model' | 'profile') => {
       switch (cmd) {
         case 'new': return leaveAutomations(beginConversation)
         case 'settings': return leaveSettings(() => openSettings(DEFAULT_SETTINGS_SECTION))
         case 'canvas': return openCanvas()
         case 'automations': return openAutomations()
-        case 'work': return openWork()
+        case 'work': return openInspector()
+        case 'model':
+        case 'profile': return openInspector('profile')
       }
     }
   }
@@ -1485,7 +1513,7 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
           onDeleteConversation={item => void prepareThreadAction('delete', item)}
           navigation={{
             attentionCount, apps, searchRef: searchTrigger, settingsRef: settingsTrigger, appsRef: appsTrigger,
-            onWork: () => openWork(), onSearch: () => openModal('search'),
+            onWork: () => openInspector(), onSearch: () => openModal('search'), onLibrary: () => setLibraryOpen(true),
             onSettings: () => leaveSettings(() => openSettings()), onCreateAssistant: beginAssistant,
             quickAskUnavailable, onQuickAsk: opener => { if (quickAskOpen) closeQuickAsk(); else openQuickAsk(opener) },
             profile: {
@@ -1503,10 +1531,16 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
           }}/>}{sidebarOpen && <PanelResizeHandle side="sidebar" frame={frameRef} widths={panelWidths} sidebarOpen={sidebarOpen} inspectorOpen={inspectorOpen} onResize={resizePanel}/>}
         {automationsOpen && !sidebarOpen && <IconButton className="ln-surface-return" icon="panel" label={railLabel('展开会话列表', 'Show conversations')} onClick={() => setSidebarOpen(true)}/>}
         {automationsOpen ? <Suspense fallback={surfaceLoading}><AutomationWorkspace theme={theme} environment={environment} agents={data.agents} onDirtyChange={setAutomationDirty} onOpenThread={id => openConversationById(id)}/></Suspense> : <>
-        <ConversationView {...conversationActions} sidecarPreview={dualBrainSidecar.activePreview} reviewExpanded={Boolean(inspectorOpen && detail && !detail.file)} onToggleReview={toggleReview} onBatchApprove={()=>void decidePending('approve')} onBatchReject={()=>void decidePending('reject')} onOpenDelivery={showDetail} client={environment.client} runtimeCatalog={runtimeCatalog?.client === environment.client ? runtimeCatalog.value : null} onModelCatalogRetry={() => setModelCatalogEpoch(value => value + 1)} onRuntimeSaved={onRuntimeSaved} onCapabilitiesChanged={onCapabilitiesChanged} firstRunThreadId={data.firstRunThreadId} item={active} agents={runtimeAgents} snapshot={data.snapshot} bundles={data.bundles} loading={data.loading} sending={sending} draft={draft.text} files={draft.files} quote={draft.quote ?? null} onRemoveQuote={() => patchDraft({ quote: null })} error={composerError?.message ?? piQuestions.error} errorDiagnostic={composerError?.diagnostic ?? null} questions={piQuestions.questions} onAnswerQuestion={piQuestions.answer} onDraft={text => patchDraft({ text })} onFiles={files => patchDraft({ files })} outgoing={visibleOutgoing} pendingConfirmationIds={pendingConfirmationIds} errorRecovery={composerError?.recovery ?? null} onRecoverFailed={recoverBlocked ? undefined : () => updateComposer({ type: 'recover', key: draftKey })} onRetryFailed={() => retryFailed(draftKey)} onSend={(recipients, explicitRetry) => { void send(recipients, explicitRetry) }} onPrompt={sendPrompt} onRetryRun={retryLastRun} onStopRun={run => { void stopRun(run) }} stoppingRunIds={stoppingRunIds} onConfigureRuntime={() => manageAssistant(activeAgent?.agentId)} onOpenRuntimeSetup={() => openSettings('runtime')} onProfile={() => manageAssistant(activeAgent?.agentId)} onWorkspaceManager={() => openSettings('workspace')} theme={theme} onEditAssistant={manageAssistant} onManageMembers={showMembers} onArtifact={openArtifact}
-          onSourceQuote={(selection, value) => openArtifact(selection, 'chat', value)} onShowSidebar={() => setSidebarOpen(true)} sidebarHidden={!sidebarOpen} onShowWork={() => openWork()} inspectorHidden={!inspectorOpen} onAttachment={(messageId,attachmentId) => { void openAttachment(messageId,attachmentId) }} onPreviewAttachment={previewAttachment} approvalBusy={approvalBusy} onResolveApproval={(approvalId,optionId) => { void resolveApproval(approvalId,optionId) }} onOpenTaskCitation={openTaskCitation} computerAgents={environment.workbench?.computer.agents ?? null}/>
+        <ConversationView {...conversationActions} sidecarPreview={dualBrainSidecar.activePreview} reviewExpanded={Boolean(inspectorOpen && detail && !detail.file)} onToggleReview={toggleReview} onBatchApprove={()=>void decidePending('approve')} onBatchReject={()=>void decidePending('reject')} onOpenDelivery={showDetail} client={environment.client} onCapabilitiesChanged={onCapabilitiesChanged} firstRunThreadId={data.firstRunThreadId} item={active} agents={runtimeAgents} snapshot={data.snapshot} bundles={data.bundles} loading={data.loading} sending={sending} draft={draft.text} files={draft.files} quote={draft.quote ?? null} onRemoveQuote={() => patchDraft({ quote: null })} error={composerError?.message ?? piQuestions.error} errorDiagnostic={composerError?.diagnostic ?? null} questions={piQuestions.questions} onAnswerQuestion={piQuestions.answer} onDraft={text => patchDraft({ text })} onFiles={files => patchDraft({ files })} outgoing={visibleOutgoing} pendingConfirmationIds={pendingConfirmationIds} errorRecovery={composerError?.recovery ?? null} onRecoverFailed={recoverBlocked ? undefined : () => updateComposer({ type: 'recover', key: draftKey })} onRetryFailed={() => retryFailed(draftKey)} onSend={(recipients, explicitRetry) => { void send(recipients, explicitRetry) }} onPrompt={sendPrompt} onRetryRun={retryLastRun} onStopRun={run => { void stopRun(run) }} stoppingRunIds={stoppingRunIds} onConfigureRuntime={() => manageAssistant(activeAgent?.agentId)} onOpenRuntimeSetup={() => openSettings('runtime')} onProfile={toggleProfileDrawer} onWorkspaceManager={() => openSettings('workspace')} theme={theme} onEditAssistant={manageAssistant} onManageMembers={showMembers} onArtifact={openArtifact}
+          onSourceQuote={(selection, value) => openArtifact(selection, 'chat', value)} onShowSidebar={() => setSidebarOpen(true)} sidebarHidden={!sidebarOpen} onShowWork={() => openInspector()} inspectorHidden={!inspectorOpen} onAttachment={(messageId,attachmentId) => { void openAttachment(messageId,attachmentId) }} onPreviewAttachment={previewAttachment} approvalBusy={approvalBusy} onResolveApproval={(approvalId,optionId) => { void resolveApproval(approvalId,optionId) }} onOpenTaskCitation={openTaskCitation}/>
         {showInspector && <PanelResizeHandle side="inspector" frame={frameRef} widths={panelWidths} sidebarOpen={sidebarOpen} inspectorOpen={inspectorOpen} onResize={resizePanel}/>}
         {showInspector && <Inspector key={capabilityEpoch} detail={detail} reader={readerDocked ? reader : null}
+          profileTab={profileTab} onProfileTabChange={setProfileTab}
+          runtimeCatalog={profileModelCatalog(runtimeCatalog?.client === environment.client ? runtimeCatalog.value : null, activeAgent?.runtimeConfiguration ?? null)}
+          onRuntimeSaved={canConfigureModel ? onRuntimeSaved : undefined} onModelCatalogRetry={() => setModelCatalogEpoch(value => value + 1)}
+          computerAgents={environment.workbench?.computer.agents ?? null}
+          activeMembers={runtimeAgents.filter(agent => quickAskActiveMembers.some(member => member.agentId === agent.agentId))}
+          isGroupConversation={quickAskActiveMembers.length > 1} onManageMembers={showMembers}
           allowNodeModeChange={Boolean(selectedThreadId && data.snapshot?.members.filter(m => m.membershipStatus === 'active').length === 1 &&
             data.snapshot.members.some(m => m.membershipStatus === 'active' && m.agentId === activeAgent?.agentId))} approvals={approvals} approvalBusy={approvalBusy} onShowReview={()=>showDetail(null)}
           onResolve={resolveApproval} onBatch={decidePending} grants={grants} onGrant={roomGrants && !roomGrants.error ? addGrant : undefined}
@@ -1615,7 +1649,7 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
       </header>
       {modal === 'search' && searchResults && <WorkspaceSearch inputRef={searchInput} results={searchResults} query={query} onQuery={setQuery} onClose={() => setModal(null)}
         onDestination={openDestination} onConversation={openThread} onAssistant={manageAssistant}
-        onWork={item => openWork('work', item)} onArtifact={selection => openArtifact(selection, 'search')}/>}
+        onWork={item => openInspector('work', item)} onArtifact={selection => openArtifact(selection, 'search')}/>}
       {modal === 'history' && <div className="ln-dialog-results"><RunActivityHistory runs={data.snapshot?.agentRuns ?? []} agents={data.agents} sending={sending} onRetry={retryLastRun}/></div>}
     </Dialog.Content></div></Dialog.Portal></Dialog.Root>
   </div>

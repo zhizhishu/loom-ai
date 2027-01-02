@@ -1,7 +1,7 @@
-import { useRef, useState, type ComponentProps, type ReactNode, type RefObject } from 'react'
+import { Fragment, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from 'react'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import type { HiddenThreadItem, AgentProfile, ConversationItem } from './types'
-import { Avatar } from './Avatar'
+import { Avatar, LoomMark } from './Avatar'
 import { SetupChecklist } from './SetupChecklist'
 import { ProfileMenu } from './ProfileMenu'
 import { GroupAvatar } from './GroupAvatar'
@@ -9,7 +9,7 @@ import { Icon, IconButton, type IconName } from './icons'
 import { ContextActionMenu, type ContextActionItem } from './ContextActionMenu'
 import { sortConversationItems } from './conversation-order'
 import { useSortableList } from './useSortableList'
-import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from './EmptyState'
+import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from './EmptyState'
 import { formatThreadTitle } from '../camp-title'
 import { displayAgentName, displayAgentRole } from '../seed-copy'
 import { uiAttribute, useInterfaceLanguage } from '../interface-language'
@@ -52,6 +52,7 @@ type SidebarNavigation = {
   attentionCount: number
   onWork(): void
   onSearch(): void
+  onLibrary?(): void
   onSettings(): void
   onCreateAssistant(): void
   onQuickAsk(opener: HTMLButtonElement | null): void
@@ -151,6 +152,8 @@ export function Sidebar({ compactLayout = false, agents, items, selectedId, onSe
   const primaryBadge = uiAttribute('主助手')
   const showPrimaryBadge = Boolean(primaryAgent) && !primaryRole.toLowerCase().includes(primaryBadge.toLowerCase())
   const listRows = primaryItem ? rows.filter(item => item.id !== primaryItem.id) : rows
+  const orderedRows = primaryItem ? [primaryItem, ...listRows] : listRows
+  const firstBot = orderedRows.find(item => item.threadId === null)
   const sortable = useSortableList({
     ids: onReorder ? listRows.map(item => item.id) : [],
     onReorder: ids => onReorder?.(ids),
@@ -207,7 +210,10 @@ export function Sidebar({ compactLayout = false, agents, items, selectedId, onSe
 
   return <aside className="ln-sidebar" aria-label={uiAttribute('会话列表')}>
     <header className="ln-sidebar-head">
-      <IconButton icon={compactLayout ? 'left' : 'panel'} label={compactLayout ? (english ? 'Back to chat' : '返回对话') : uiAttribute('收起会话列表')} onClick={onCollapse}/>
+      <div className="ln-sidebar-brand">
+        <LoomMark/>
+        <IconButton icon={compactLayout ? 'left' : 'panel'} label={compactLayout ? (english ? 'Back to chat' : '返回对话') : uiAttribute('收起会话列表')} onClick={onCollapse}/>
+      </div>
       <div className="ln-sidebar-tools">
         {navigation ? <>
           <button type="button" className="ln-icon-button ln-sidebar-work" data-icon="bell" title={uiAttribute('等待你处理的工作')}
@@ -223,44 +229,65 @@ export function Sidebar({ compactLayout = false, agents, items, selectedId, onSe
             { icon: 'sparkle', label: uiAttribute('快问'), testId: 'quick-ask-trigger', shortcut: `${navigation.profile.shortcutKey}+Shift+K`,
               disabled: navigation.quickAskUnavailable, run: navigation.onQuickAsk }
           ]}/>
-        </> : <IconButton icon="plus" label={uiAttribute('新建群聊')} onClick={onCreate}/>}
+        </> : !rows.length && <IconButton icon="plus" label={uiAttribute('新建群聊')} onClick={onCreate}/>}
       </div>
     </header>
+    {(navigation || rows.length > 0) && <div className="ln-sidebar-quick-actions">
+      <button type="button" className="ln-new-chat-pill" data-testid="sidebar-new-chat-pill" onClick={onCreate}>
+        <span><Icon name="plus" size={16}/></span>{english ? 'New chat' : '新建对话'}
+      </button>
+      <button type="button" className="ln-library-pill" data-testid="sidebar-library-pill" disabled={!navigation?.onLibrary} onClick={navigation?.onLibrary}>
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <rect x="3" y="4" width="5" height="16" rx="1"/><path d="M12 4v16M16 5l4 14"/>
+        </svg>{english ? 'Library' : '资料库'}
+      </button>
+    </div>}
     <div className="ln-conversations" onDragStart={event => event.preventDefault()}>
       {loading && items.length === 0 && <div className="ln-loading" role="status">{uiAttribute('正在加载对话…')}</div>}
-      {(primaryItem ? [primaryItem, ...listRows] : listRows).map(item => {
+      {orderedRows.map((item, index) => {
         const primary = item === primaryItem
+        const bot = item.threadId === null
+        // Label consecutive runs without regrouping the user's drag order.
+        const startsSection = index === 0 || bot !== (orderedRows[index - 1].threadId === null)
         const members = groupMembers(item)
         const agent = agents.find(agent => agent.agentId === item.agentId)
-        const time = formatConversationTime(item.updatedAt)
+        const title = rowTitle(item, agent)
+        const waitingCount = typeof item.waitingCount === 'number' ? item.waitingCount : 0
+        const time = bot || (agent && !members && !item.missionId) ? '' : formatConversationTime(item.updatedAt)
         const status = item.connectionLabel || (agent ? assistantStatus(agent) : '')
-        return <div className={`ln-conversation-row${primary ? ' ln-primary-hero' : ''}${selectedId === item.id ? ' is-selected' : ''} ${compact ? 'is-compact' : 'is-detailed'}`} key={item.id}
-          data-sortable-id={primary ? undefined : item.id} {...sortable.bindItem(item.id)}
-          data-unread={item.unread || undefined} data-pinned={item.pinned || undefined} data-working={item.working || undefined}>
-          <button type="button" className="ln-conversation-main" onClick={() => onSelect(item)}
-            aria-current={selectedId === item.id ? 'page' : undefined} title={rowTitle(item, agent)}
-            aria-label={`${rowTitle(item, agent)}${primary ? `，${primaryBadge}` : ''}${item.unread ? `，${uiAttribute('有未读消息')}` : ''}${status ? `，${status}` : ''}${item.working ? `，${uiAttribute('正在工作')}` : ''}${typeof item.waitingCount === 'number' && item.waitingCount > 0 ? `，${uiAttribute('有 {0} 项等你处理', item.waitingCount)}` : ''}`}>
-            {members ? <GroupAvatar title={rowTitle(item, agent)} members={members} size={compact ? 28 : 34}/>
-              : <Avatar agent={agent} name={rowTitle(item, agent)} size={compact ? 28 : 34}
-                  livingState={item.working ? 'working' : typeof item.waitingCount === 'number' && item.waitingCount > 0 ? 'blocked' : 'idle'}
-                  idleAnimated={selectedId === item.id} showRunningDot={Boolean(item.working)}
-                  showPendingDot={Boolean(!item.working && typeof item.waitingCount === 'number' && item.waitingCount > 0)}/>}
-            <span className="ln-row-copy">
-              <span className="ln-row-head"><strong>{rowTitle(item, agent)}</strong>
-                {primary && showPrimaryBadge && <em>{primaryBadge}</em>}{time && <time>{time}</time>}
+        return <Fragment key={item.id}>
+          {startsSection && <div className="ln-sidebar-section-head" role="presentation">
+            {bot ? (english ? 'Bots' : '助手') : (english ? 'Chats' : '对话与群组')}
+            {item === firstBot && navigation && <IconButton icon="plus" label={uiAttribute('新建助手')} onClick={navigation.onCreateAssistant}/>}
+          </div>}
+          <div className={`ln-conversation-row${primary ? ' ln-primary-hero' : ''}${selectedId === item.id ? ' is-selected' : ''} ${compact ? 'is-compact' : 'is-detailed'}`}
+            data-sortable-id={primary ? undefined : item.id} {...sortable.bindItem(item.id)}
+            data-unread={item.unread || undefined} data-pinned={item.pinned || undefined} data-working={item.working || undefined}>
+            <button type="button" className="ln-conversation-main" onClick={() => onSelect(item)}
+              aria-current={selectedId === item.id ? 'page' : undefined} title={title}
+              aria-label={`${title}${primary ? `，${primaryBadge}` : ''}${item.unread ? `，${uiAttribute('有未读消息')}` : ''}${status ? `，${status}` : ''}${item.working ? `，${uiAttribute('正在工作')}` : ''}${waitingCount > 0 ? `，${uiAttribute('有 {0} 项等你处理', waitingCount)}` : ''}`}>
+              {members ? <GroupAvatar title={title} members={members} size={compact ? 28 : 34}/>
+                : <Avatar agent={agent} name={title} size={compact ? 28 : 34}
+                    livingState={item.working ? 'working' : waitingCount > 0 ? 'blocked' : 'idle'}
+                    idleAnimated={selectedId === item.id} showRunningDot={Boolean(item.working)}
+                    showPendingDot={!item.working && waitingCount > 0}/>}
+              <span className="ln-row-copy">
+                <span className="ln-row-head"><strong>{title}</strong>
+                  {primary && showPrimaryBadge && <em>{primaryBadge}</em>}{time && <time>{time}</time>}
+                </span>
+                <span>{primary ? [status, primaryRole || rowSubtitle(item, agent)].filter(Boolean).join(' · ') : rowSubtitle(item, agent)}</span>
               </span>
-              <span>{primary ? [status, primaryRole || rowSubtitle(item, agent)].filter(Boolean).join(' · ') : rowSubtitle(item, agent)}</span>
-            </span>
-            <span className="ln-row-status" aria-hidden="true">
-              {item.working && <i className="ln-working-dot"/>}
-              {typeof item.waitingCount === 'number' && item.waitingCount > 0 && <em>{item.waitingCount}</em>}
-              {item.unread && <i className="ln-unread-dot"/>}
-            </span>
-          </button>
-          {moreButton(item, rowTitle(item, agent))}
-        </div>
+              <span className="ln-row-status" aria-hidden="true">
+                {item.working && <i className="ln-working-dot"/>}
+                {waitingCount > 0 && <em>{waitingCount}</em>}
+                {item.unread && <i className="ln-unread-dot"/>}
+              </span>
+            </button>
+            {moreButton(item, title)}
+          </div>
+        </Fragment>
       })}
-      {!loading && rows.length === 0 && <Empty className="ln-sidebar-empty"><EmptyHeader><EmptyMedia variant="icon"><Icon name="chat" size={18}/></EmptyMedia><EmptyTitle>{uiAttribute('还没有对话')}</EmptyTitle><EmptyDescription>{uiAttribute('先新建一个助手或群聊')}</EmptyDescription></EmptyHeader><EmptyContent><button type="button" onClick={onCreate}>{uiAttribute('新建群聊')}</button></EmptyContent></Empty>}
+      {!loading && rows.length === 0 && <Empty className="ln-sidebar-empty"><EmptyHeader><EmptyMedia variant="icon"><Icon name="chat" size={18}/></EmptyMedia><EmptyTitle>{uiAttribute('还没有对话')}</EmptyTitle><EmptyDescription>{uiAttribute('先新建一个助手或群聊')}</EmptyDescription></EmptyHeader></Empty>}
     </div>
     {hidden.length > 0 && <div className="ln-hidden">
       <button type="button" className="ln-hidden-toggle" aria-expanded={showHidden} onClick={() => setShowHidden(value => !value)}>
