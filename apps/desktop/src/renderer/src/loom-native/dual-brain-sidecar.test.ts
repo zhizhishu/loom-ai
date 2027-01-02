@@ -230,6 +230,18 @@ describe('useDualBrainSidecar sending', () => {
     })
   })
 
+  it.each(['现在到哪一步了', '到哪了？', '进度怎么样', '还在跑吗', 'status please'])('requests the local status path for %s', async text => {
+    const fake = createFakeClient()
+    const hook = await mountHook({ client: fake.client, threadId: 'thread-1', agentId: 'agent-1' })
+    let sending!: Promise<boolean>
+    await act(async () => { sending = hook.current.sendSidecar(text) })
+    expect(fake.pending[0]?.params).toMatchObject({ text, sidecar: true, kind: 'sidecar_status', effort: 'off' })
+    await act(async () => {
+      fake.pending[0]!.resolve(completionFor(hook.current.activePreview!))
+      expect(await sending).toBe(true)
+    })
+  })
+
   it('uses a fresh sidecarId for each send', async () => {
     const fake = createFakeClient()
     const hook = await mountHook({ client: fake.client, threadId: 'thread-1', agentId: 'agent-1' })
@@ -541,6 +553,38 @@ describe('useDualBrainSidecar thread switching and client events', () => {
     })
     expect(result).toBe(false)
     expect(onSettled).not.toHaveBeenCalled()
+  })
+
+  it('streams through the Web workbench when the ThreadClient adapter only forwards requests', async () => {
+    const fake = createFakeClient()
+    const subscribe = vi.fn()
+    const client = { request: fake.client.request, subscribe }
+    const options = { client, eventSource: { onEvent: fake.onEvent }, threadId: 'thread-1', agentId: 'agent-1' }
+    const hook = await mountHook(options)
+    expect(subscribe).not.toHaveBeenCalled()
+    let sending!: Promise<boolean>
+    await act(async () => { sending = hook.current.sendSidecar('你好') })
+    const preview = hook.current.activePreview!
+    act(() => {
+      for (const text of ['你', '好']) fake.emit({ method: 'muse.fastloop.delta', params: deltaFor(preview, text) })
+    })
+    expect(hook.current.activePreview?.streamingText).toBe('你好')
+    await act(async () => {
+      fake.pending[0]!.resolve(completionFor(preview))
+      expect(await sending).toBe(true)
+    })
+    await hook.unmount()
+    expect(fake.listenerCount()).toBe(0)
+  })
+
+  it('prefers client.onEvent over the Web bridge and never subscribes twice', async () => {
+    const fake = createFakeClient()
+    const bridge = vi.fn()
+    const hook = await mountHook({ client: fake.client, eventSource: { onEvent: bridge }, threadId: 'thread-1', agentId: null })
+    expect(fake.listenerCount()).toBe(1)
+    expect(bridge).not.toHaveBeenCalled()
+    await hook.unmount()
+    expect(fake.listenerCount()).toBe(0)
   })
 
   it('falls back to a one-listener subscribe port and unsubscribes on unmount', async () => {

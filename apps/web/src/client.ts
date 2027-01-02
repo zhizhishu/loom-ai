@@ -429,10 +429,11 @@ function readCursor(value: string): InvalidationCursor | null {
   return { raw: value, epoch: scoped ? scoped[1] : null, seq }
 }
 
-/** Decodes bounded SSE frames; payloads are invalidations, never private Core events. */
+/** Only invalidations carry a cursor. Fastloop previews have a separate, live-only drain. */
 export class InvalidationDecoder {
   #buffer = ''
   #changes: ThreadReadInvalidation[] = []
+  #fastloopDeltas: unknown[] = []
   #cursor: InvalidationCursor | null = null
   /** Cursor this connection may echo verbatim: `<epoch>:<seq>`, or a legacy bare seq. */
   cursor(): string | null { return this.#cursor?.raw ?? null }
@@ -445,6 +446,7 @@ export class InvalidationDecoder {
     if (cursor.seq > current.seq) this.#cursor = cursor
   }
   takeChanges(): ThreadReadInvalidation[] { return this.#changes.splice(0) }
+  takeFastloopDeltas(): unknown[] { return this.#fastloopDeltas.splice(0) }
   push(text: string): boolean {
     this.#buffer += text
     if (this.#buffer.length > 64 * 1024) throw new Error('实时连接的数据超出限制。')
@@ -454,6 +456,17 @@ export class InvalidationDecoder {
       if (!match) return changed
       const frame = this.#buffer.slice(0, match.index)
       this.#buffer = this.#buffer.slice(match.index + match[0].length)
+      if (/^event: ?fastloop\r?$/m.test(frame)) {
+        // Ignore even an accidental id. A broken preview must not discard an
+        // adjacent invalidation or force an otherwise healthy SSE reconnect.
+        const data = frame.split(/\r?\n/).filter(line => line.startsWith('data:'))
+          .map(line => line.replace(/^data: ?/, '')).join('\n')
+        try {
+          const payload: unknown = JSON.parse(data)
+          if (payload && typeof payload === 'object' && !Array.isArray(payload)) this.#fastloopDeltas.push(payload)
+        } catch { /* The final snapshot is authoritative. */ }
+        continue
+      }
       const id = /^id: ?(.*?)\r?$/m.exec(frame)?.[1]
       const resync = /^event: ?resync\r?$/m.test(frame)
       // A resync frame hands over a full snapshot and moves no cursor.
@@ -813,9 +826,11 @@ type RemoteComputerPath = `computer/nodes/${string}`
 type MemberDirectoryPath = 'members/directory' | `members/directory?${string}`
 type WorkbenchPath = RemoteComputerPath | 'computer/builtin/status' | 'computer/builtin/start' | 'computer/builtin/stop' | 'computer/builtin/ticket' | 'native-discovery/home' | 'computer/agents/list' | 'computer/agents/grant' | 'computer/agents/revoke' | 'computer/agents/mode' | 'computer/agents/mode/status' | 'computer/agents/approvals/list' | 'computer/agents/approvals/decide' | 'native-discovery' | 'native-discovery/preview' | 'native-discovery/import-mcp' | 'computer/status' | 'computer/view' | 'computer/frame' | 'computer/control' | 'computer/control/heartbeat' | 'computer/control/release' | 'computer/view/stop' | 'computer/input'
 
-/** Web 适配层比 `HostWorkbench` 多出的两件东西：登录态能力与成员目录。共享页面一律按
- *  可选端口读（`typeof port.x === 'function'`），桌面端一个都没有，所以桌面行为不变。 */
+type FastloopListener = (event: { method: string; params: unknown }) => void
+
+/** Web-only ports are feature-detected by the shared renderer. */
 export type WebWorkbenchExtras = {
+  onEvent(listener: FastloopListener): () => void
   capabilities(): Promise<HostSessionCapabilities>
   memberDirectory(input?: { q?: string; limit?: number; offset?: number }): Promise<MemberDirectoryPage>
 }
@@ -853,6 +868,17 @@ export class ConsoleClient {
   /** Host-declared signed-in cloud identity; null on single-user Hosts. */
   get cloudUser(): CloudUser | null { return this.#cloudUser }
   #authListeners = new Set<() => void>()
+  #eventListeners = new Set<FastloopListener>()
+
+  /** Piggyback on the authenticated subscription; never open another SSE connection. */
+  onEvent(listener: FastloopListener): () => void {
+    const scope = this.editingScope
+    const scoped: FastloopListener = event => {
+      if (scope === null || scope === this.editingScope) listener(event)
+    }
+    this.#eventListeners.add(scoped)
+    return () => { this.#eventListeners.delete(scoped) }
+  }
 
   #pending = new Map<string, PendingCommand>()
   #pendingUploads = new Map<string, PendingUpload>()
@@ -2332,10 +2358,10 @@ export class ConsoleClient {
     await this.#cloud<unknown>(`cloud/users/${encodeURIComponent(userId)}`, 'DELETE')
   }
 
-  /** Fixed-route Host adapters share the existing authenticated transport.
-   *  Web 比 `HostWorkbench` 多出两个端口（登录态能力与成员目录），合并类型让共享页面能按可选
-   *  端口读到它们；Desktop 没有这两个端口，那里依然什么也不变。 */
+  /** The Web ThreadClient adapter forwards request/onInvalidated, not raw events.
+   *  Its workbench is passed through intact, so expose the preview port here too. */
   readonly workbench: HostWorkbench & WebWorkbenchExtras = {
+    onEvent: listener => this.onEvent(listener),
     capabilities: () => this.capabilities(),
     memberDirectory: input => this.memberDirectory(input),
     setNativeDiscoveryHome: root => this.#workbenchJson('native-discovery/home', { root }),
@@ -2586,7 +2612,14 @@ export class ConsoleClient {
                 this.#setConnection('live')
                 void this.reconcilePending()
               }
-              if (frames.push(decoder.decode(value, { stream: true }))) {
+              const changed = frames.push(decoder.decode(value, { stream: true }))
+              for (const params of frames.takeFastloopDeltas()) {
+                for (const listener of this.#eventListeners) {
+                  try { listener({ method: 'muse.fastloop.delta', params }) }
+                  catch { /* A preview consumer cannot interrupt cursor delivery. */ }
+                }
+              }
+              if (changed) {
                 // A frame that frames no cursor (resync, id-less invalidate) leaves
                 // the resume point this connection already knows untouched.
                 const cursor = frames.cursor()

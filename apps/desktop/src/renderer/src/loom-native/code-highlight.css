@@ -1,0 +1,71 @@
+@layer components {
+/* Pair colours with native.css's #f2f2f4 / #242428 code surfaces. Keep the
+   type metrics identical when a lazy grammar replaces the initial tokens. */
+.ln-agent-code {
+  --tok-keyword:#a01843;
+  --tok-string:#075574;
+  --tok-comment:#545f6c;
+  --tok-number:#0755a8;
+  --tok-function:#6635a2;
+  --tok-type:#854006;
+  --tok-property:#165896;
+  --tok-operator:#8e2350;
+  --tok-tag:#12613e;
+  --tok-attr:#6d4097;
+  --tok-deleted:#962128;
+  --tok-inserted:#116034;
+  --tok-deleted-bg:#ffe3e5;
+  --tok-inserted-bg:#d9f6e3;
+}
+[data-theme="night"] .ln-agent-code {
+  --tok-keyword:#ff93a3;
+  --tok-string:#a5d6ff;
+  --tok-comment:#acb4bf;
+  --tok-number:#82c7ff;
+  --tok-function:#d6adff;
+  --tok-type:#ffbf81;
+  --tok-property:#94cbff;
+  --tok-operator:#ff9cb5;
+  --tok-tag:#85dfa3;
+  --tok-attr:#d4b0ff;
+  --tok-deleted:#ffb4b7;
+  --tok-inserted:#93edb5;
+  --tok-deleted-bg:#50282e;
+  --tok-inserted-bg:#183e2d;
+}
+.ln-tok-keyword{color:var(--tok-keyword)}
+.ln-tok-string{color:var(--tok-string)}
+.ln-tok-comment{color:var(--tok-comment)}
+.ln-tok-number{color:var(--tok-number)}
+.ln-tok-function{color:var(--tok-function)}
+.ln-tok-type{color:var(--tok-type)}
+.ln-tok-property{color:var(--tok-property)}
+.ln-tok-operator{color:var(--tok-operator)}
+.ln-tok-tag{color:var(--tok-tag)}
+.ln-tok-attr{color:var(--tok-attr)}
+.ln-tok-deleted{color:var(--tok-deleted);background:var(--tok-deleted-bg)}
+.ln-tok-inserted{color:var(--tok-inserted);background:var(--tok-inserted-bg)}
+.ln-agent-code-line:has(.ln-tok-deleted){background:var(--tok-deleted-bg)}
+.ln-agent-code-line:has(.ln-tok-inserted){background:var(--tok-inserted-bg)}
+
+.ln-agent-code .ln-agent-code-mode {
+  display:inline-flex;
+  align-items:center;
+  gap:5px;
+  padding:4px 10px;
+  min-height:26px;
+  border-radius:8px;
+  background:var(--ln-card);
+  color:var(--ln-text);
+  font-size:12px;
+  line-height:1.3;
+  white-space:nowrap;
+  cursor:pointer;
+}
+.ln-agent-code .ln-agent-code-mode:hover{background:var(--ln-selected)}
+.ln-agent-code .ln-agent-code-mode:focus-visible{outline:2px solid var(--ln-focus);outline-offset:1px}
+.ln-agent-code-mode[data-testid="agent-code-preview-toggle"]{margin-inline-start:auto}
+.ln-agent-code .ln-agent-code-mode + .ln-agent-code-copy{margin-left:0}
+.ln-agent-code .ln-html-reader{border:0;border-radius:0}
+.ln-agent-code .ln-html-surface{border-top:1px solid var(--ln-line)}
+}

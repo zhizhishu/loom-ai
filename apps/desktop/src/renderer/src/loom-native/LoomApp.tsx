@@ -33,7 +33,7 @@ import type { WorkspaceDestination } from './workspace-destinations'
 import { PanelResizeHandle } from './PanelResizeHandle'
 import type { SettingsLeaveGuard } from './settings-navigation'
 import { guardedSettingsTask, ownerAdminPort, settingsPortKey } from './settings-navigation'
-import { readStoredSettingsSection, settingsStorage, type SettingsSectionId } from './settings-sections'
+import { DEFAULT_SETTINGS_SECTION, readStoredSettingsSection, settingsStorage, type SettingsSectionId } from './settings-sections'
 import { RunStatusDialog } from './RunStatusDialog'
 import { RunActivityHistory } from './RunningActivity'
 import { storedPanelWidth, fittedPanelWidths, inspectorNeedsOverlay, type PanelSide, type PanelWidths } from './panel-resize'
@@ -702,8 +702,13 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
     ? runtimeAgents.find(row => row.agentId === quickAskSingleAgentId && !row.removedAt && row.presence !== 'removed') : undefined
   const quickAskContextRef = useRef({ client: environment.client, threadId: quickAskSingleAgentId ? active?.threadId ?? null : null, agentId: quickAskSingleAgentId })
   quickAskContextRef.current = { client: environment.client, threadId: quickAskSingleAgentId ? active?.threadId ?? null : null, agentId: quickAskSingleAgentId }
+  // A stale sidecar also resolves false. Never resubmit its already-committed
+  // question after navigation (including A → B → A) or an account change.
+  const sidecarGeneration = useRef(0)
+  useLayoutEffect(() => () => { sidecarGeneration.current++ }, [environment.client, active?.threadId, quickAskSingleAgentId])
   const dualBrainSidecar = useDualBrainSidecar({
     client: environment.client,
+    eventSource: environment.workbench,
     threadId: quickAskSingleAgentId ? active?.threadId ?? null : null,
     agentId: quickAskSingleAgentId,
     userDisplayName: resolvedUserDisplayName,
@@ -960,7 +965,7 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
   // Runs synchronously up to enqueue so a double Enter/click cannot consume the draft
   // twice; the returned promise reports the real receipt outcome to callers that await it.
   const submit = async (key: string, submitted: Draft, recipients?: SendRecipients, consume = true, options?: {
-    createdAgentId?: string; distinctAttempt?: boolean; explicitRetry?: boolean
+    createdAgentId?: string; distinctAttempt?: boolean; explicitRetry?: boolean; sidecarFallback?: boolean
     steerTargets?: readonly SteerTarget[]; consumeRecovery?: { original: FailedOriginal }
   }): Promise<boolean> => {
     // A stale render or a second Enter/click must not consume the same draft twice.
@@ -971,7 +976,9 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
     // now, rather than letting a missing row create a second thread or borrow the old agent.
     const item = options?.createdAgentId ? { id: key, threadId: key, agentId: options.createdAgentId }
       : data.conversations.find(entry => entry.id === key) ?? (active?.id === key ? active : null)
-    if (!consume && hasInFlightOutgoing(outgoingRef.current, item, latestSnapshotRef.current)) return false
+    // A sidecar consumed the original draft already. Like a plain editor send,
+    // it can queue behind the optimistic first task without consuming new typing.
+    if (!consume && !options?.sidecarFallback && hasInFlightOutgoing(outgoingRef.current, item, latestSnapshotRef.current)) return false
     const threadId = item?.threadId ?? null
     const targetKey = threadId ? `thread:${threadId}` : `item:${item?.id ?? key}`
     const hasAddressing = Boolean(recipients && (recipients.memberAgentIds !== undefined || recipients.allMembers !== undefined || recipients.mentions !== undefined))
@@ -1014,7 +1021,7 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
       draft: { text: submitted.text, files: [...submitted.files], quote: submitted.quote ?? null },
       recipients: baseRecipients,
       steerTargets: capturedSteerTargets,
-      consume,
+      consume: consume || options?.sidecarFallback === true,
       status: 'queued',
       threadMessageId: null,
       baselineIds: [],
@@ -1046,9 +1053,9 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
         || piQuestions.questions.some(question => question.threadId === snapshot!.thread.id)
       )
       const hasActiveSingleRun = Boolean(
-        quickAskSingleAgentId && activeThreadRuns.length > 0
-        && activeThreadRuns.every(run => run.agentId === quickAskSingleAgentId)
-        && !hasPendingGate
+        quickAskSingleAgentId && !hasPendingGate
+        && (visibleOutgoing.length > 0 || (activeThreadRuns.length > 0
+          && activeThreadRuns.every(run => run.agentId === quickAskSingleAgentId)))
       )
       const canSteer = Boolean((recipients as { steerTargets?: readonly SteerTarget[] } | undefined)?.steerTargets?.length)
       const action = resolveDualBrainSendAction({
@@ -1062,16 +1069,12 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
       })
       if (action === 'sidecar' && !dualBrainSidecar.sendingSidecar) {
         const sidecarText = draft.text
+        const generation = sidecarGeneration.current
         updateComposer({ type: 'edit', key: draftKey, patch: { text: '' } })
         updateComposer({ type: 'clear-error', key: draftKey })
         void dualBrainSidecar.sendSidecar(sidecarText).then(ok => {
-          if (!ok) {
-            updateComposer({
-              type: 'fail',
-              key: draftKey,
-              failure: { message: t('请求失败，请稍后重试。'), diagnostic: null },
-              recovery: { text: sidecarText, files: [] }
-            })
+          if (!ok && generation === sidecarGeneration.current) {
+            void submit(draftKey, { text: sidecarText, files: [] }, recipients, false, { sidecarFallback: true })
           }
         })
         return
@@ -1446,7 +1449,19 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
         }
       }} onClose={() => closeArtifact()} onRefresh={data.refresh}/>
   </Suspense>
-  const startNewTaskProps = { onStartNewTask: startNewTaskFromDraft }
+  const conversationActions = {
+    onStartNewTask: startNewTaskFromDraft,
+    dualBrainAutoRoute: Boolean(quickAskSingleAgentId && environment.client),
+    onSlashCommand: (cmd: 'new' | 'settings' | 'canvas' | 'automations' | 'work') => {
+      switch (cmd) {
+        case 'new': return leaveAutomations(beginConversation)
+        case 'settings': return leaveSettings(() => openSettings(DEFAULT_SETTINGS_SECTION))
+        case 'canvas': return openCanvas()
+        case 'automations': return openAutomations()
+        case 'work': return openWork()
+      }
+    }
+  }
   const storage = settingsStorage()
   return <SharePortProvider port={environment.shares ?? null} theme={theme}><div className={`ln-app ${expanded && inspectorOpen ? 'ln-inspector-expanded' : ''}`} data-theme={theme} data-loom-frontend="native-v2">
     <BotBoard open={boardOpen} agents={data.agents} conversations={data.conversations} missions={data.missions} bundles={data.bundles} error={data.error} refresh={data.refresh} theme={theme} onClose={()=>setBoardOpen(false)} onCreate={()=>{setBoardOpen(false);manageAssistant(undefined,true)}} onDetails={row=>{setBoardOpen(false);manageAssistant(row.key,false)}} onOpen={card=>{
@@ -1488,7 +1503,7 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
           }}/>}{sidebarOpen && <PanelResizeHandle side="sidebar" frame={frameRef} widths={panelWidths} sidebarOpen={sidebarOpen} inspectorOpen={inspectorOpen} onResize={resizePanel}/>}
         {automationsOpen && !sidebarOpen && <IconButton className="ln-surface-return" icon="panel" label={railLabel('展开会话列表', 'Show conversations')} onClick={() => setSidebarOpen(true)}/>}
         {automationsOpen ? <Suspense fallback={surfaceLoading}><AutomationWorkspace theme={theme} environment={environment} agents={data.agents} onDirtyChange={setAutomationDirty} onOpenThread={id => openConversationById(id)}/></Suspense> : <>
-        <ConversationView {...startNewTaskProps} sidecarPreview={dualBrainSidecar.activePreview} reviewExpanded={Boolean(inspectorOpen && detail && !detail.file)} onToggleReview={toggleReview} onBatchApprove={()=>void decidePending('approve')} onBatchReject={()=>void decidePending('reject')} onOpenDelivery={showDetail} client={environment.client} runtimeCatalog={runtimeCatalog?.client === environment.client ? runtimeCatalog.value : null} onModelCatalogRetry={() => setModelCatalogEpoch(value => value + 1)} onRuntimeSaved={onRuntimeSaved} onCapabilitiesChanged={onCapabilitiesChanged} firstRunThreadId={data.firstRunThreadId} item={active} agents={runtimeAgents} snapshot={data.snapshot} bundles={data.bundles} loading={data.loading} sending={sending} draft={draft.text} files={draft.files} quote={draft.quote ?? null} onRemoveQuote={() => patchDraft({ quote: null })} error={composerError?.message ?? piQuestions.error} errorDiagnostic={composerError?.diagnostic ?? null} questions={piQuestions.questions} onAnswerQuestion={piQuestions.answer} onDraft={text => patchDraft({ text })} onFiles={files => patchDraft({ files })} outgoing={visibleOutgoing} pendingConfirmationIds={pendingConfirmationIds} errorRecovery={composerError?.recovery ?? null} onRecoverFailed={recoverBlocked ? undefined : () => updateComposer({ type: 'recover', key: draftKey })} onRetryFailed={() => retryFailed(draftKey)} onSend={(recipients, explicitRetry) => { void send(recipients, explicitRetry) }} onPrompt={sendPrompt} onRetryRun={retryLastRun} onStopRun={run => { void stopRun(run) }} stoppingRunIds={stoppingRunIds} onConfigureRuntime={() => manageAssistant(activeAgent?.agentId)} onOpenRuntimeSetup={() => openSettings('runtime')} onProfile={() => manageAssistant(activeAgent?.agentId)} onWorkspaceManager={() => openSettings('workspace')} theme={theme} onEditAssistant={manageAssistant} onManageMembers={showMembers} onArtifact={openArtifact}
+        <ConversationView {...conversationActions} sidecarPreview={dualBrainSidecar.activePreview} reviewExpanded={Boolean(inspectorOpen && detail && !detail.file)} onToggleReview={toggleReview} onBatchApprove={()=>void decidePending('approve')} onBatchReject={()=>void decidePending('reject')} onOpenDelivery={showDetail} client={environment.client} runtimeCatalog={runtimeCatalog?.client === environment.client ? runtimeCatalog.value : null} onModelCatalogRetry={() => setModelCatalogEpoch(value => value + 1)} onRuntimeSaved={onRuntimeSaved} onCapabilitiesChanged={onCapabilitiesChanged} firstRunThreadId={data.firstRunThreadId} item={active} agents={runtimeAgents} snapshot={data.snapshot} bundles={data.bundles} loading={data.loading} sending={sending} draft={draft.text} files={draft.files} quote={draft.quote ?? null} onRemoveQuote={() => patchDraft({ quote: null })} error={composerError?.message ?? piQuestions.error} errorDiagnostic={composerError?.diagnostic ?? null} questions={piQuestions.questions} onAnswerQuestion={piQuestions.answer} onDraft={text => patchDraft({ text })} onFiles={files => patchDraft({ files })} outgoing={visibleOutgoing} pendingConfirmationIds={pendingConfirmationIds} errorRecovery={composerError?.recovery ?? null} onRecoverFailed={recoverBlocked ? undefined : () => updateComposer({ type: 'recover', key: draftKey })} onRetryFailed={() => retryFailed(draftKey)} onSend={(recipients, explicitRetry) => { void send(recipients, explicitRetry) }} onPrompt={sendPrompt} onRetryRun={retryLastRun} onStopRun={run => { void stopRun(run) }} stoppingRunIds={stoppingRunIds} onConfigureRuntime={() => manageAssistant(activeAgent?.agentId)} onOpenRuntimeSetup={() => openSettings('runtime')} onProfile={() => manageAssistant(activeAgent?.agentId)} onWorkspaceManager={() => openSettings('workspace')} theme={theme} onEditAssistant={manageAssistant} onManageMembers={showMembers} onArtifact={openArtifact}
           onSourceQuote={(selection, value) => openArtifact(selection, 'chat', value)} onShowSidebar={() => setSidebarOpen(true)} sidebarHidden={!sidebarOpen} onShowWork={() => openWork()} inspectorHidden={!inspectorOpen} onAttachment={(messageId,attachmentId) => { void openAttachment(messageId,attachmentId) }} onPreviewAttachment={previewAttachment} approvalBusy={approvalBusy} onResolveApproval={(approvalId,optionId) => { void resolveApproval(approvalId,optionId) }} onOpenTaskCitation={openTaskCitation} computerAgents={environment.workbench?.computer.agents ?? null}/>
         {showInspector && <PanelResizeHandle side="inspector" frame={frameRef} widths={panelWidths} sidebarOpen={sidebarOpen} inspectorOpen={inspectorOpen} onResize={resizePanel}/>}
         {showInspector && <Inspector key={capabilityEpoch} detail={detail} reader={readerDocked ? reader : null}

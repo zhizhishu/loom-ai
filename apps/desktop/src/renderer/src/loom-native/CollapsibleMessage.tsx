@@ -1,8 +1,8 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { uiAttribute } from '../interface-language'
 
-/** Mikka `components/chat/collapsible-message.tsx`：超过 320px 才折叠，折叠后露出约 240px。 */
-export const MESSAGE_FOLD_AFTER = 320
+/** 给普通 Markdown 表格留出完整高度；超长消息折叠后保留 380px 预览。 */
+export const MESSAGE_FOLD_AFTER = 560
 
 /**
  * 长消息折到前几行，下面给「显示更多 / 收起」。只用 ResizeObserver 跟随内容自身高度，

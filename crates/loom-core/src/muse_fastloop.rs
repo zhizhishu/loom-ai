@@ -101,6 +101,72 @@ pub(crate) enum FastloopMode {
     Sidecar,
 }
 
+/// Compatibility for clients predating `kind`. Only unambiguous whole questions
+/// qualify: never swallow an instruction appended to a progress question.
+pub(crate) fn is_pure_status_query(prompt: &str) -> bool {
+    if prompt.chars().count() > 60
+        || prompt.contains(['\n', '\r', '\u{85}', '\u{2028}', '\u{2029}'])
+    {
+        return false;
+    }
+    let text = prompt
+        .trim()
+        .trim_end_matches(['?', '？', '!', '！', '.', '。', '~', '～'])
+        .trim_end();
+    if matches!(
+        text.to_ascii_lowercase().as_str(),
+        "status" | "progress" | "status update" | "any updates" | "still running" | "eta"
+    ) {
+        return true;
+    }
+    let mut question = text;
+    for prefixes in [
+        ["请问", "你", "您"],
+        ["现在", "目前", "当前"],
+        ["任务", "测试", "你"],
+    ] {
+        if let Some(rest) = prefixes
+            .iter()
+            .find_map(|prefix| question.strip_prefix(*prefix))
+        {
+            question = rest.trim_start();
+        }
+    }
+    matches!(
+        question,
+        "到哪了"
+            | "到哪一步了"
+            | "到第几步了"
+            | "到哪里了"
+            | "做到哪了"
+            | "做到哪一步了"
+            | "进展到哪了"
+            | "进度到哪了"
+            | "进行到哪一步了"
+            | "进行到第几步了"
+            | "进度"
+            | "进展"
+            | "进度呢"
+            | "进展呢"
+            | "进度如何"
+            | "进展如何"
+            | "进度怎么样"
+            | "进度怎么样了"
+            | "进展怎么样"
+            | "进展怎么样了"
+            | "还在跑吗"
+            | "还在运行吗"
+            | "还在做吗"
+            | "还在处理吗"
+            | "还要多久"
+            | "还有多久"
+            | "完成了吗"
+            | "做完了吗"
+            | "跑完了吗"
+            | "卡住了吗"
+    )
+}
+
 /// Treat display fields as quoted data, never as extra instructions. The seed
 /// profile remains intact in SQLite (and in the onboarding editor).
 pub(crate) fn sidecar_system_prompt(
@@ -224,6 +290,66 @@ pub(crate) fn safe_chat_history(value: Option<&Value>) -> Vec<Value> {
     safe
 }
 
+/// A sidecar may receive several inline reasoning blocks in either wire format.
+/// Hold only a possible tag prefix across deltas; never buffer or publish the
+/// hidden text. A truncated block or tag stays hidden at end of stream.
+#[derive(Default)]
+struct SidecarText {
+    tag: String,
+    depth: usize,
+}
+
+impl SidecarText {
+    fn push(&mut self, chunk: &str) -> String {
+        let mut visible = String::new();
+        for c in chunk.chars() {
+            if c == '<' {
+                if self.depth == 0 {
+                    visible.push_str(&self.tag);
+                }
+                self.tag.clear();
+            } else if self.tag.is_empty() {
+                if self.depth == 0 {
+                    visible.push(c);
+                }
+                continue;
+            }
+            self.tag.push(c);
+            let closing = self.tag.starts_with("</");
+            let marker = if closing { "</think>" } else { "<think>" };
+            if !marker
+                .get(..self.tag.len())
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case(&self.tag))
+            {
+                if self.depth == 0 {
+                    visible.push_str(&self.tag);
+                }
+                self.tag.clear();
+            } else if self.tag.len() == marker.len() {
+                if closing {
+                    self.depth = self.depth.saturating_sub(1);
+                } else {
+                    self.depth += 1;
+                }
+                self.tag.clear();
+            }
+        }
+        visible
+    }
+}
+
+fn clean_sidecar_history_answer(text: &str) -> String {
+    SidecarText::default()
+        .push(text)
+        .split_inclusive(['。', '！', '？', '\n'])
+        .filter(|sentence| {
+            !["这个团队里的内置主助手", "目标的提出者", "最终验收成果的人"]
+                .iter()
+                .any(|phrase| sentence.contains(*phrase))
+        })
+        .collect()
+}
+
 /// Only plain dialogue crosses into a sidecar. Database turns win; the client
 /// may supply older context, but cannot inject a system message or a tool call.
 pub(crate) fn sidecar_history(stored: Vec<Value>, supplied: Option<&Value>) -> Vec<Value> {
@@ -252,11 +378,23 @@ pub(crate) fn sidecar_history(stored: Vec<Value>, supplied: Option<&Value>) -> V
         history.reverse();
     }
     history.extend(stored);
-    for message in &mut history {
-        if let Some(text) = message["content"].as_str() {
-            message["content"] = json!(text.trim().chars().take(1500).collect::<String>());
+    history.retain_mut(|message| {
+        let Some(text) = message["content"].as_str() else {
+            return false;
+        };
+        let cleaned;
+        let text = if message["role"] == "assistant" {
+            cleaned = clean_sidecar_history_answer(text);
+            cleaned.trim()
+        } else {
+            text.trim()
+        };
+        if text.is_empty() {
+            return false;
         }
-    }
+        message["content"] = json!(text.chars().take(1500).collect::<String>());
+        true
+    });
     history
 }
 
@@ -316,6 +454,7 @@ enum Section {
 
 #[derive(Default)]
 struct Output {
+    sidecar: Option<SidecarText>,
     section: Section,
     pending: String,
     reply: FastloopReply,
@@ -363,6 +502,11 @@ impl Output {
     }
 
     fn content(&mut self, s: &str, public: bool, send: &mut (dyn FnMut(FastloopDelta) + Send)) {
+        if let Some(filter) = &mut self.sidecar {
+            let visible = filter.push(s);
+            self.emit(visible, false, false, send);
+            return;
+        }
         self.pending.push_str(s);
         if matches!(self.section, Section::Start) {
             let start = self.pending.trim_start();
@@ -704,6 +848,10 @@ async fn request_step_inner(
         }
         let mut stream = Sse {
             responses,
+            out: Output {
+                sidecar: sidecar.then(SidecarText::default),
+                ..Output::default()
+            },
             ..Sse::default()
         };
         while let Some(chunk) = resp
@@ -872,6 +1020,79 @@ mod tests {
         assert_eq!(history[0]["content"], "更早");
         assert_eq!(history[1]["content"], "旧问题");
         assert_eq!(history[2]["content"], "答".repeat(1500));
+    }
+
+    #[test]
+    fn only_whole_progress_questions_use_the_legacy_local_path() {
+        for question in [
+            "现在到哪一步了？",
+            "到哪了",
+            "进度怎么样",
+            "还在跑吗",
+            "现在进展到哪了",
+            "STATUS?",
+        ] {
+            assert!(is_pure_status_query(question), "{question}");
+        }
+        for question in [
+            "你是谁",
+            "到哪了？顺便改主题",
+            "还在跑吗\n再跑一次",
+            "翻译进度怎么样",
+            "status and fix it",
+        ] {
+            assert!(!is_pure_status_query(question), "{question}");
+        }
+    }
+
+    #[test]
+    fn history_removes_old_assistant_templates_but_keeps_user_words_and_useful_sentences() {
+        let supplied = json!([{"role":"assistant","content":"你是 User——目标的提出者。"}]);
+        let stored = vec![
+            json!({"role":"user","content":"这个团队里的内置主助手是谁？"}),
+            json!({"role":"assistant","content":"我是这个团队里的内置主助手。<think>私下推理</think>我叫橘子。"}),
+        ];
+        let history = sidecar_history(stored, Some(&supplied));
+        assert_eq!(history.len(), 2);
+        assert_eq!(history[0]["content"], "这个团队里的内置主助手是谁？");
+        assert_eq!(history[1]["content"], "我叫橘子。");
+    }
+
+    #[test]
+    fn sidecar_never_streams_or_stores_split_repeated_or_unclosed_think_blocks() {
+        for responses in [false, true] {
+            let mut stream = Sse {
+                responses,
+                out: Output {
+                    sidecar: Some(SidecarText::default()),
+                    ..Output::default()
+                },
+                ..Sse::default()
+            };
+            let mut text = String::new();
+            let mut collect = |delta| match delta {
+                FastloopDelta::Text(s) => text.push_str(&s),
+                FastloopDelta::Reasoning(_) => panic!("private delta"),
+            };
+            for ch in "<think>甲</think>你<THINK>乙<think>丙</think></THINK>好，1 < 2<think>丁</th"
+                .chars()
+            {
+                let event = if responses {
+                    json!({"type":"response.output_text.delta", "delta":ch.to_string()})
+                } else {
+                    json!({"choices":[{"delta":{"content":ch.to_string()}}]})
+                };
+                stream
+                    .bytes(format!("data: {event}\n\n").as_bytes(), false, &mut collect)
+                    .unwrap();
+            }
+            stream.out.reply.finish_reason = Some("stop".into());
+            let reply = stream.finish(false, &mut collect).unwrap();
+            assert_eq!(text, "你好，1 < 2");
+            assert_eq!(reply.text, text);
+        }
+        assert_eq!(SidecarText::default().push("<thi"), "");
+        assert_eq!(SidecarText::default().push("<think>only reasoning"), "");
     }
 
     #[test]

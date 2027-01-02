@@ -1,7 +1,7 @@
 import { ApprovalDockBar } from './ApprovalDockBar'
 import { ChatFileDeliveryCard } from './ChatFileDeliveryCard'
 import { loadThreadWorkspaceFiles, deliveredFilesByMessage, type ChatDeliveredFile } from './chat-file-delivery'
-import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type TouchEvent as ReactTouchEvent } from 'react'
 import { composerDocumentFromText, validateComposerDocument } from '../composer-document'
 import { uiAttribute } from '../interface-language'
 import { writeClipboardText } from '../clipboard'
@@ -22,6 +22,9 @@ import { useSortableList } from './useSortableList'
 import { composerRecipients, mentionRecipient } from './group-mentions'
 import { parallelEligible, parallelRecipients, parallelRosterIssue, type ParallelReason } from './parallel-targets'
 import { MentionPopup } from './MentionPopup'
+import { ComposerVoiceButton } from './ComposerVoiceButton'
+import { SlashCommandPopup } from './SlashCommandPopup'
+import { slashCommandsForDraft, type SlashCommand } from './slash-commands'
 import { completeMention, liveMentionQuery, mentionOptions, mentionQuery, mentionScope, type MentionMember, type MentionQuery } from './mention-completion'
 import { useComposerSendPreference } from './ComposerSendPreference'
 import { Icon, IconButton } from './icons'
@@ -136,31 +139,95 @@ function placeThinking(messages: readonly ThreadMessageView[], entriesByRun: Rea
   return { byMessage, pending, lastSequence }
 }
 
-type LiveRunFace = { runId: string; epoch: number; state: 'streaming' | 'thinking' | 'working' }
+type LiveRunFace = { runId: string; epoch: number; sequence: number; state: 'streaming' | 'thinking' | 'working' | 'searching' }
+type EvidenceRow = ThreadSnapshot['executionEvidence'][number]
+const SEARCH_ACTIVITY = /search|grep|glob|find|list_?dir|web_?search|fetch|memory|lookup|query|tavily|bing/i
 
-function streamingEvidence(row: ThreadSnapshot['executionEvidence'][number] | undefined) {
+/** Only inspect activity labels; never display or scan tool output, arguments or thought text. */
+function searchingEvidence(row: EvidenceRow | undefined): boolean {
+  if (!row) return false
+  const matches = (value: unknown) => typeof value === 'string' && SEARCH_ACTIVITY.test(value)
+  const labels = (value: unknown) => {
+    if (!value || typeof value !== 'object') return false
+    const fields = value as Record<string, unknown>
+    return [fields.title, fields.toolName, fields.tool, fields.name, fields.summary, fields.inputSummary].some(matches)
+  }
+  const payload = row.payload
+  return matches(row.eventType) || matches(row.canonical?.toolName) || matches(row.canonical?.semanticKind)
+    || labels(row) || labels(payload) || Boolean(payload && typeof payload === 'object' && 'item' in payload && labels(payload.item))
+}
+
+function streamingEvidence(row: EvidenceRow | undefined) {
   return row?.eventType === 'agent.text.delta' || (row?.kind === 'narration' && (row.phase === 'started' || row.phase === 'updated'))
 }
 
-function useHeaderLivingState(run: AgentRunView | undefined, waiting: boolean, streaming: boolean,
-  latestRun: AgentRunView | null, snapshot: ThreadSnapshot | null, observed: LiveRunFace | null): BotLivingState {
-  // A past failure should not leave a conversation permanently cross-eyed after reopening it.
-  const failedAt = latestRun?.status === 'failed' ? latestRun.endedAt ?? latestRun.updatedAt : null
-  const [expired, setExpired] = useState<string | null>(null)
+const IDLE_DELAY = 90_000
+
+function useDrowsy(idleKey: string | null): boolean {
+  const [asleepFor, setAsleepFor] = useState<string | null>(null)
   useEffect(() => {
-    if (!failedAt) return
-    const remaining = Date.parse(failedAt) + 5000 - Date.now()
-    if (!(remaining > 0)) return
-    const timer = window.setTimeout(() => setExpired(failedAt), Math.min(remaining, 5000))
+    setAsleepFor(null)
+    if (!idleKey) return
+    // Moving the pointer changes a deadline, not React state or a timer on every frame.
+    let deadline = Date.now() + IDLE_DELAY
+    let timer: number | undefined
+    const check = () => {
+      const remaining = deadline - Date.now()
+      if (remaining > 0) { timer = window.setTimeout(check, remaining); return }
+      timer = undefined
+      setAsleepFor(idleKey)
+    }
+    const wake = () => {
+      deadline = Date.now() + IDLE_DELAY
+      if (timer !== undefined) return
+      setAsleepFor(null)
+      timer = window.setTimeout(check, IDLE_DELAY)
+    }
+    timer = window.setTimeout(check, IDLE_DELAY)
+    const events = ['pointermove', 'pointerdown', 'click', 'keydown', 'input', 'focusin', 'touchstart']
+    for (const name of events) window.addEventListener(name, wake, true)
+    return () => {
+      window.clearTimeout(timer)
+      for (const name of events) window.removeEventListener(name, wake, true)
+    }
+  }, [idleKey])
+  return idleKey !== null && asleepFor === idleKey
+}
+
+function useHeaderLivingState(run: AgentRunView | undefined, pending: 'blocked' | 'waiting' | null, streaming: boolean,
+  latestRun: AgentRunView | null, snapshot: ThreadSnapshot | null, observed: LiveRunFace | null,
+  hasDraft: boolean, conversationId: string | undefined): BotLivingState {
+  const tail = snapshot?.messages.at(-1)
+  const drowsy = useDrowsy(run || pending || streaming || hasDraft ? null : JSON.stringify([
+    conversationId, snapshot?.thread.id, tail?.id, tail?.version, latestRun?.id, latestRun?.endedAt, snapshot?.timeline?.at(-1)?.globalSequence
+  ]))
+  // Reopening history must not replay an old result. Only the remaining part of the flash is shown.
+  const failed = latestRun?.status === 'failed'
+  const endedAt = failed ? latestRun.endedAt ?? latestRun.updatedAt : latestRun?.status === 'succeeded' ? latestRun.endedAt : null
+  const duration = failed ? 5000 : 2200
+  const expiresAt = endedAt ? Date.parse(endedAt) + duration : 0
+  const [expired, setExpired] = useState(0)
+  useEffect(() => {
+    const remaining = expiresAt - Date.now()
+    if (!(remaining > 0 && remaining <= duration)) return
+    const timer = window.setTimeout(() => setExpired(expiresAt), remaining)
     return () => window.clearTimeout(timer)
-  }, [failedAt])
-  if (waiting) return 'waiting'
+  }, [expiresAt, duration])
+  if (pending) return pending
   if (streaming) return 'streaming'
-  if (!run) return failedAt && expired !== failedAt && Date.parse(failedAt) + 5000 > Date.now() ? 'failed' : 'idle'
+  if (!run) {
+    const remaining = expiresAt - Date.now()
+    if (expiresAt !== expired && remaining > 0 && remaining <= duration) return failed ? 'failed' : 'finished'
+    return hasDraft ? 'listening' : drowsy ? 'drowsy' : 'idle'
+  }
   if (run.status === 'queued') return 'spawning'
-  if (runIsLive(run) && observed?.runId === run.id && observed.epoch === run.executionEpoch) return observed.state
   const latest = snapshot?.executionEvidence?.findLast(row => row.agentRunId === run.id && row.executionEpoch === run.executionEpoch)
-  if (streamingEvidence(latest)) return 'streaming'
+  const live = runIsLive(run) && observed?.runId === run.id && observed.epoch === run.executionEpoch
+    && (!latest || observed.sequence >= latest.sequence) ? observed : null
+  const current = live && latest && live.sequence > latest.sequence ? undefined : latest
+  if (live?.state === 'streaming' || streamingEvidence(current)) return 'streaming'
+  if (live?.state === 'searching' || searchingEvidence(current) || SEARCH_ACTIVITY.test(run.inputSummary ?? '')) return 'searching'
+  if (live) return live.state
   if (latest?.kind === 'reasoning_summary') return 'thinking'
   if (latest?.kind === 'tool_call' || latest?.kind === 'command' || run.waitReason === 'action_execution' || (run.executionToolCount ?? 0) > 0) return 'working'
   return 'thinking'
@@ -423,13 +490,16 @@ export function RunChatActivity({ threadId, run, live, liveRevision, onLiveFace 
   // Do not lose tail updates when an earlier reply settles, or start a second reader for a steer.
   const reading = useExecutionWindow(watchTail || expanded || openedOnce, threadId, run, liveRevision, run.executionEvidenceChangeSequence, true)
   // Feed the existing one-block reader back to the header, without polling or exposing any evidence text.
-  const latest = reading.blocks.at(-1)?.evidence.at(-1)
-  const face: LiveRunFace['state'] | null = streamingEvidence(latest) ? 'streaming' : reading.runtimePhase === 'thinking' ? 'thinking'
+  const lastEvidence = reading.blocks.at(-1)?.evidence.at(-1)
+  const latest = lastEvidence?.agentRunId === run.id && lastEvidence.executionEpoch === run.executionEpoch ? lastEvidence : undefined
+  const sequence = latest?.sequence ?? -1
+  const face: LiveRunFace['state'] | null = streamingEvidence(latest) ? 'streaming' : searchingEvidence(latest) ? 'searching'
+    : reading.runtimePhase === 'thinking' ? 'thinking'
     : reading.runtimePhase === 'executing' || (latest?.kind === 'tool_call' && (latest.phase === 'started' || latest.phase === 'updated'))
       ? 'working' : null
   useEffect(() => {
-    if (watchTail && onLiveFace) onLiveFace(face ? { runId: run.id, epoch: run.executionEpoch, state: face } : null)
-  }, [onLiveFace, watchTail, run.id, run.executionEpoch, face])
+    if (watchTail && onLiveFace) onLiveFace(face ? { runId: run.id, epoch: run.executionEpoch, sequence, state: face } : null)
+  }, [onLiveFace, watchTail, run.id, run.executionEpoch, sequence, face])
   const groups = useMemo(() => reading.blocks.filter(
     (block): block is AgentRunExecutionBlock => block.kind === 'toolGroup' && block.toolCount > 0
   ), [reading.blocks])
@@ -551,7 +621,72 @@ function OptimisticUserMessage({ send, pending, group, onCopy, feedback }: {
   </article>
 }
 
+function sameMessageGroup(message: ThreadMessageView, other: ThreadMessageView | null): boolean {
+  return Boolean(other && other.authorId === message.authorId && other.authorType === message.authorType
+    && Boolean(other.sourceAgentRunId) === Boolean(message.sourceAgentRunId)
+    && Math.abs(Date.parse(other.createdAt) - Date.parse(message.createdAt)) < 5 * 60 * 1000)
+}
+
+type MenuPoint = { x: number; y: number }
+type ChatMenu = { point: MenuPoint } & ({ id: string; messageId?: never } | { messageId: string; id?: never })
+
+function messageAt(target: EventTarget): string | undefined {
+  if (!(target instanceof Element) || target.closest('a, button, summary, input, textarea, select, [contenteditable]')) return
+  return target.closest('.ln-message-content')?.closest<HTMLElement>('article[data-message-id]')?.dataset.messageId
+}
+
+/** Delegate once for the entire transcript. Keep native scrolling, selection and interactive Markdown intact. */
+function useConversationGestures(sidebarHidden: boolean, onShowSidebar: () => void, open: (menu: ChatMenu) => void, scope: string) {
+  const edge = useRef<MenuPoint | null>(null)
+  const press = useRef<{ point: MenuPoint; timer: number } | null>(null)
+  const cancelPress = useCallback(() => {
+    if (press.current) window.clearTimeout(press.current.timer)
+    press.current = null
+  }, [])
+  const cancel = useCallback(() => { edge.current = null; cancelPress() }, [cancelPress])
+  useEffect(() => cancel, [cancel, scope, sidebarHidden])
+  return {
+    onContextMenu(event: ReactMouseEvent<HTMLElement>) {
+      cancel()
+      const messageId = messageAt(event.target)
+      if (!messageId || event.defaultPrevented || window.getSelection()?.toString()) return
+      event.preventDefault()
+      open({ messageId, point: { x: event.clientX, y: event.clientY } })
+    },
+    onTouchStart(event: ReactTouchEvent<HTMLElement>) {
+      cancel()
+      if (event.touches.length !== 1 || !event.currentTarget.contains(event.target as Node)) return
+      const { clientX: x, clientY: y } = event.touches[0]
+      const point = { x, y }
+      if (sidebarHidden && x <= 24) edge.current = point
+      const messageId = messageAt(event.target)
+      if (!messageId || window.getSelection()?.toString()) return
+      press.current = { point, timer: window.setTimeout(() => {
+        cancel()
+        if (!window.getSelection()?.toString()) open({ messageId, point })
+      }, 450) }
+    },
+    onTouchMove(event: ReactTouchEvent<HTMLElement>) {
+      if (event.touches.length !== 1) { cancel(); return }
+      const touch = event.touches[0]
+      const start = press.current?.point
+      if (start && Math.hypot(touch.clientX - start.x, touch.clientY - start.y) > 8) cancelPress()
+      if (edge.current && Math.abs(touch.clientY - edge.current.y) >= 42) edge.current = null
+    },
+    onTouchEnd(event: ReactTouchEvent<HTMLElement>) {
+      const start = edge.current
+      cancel()
+      const end = event.changedTouches[0]
+      if (sidebarHidden && start && end && end.clientX - start.x >= 68 && Math.abs(end.clientY - start.y) < 42) onShowSidebar()
+    },
+    onTouchCancel: cancel,
+    onScrollCapture: cancelPress
+  }
+}
+
 export type ConversationViewProps = {
+  dualBrainAutoRoute?: boolean
+  onSlashCommand?: (command: 'new' | 'settings' | 'canvas' | 'automations' | 'work') => void
   /** Scoped and cleared by the foreground controller. Never enters the delivery/steer queue. */
   sidecarPreview?: { sidecarId: string; userText: string; streamingText: string; agentId: string | null } | null
   item: ConversationItem | null; snapshot: ThreadSnapshot | null; agents: AgentProfile[]; bundles: WorkBundle[]; loading: boolean; sending: boolean
@@ -590,7 +725,7 @@ export type ConversationViewProps = {
   firstRunThreadId?: string | null
 }
 
-export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, onRuntimeSaved, onCapabilitiesChanged, item, snapshot, agents, bundles, loading, sending, draft, files, error, errorDiagnostic = null, quote = null, onRemoveQuote, onDraft, onFiles, onSend, onPrompt, onProfile, onArtifact, onSourceQuote, onShowSidebar, sidebarHidden, onShowWork, inspectorHidden, onAttachment, onPreviewAttachment, onResolveApproval, approvalBusy, reviewExpanded, onToggleReview, onBatchApprove, onBatchReject, onOpenDelivery, onMembers, onEditAssistant, onManageMembers, theme = 'day', onWorkspaceManager, onRetryRun, onConfigureRuntime, onOpenRuntimeSetup, hostPlatform = null, questions = [], onAnswerQuestion, onStopRun, stoppingRunIds = [], onOpenTaskCitation, computerAgents = null, firstRunThreadId = null, outgoing = EMPTY_OUTGOING, pendingConfirmationIds = EMPTY_MESSAGE_IDS, errorRecovery = null, onRecoverFailed, onRetryFailed, onStartNewTask, sidecarPreview = null }: ConversationViewProps) {
+export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, onRuntimeSaved, onCapabilitiesChanged, item, snapshot, agents, bundles, loading, sending, draft, files, error, errorDiagnostic = null, quote = null, onRemoveQuote, onDraft, onFiles, onSend, onPrompt, onProfile, onArtifact, onSourceQuote, onShowSidebar, sidebarHidden, onShowWork, inspectorHidden, onAttachment, onPreviewAttachment, onResolveApproval, approvalBusy, reviewExpanded, onToggleReview, onBatchApprove, onBatchReject, onOpenDelivery, onMembers, onEditAssistant, onManageMembers, theme = 'day', onWorkspaceManager, onRetryRun, onConfigureRuntime, onOpenRuntimeSetup, hostPlatform = null, questions = [], onAnswerQuestion, onStopRun, stoppingRunIds = [], onOpenTaskCitation, computerAgents = null, firstRunThreadId = null, outgoing = EMPTY_OUTGOING, pendingConfirmationIds = EMPTY_MESSAGE_IDS, errorRecovery = null, onRecoverFailed, onRetryFailed, onStartNewTask, sidecarPreview = null, dualBrainAutoRoute = false, onSlashCommand }: ConversationViewProps) {
   const t = useUiText()
   const interfaceLanguage = useInterfaceLanguage()
   const scroll = useRef<HTMLDivElement>(null)
@@ -737,8 +872,10 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
   }, [snapshot?.agentRuns])
   const leadRun = running.find(runIsLive) ?? running[0]
   const [liveFace, setLiveFace] = useState<LiveRunFace | null>(null)
-  const needsInput = waitingRuns.size > 0 || running.some(run => run.waitReason === 'approval' || run.waitReason === 'user_input')
-  const headerLivingState = useHeaderLivingState(leadRun, needsInput, Boolean(preview?.streamingText), endedRun, snapshot, liveFace)
+  const pending = pendingApprovalRunIds.length > 0 || running.some(run => run.waitReason === 'approval') ? 'blocked'
+    : pendingQuestions.length > 0 || running.some(run => run.waitReason === 'user_input') ? 'waiting' : null
+  const headerLivingState = useHeaderLivingState(leadRun, pending, Boolean(preview?.streamingText), endedRun, snapshot, liveFace,
+    draft.trim().length > 0, item?.id)
   // Mikka approval-card `:573-576`：处理完的授权不整块消失，交互区收起后降级成一条结论行。
   // 这里只留最近一次已处理的请求，避免历史授权把输入区顶走。
   const resolvedApproval = useMemo(() => {
@@ -924,7 +1061,8 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
   const exactSteer = !!target && !!activeRun && target.agentRunId === activeRun.id
     && target.executionEpoch === activeRun.executionEpoch
   const hint = midturnEligible ? classifyMidturn(draft, exactSteer) : null
-  const showClassifiedHint = Boolean(hint && hint.kind !== 'progress' && (hint.kind !== 'chat' || client))
+  const showClassifiedHint = Boolean(hint && hint.kind !== 'progress' && (hint.kind !== 'chat' || client)
+    && !(dualBrainAutoRoute === true && (hint.kind === 'separate' || hint.kind === 'chat')))
   const progressQuestionHint = hint?.kind === 'progress'
   // Independent quick ask works beside one or many healthy root tasks of the matched single assistant.
   // It reuses the same safety base as midturn hints without widening single-target steer eligibility.
@@ -1060,15 +1198,51 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
     for (const send of outgoing) entries.push({ kind: 'outgoing', key: `outgoing:${send.localId}`, at: send.createdAt, send })
     return entries
   }, [visibleMessages, memberLines, subagentLines, terminalRuns, outgoing])
+  // The final reply may share its one visible portrait with several preceding bubbles.
+  const lastAvatarId = useMemo(() => {
+    if (tail?.authorType !== 'agent') return null
+    let first = tail
+    let index = flowEntries.findLastIndex(entry => entry.kind === 'message' && entry.message === tail)
+    while (index > 0) {
+      const previous = flowEntries[--index]
+      if (previous.kind !== 'message' || !sameMessageGroup(first, previous.message)) break
+      first = previous.message
+    }
+    return first.id
+  }, [flowEntries, tail])
   const lastId = flowEntries[flowEntries.length - 1]?.key
   const hasFailedRun = (snapshot?.agentRuns ?? []).some(run => run.status === 'failed')
   const showStarterEmpty = !loading && !flowEntries.length && !hasFailedRun && !preview && !running.length
   // 换会话就是换候选范围：上一轮的候选和光标区间一律丢掉。
   useEffect(() => { mentionToken.current = null; setMention(null); setMentionIndex(0); setSegment('chat'); setProgressExpanded(false); setAskMode(false) }, [item?.id, snapshot?.thread.id])
-  const [chatMenu, setChatMenu] = useState<{ id: string; point: { x: number; y: number } } | null>(null)
+  const [chatMenu, setChatMenu] = useState<ChatMenu | null>(null)
+  const gestures = useConversationGestures(sidebarHidden, onShowSidebar, setChatMenu, JSON.stringify([item?.id, threadId, activeSegment]))
   const headerMenuId = useId()
   const moreMenuId = useId()
   const headerActions = useRef<HTMLDivElement>(null)
+  const openFind = () => headerActions.current?.querySelector<HTMLButtonElement>('.ln-thread-find-trigger')?.click()
+  const slashId = useId()
+  const [slashIndex, setSlashIndex] = useState<number | null>(0)
+  useEffect(() => { setSlashIndex(0) }, [draft, item?.id, threadId])
+  const slashChoices = slashIndex === null || imeComposing || mentionOpen || parallel ? [] : slashCommandsForDraft(draft, {
+    hasShell: Boolean(onSlashCommand), canFind: Boolean(deliveryThreadId),
+    canStop: Boolean(leadRun && progress.onStopRun && !leadRun.cancelRequestedAt && !stoppingRunIds.includes(leadRun.id))
+  })
+  const slashActiveIndex = Math.min(slashIndex ?? 0, slashChoices.length - 1)
+  const slashActive = slashChoices[slashActiveIndex]
+  const pickSlash = (command: SlashCommand) => {
+    if (composing.current || input.current?.value !== draft || !slashChoices.includes(command)) return
+    setSlashIndex(null)
+    onDraft('')
+    input.current?.focus()
+    switch (command.id) {
+      case 'find': openFind(); break
+      case 'stop': if (leadRun) onStopRun?.(leadRun); break
+      case 'clear': break
+      case 'work': if (onSlashCommand) onSlashCommand('work'); else onShowWork(); break
+      default: onSlashCommand?.(command.id)
+    }
+  }
   const openHeaderMenu = (id: string, trigger: HTMLElement) => {
     const rect = trigger.getBoundingClientRect()
     setChatMenu({ id, point: { x: rect.left, y: rect.bottom + 6 } })
@@ -1090,13 +1264,13 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
     if (pinned.current && scroll.current) {
       if (!readingFind.current) scroll.current.scrollTop = scroll.current.scrollHeight
     } else if (lastId) setShowLatest(true)
-  }, [lastId, item?.id, snapshot?.throughGlobalSequence, activeSegment, preview?.sidecarId, preview?.streamingText])
+  }, [lastId, item?.id, snapshot?.throughGlobalSequence, activeSegment, running.length, Boolean(preview?.sidecarId), preview?.sidecarId, preview?.streamingText])
   useEffect(() => {
     if (!input.current) return
     if (returnToComposer.current) { returnToComposer.current = false; input.current.focus() }
     input.current.style.height = 'auto'
     input.current.style.height = `${Math.min(180, Math.max(36, input.current.scrollHeight))}px`
-  }, [draft, asking, activeSegment])
+  }, [draft, asking, activeSegment, chatMenu])
   useEffect(() => {
     if (!progressExpanded) return
     progressHost.current?.scrollIntoView?.({ block: 'nearest' })
@@ -1211,13 +1385,40 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
     : !lastInput?.body.trim() ? t('没有可重发的消息正文，请重新输入或添加附件。')
     : retryAnchor && (retryAnchor.authorType === 'user' || retryAnchor.authorType === 'external_principal') && retryAnchor.id !== lastInput.id
       ? t('最新消息不是这次请求，请从原消息重新发送。') : undefined
+  const quoteLabel = interfaceLanguage === 'en' ? 'Quote and reply' : '引用回复'
+  const fillFromMessage = (text: string, edit = false) => {
+    if (!text.trim() || composing.current) return
+    const excerpt = Array.from(text.trim().slice(0, 320)).slice(0, 160).join('').replace(/\r\n?|\n/g, '\n> ')
+    const next = edit ? text : `> ${excerpt}\n\n${draft}`
+    setParallelChoice(null)
+    setMention(null)
+    if (asking) closeAsk()
+    // A modal context menu releases its focus trap only after this click commits.
+    if (chatMenu) returnToComposer.current = true
+    input.current?.focus()
+    if (next !== draft) pendingCaret.current = next.length
+    else input.current?.setSelectionRange(next.length, next.length)
+    onDraft(next)
+  }
   const menuItems: ContextActionItem[] = []
   const isHeaderMenu = chatMenu?.id === headerMenuId || chatMenu?.id === moreMenuId
   const menuAgent = isHeaderMenu ? activeAgent : displayAgents.find(agent => agent.agentId === chatMenu?.id)
+  const menuMessage = chatMenu?.messageId ? visibleMessages.find(message => message.id === chatMenu.messageId) : null
+  if (menuMessage) {
+    const { text } = splitQuote(menuMessage.body)
+    menuItems.push(
+      { id: 'copy', icon: 'copy', label: t('复制消息'), onSelect: () => { void copyMessage(menuMessage.id, text) } },
+      { id: 'quote', icon: 'quote', label: quoteLabel, disabled: !text.trim(), onSelect: () => fillFromMessage(text) }
+    )
+    if (menuMessage.authorType === 'user') menuItems.push({
+      id: 'edit-message', icon: 'refresh', label: interfaceLanguage === 'en' ? 'Edit and resend' : '填入输入框重发',
+      disabled: !text.trim(), onSelect: () => fillFromMessage(text, true)
+    })
+  }
   if (chatMenu?.id === moreMenuId) {
     if (activeSegment === 'chat' && snapshot && threadId && item?.threadId === threadId) menuItems.push({
       id: 'find', icon: 'search', label: t('在会话消息中查找'),
-      onSelect: () => headerActions.current?.querySelector<HTMLButtonElement>('.ln-thread-find-trigger')?.click()
+      onSelect: openFind
     })
     menuItems.push({ id: 'work', icon: 'board', label: t('打开工作面板'), onSelect: onShowWork })
   }
@@ -1230,7 +1431,7 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
     const member = scope && activeSegment === 'chat' && mentionMembers.find(candidate => candidate.agentId === menuAgent.agentId)
     if (member) menuItems.push({ id: 'mention', icon: 'at', label: `@${member.displayName}`, onSelect: () => insertMention(member) })
   }
-  if (chatMenu && snapshot && manageMembers) menuItems.push({
+  if (chatMenu?.id && snapshot && manageMembers) menuItems.push({
     id: 'members', icon: 'people', label: uiAttribute('管理群聊成员'), onSelect: manageMembers
   })
   if (isHeaderMenu && snapshot && onWorkspaceManager) menuItems.push({
@@ -1242,7 +1443,7 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
   })
   return <AgentOpenUiProvider value={openUiHost}>
   <AgentCitationContext.Provider value={citationContext}>
-  <main className="ln-conversation" aria-label={t('与{0}的对话', title)}>
+  <main className="ln-conversation" aria-label={t('与{0}的对话', title)} {...gestures}>
     <header className="ln-chat-header">
       <div className="ln-chat-start">
         {sidebarHidden && <IconButton icon="panel" label={t('展开会话列表')} onClick={onShowSidebar} className="ln-chat-sidebar-toggle"/>}
@@ -1252,10 +1453,10 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
       </div>
       <div className="ln-chat-center">
         <button type="button" className="ln-identity-pill" {...bindItem(headerMenuId)} aria-haspopup="menu" aria-expanded={chatMenu?.id === headerMenuId}
-          data-live-state={running.length ? headerLivingState : undefined} onClick={event => openHeaderMenu(headerMenuId, event.currentTarget)}>
+          data-live-state={headerLivingState === 'idle' ? undefined : headerLivingState} onClick={event => openHeaderMenu(headerMenuId, event.currentTarget)}>
           {isGroup ? <GroupAvatar title={title} members={activeMembers} size={24}/>
             : <Avatar agent={activeAgent} name={title} size={24} livingState={headerLivingState} idleAnimated
-                showRunningDot={running.length > 0 && headerLivingState !== 'waiting'} showPendingDot={headerLivingState === 'waiting'}/>}
+                showRunningDot={running.length > 0 && !pending} showPendingDot={headerLivingState === 'waiting' || headerLivingState === 'blocked'}/>}
           <strong>{title}</strong>{isGroup && <small>{uiAttribute('{0} 位助手', members.length)}</small>}
           {activeSegment === 'results' && <small>{t('成果')}</small>}<Icon name="down" size={12}/>
         </button>
@@ -1302,7 +1503,7 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
     }}>
       {activeSegment === 'chat' && <div className="ln-transcript-inner">
       {loading && !flowEntries.length && !preview && <div className="ln-chat-loading" role="status" aria-label="正在读取对话…"><span className="ln-sr-only">正在读取对话…</span><i/><i/><i/></div>}
-      {showStarterEmpty && <Empty className="ln-chat-empty"><EmptyHeader><EmptyMedia>{isGroup ? <GroupAvatar title={title} members={activeMembers} size={56}/> : <Avatar agent={activeAgent} name={title} size={56}/>}</EmptyMedia><h1 className="ln-empty__title" data-slot="empty-title">{title}</h1><EmptyDescription>{item?.threadId ? t('发条消息，开始对话') : t('今天想一起做点什么？')}</EmptyDescription></EmptyHeader><EmptyContent><div className="ln-empty-starters" aria-label={t('试试这些例子')}>{[
+      {showStarterEmpty && <Empty className="ln-chat-empty"><EmptyHeader><EmptyMedia>{isGroup ? <GroupAvatar title={title} members={activeMembers} size={56}/> : <Avatar agent={activeAgent} name={title} size={56} livingState={draft.trim() ? 'listening' : 'idle'} idleAnimated pokeable/>}</EmptyMedia><h1 className="ln-empty__title" data-slot="empty-title">{title}</h1><EmptyDescription>{item?.threadId ? t('发条消息，开始对话') : t('今天想一起做点什么？')}</EmptyDescription></EmptyHeader><EmptyContent><div className="ln-empty-starters" aria-label={t('试试这些例子')}>{[
         { icon:'board' as const, title:t('制定项目计划'), detail:t('列出每个阶段要做的事'), prompt:t('帮我把一个新项目拆解成清晰的阶段、交付物和可执行任务。') },
         { icon:'files' as const, title:t('整理任务清单'), detail:t('排一排哪些事要先做'), prompt:t('帮我整理接下来要做的事，按优先级生成一份任务清单。') },
         { icon:'file' as const, title:t('起草项目周报'), detail:t('汇总进展、风险和下周计划'), prompt:t('帮我起草一份项目周报，包含本周进展、风险和下周计划。') },
@@ -1363,12 +1564,8 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
           const neighbor = flowEntries[entryIndex + offset]
           return neighbor?.kind === 'message' ? neighbor.message : null
         }
-        const sameMessageGroup = (other: ThreadMessageView | null): boolean => Boolean(other
-          && other.authorId === message.authorId
-          && other.authorType === message.authorType
-          && Math.abs(Date.parse(other.createdAt) - Date.parse(message.createdAt)) < 5 * 60 * 1000)
-        const groupedWithPrevious = sameMessageGroup(neighborMessage(-1))
-        const groupedWithNext = sameMessageGroup(neighborMessage(1))
+        const groupedWithPrevious = sameMessageGroup(message, neighborMessage(-1))
+        const groupedWithNext = sameMessageGroup(message, neighborMessage(1))
         const groupClass = groupedWithPrevious ? groupedWithNext ? ' is-group-middle' : ' is-group-end' : groupedWithNext ? ' is-group-start' : ''
         const senderName = user ? uiAttribute(CURRENT_USER_LABEL) : author?.displayName || message.authorDisplayName || uiAttribute('助手')
         const timeText = new Date(message.createdAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
@@ -1377,15 +1574,15 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
           ? message.sourceAgentRunId : undefined
         return <article className={`ln-message ${user ? 'is-user' : 'is-assistant'} ${handoff ? 'is-record' : ''}${groupClass}`} key={message.id}
           data-message-id={message.id} data-run-id={completedRun} aria-label={`${senderName}，${timeText}`}>
-          {!user && (groupedWithNext
+          {!user && (groupedWithPrevious
             ? <span className="ln-message-avatar is-placeholder" aria-hidden="true" />
             : author && onEditAssistant
               ? <button className="ln-message-avatar" type="button" aria-label={senderName} aria-haspopup="menu"
                   {...bindItem(author.agentId)} onClick={event => {
                     const rect = event.currentTarget.getBoundingClientRect()
                     setChatMenu({ id: author.agentId, point: { x: rect.right, y: rect.bottom } })
-                  }}><Avatar agent={author} name={senderName} size={28}/></button>
-              : <span className="ln-message-avatar" aria-hidden="true"><Avatar agent={author} name={senderName} size={28}/></span>)}
+                  }}><Avatar agent={author} name={senderName} size={28} idleAnimated={message.id === lastAvatarId}/></button>
+              : <span className="ln-message-avatar" aria-hidden="true"><Avatar agent={author} name={senderName} size={28} idleAnimated={message.id === lastAvatarId}/></span>)}
           <div className="ln-message-body">
             {!user && !groupedWithPrevious && <div className="ln-message-header ln-message-author"><span>{senderName}</span><time dateTime={message.createdAt}>{timeText}</time></div>}
             {/* 思考、工具行与回复共用一个气泡背景；只有该 run 自己的封口块才能进入这个容器。 */}
@@ -1401,7 +1598,16 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
             {message.id===lastMessage?.id && message.authorType==='agent' && currentList?.error && /\.(?:xlsx?|csv|tsv|docx|pptx|pdf|html?|png|jpe?g|webp)\b/i.test(message.body) &&
               <p className="ln-composer-hint" role="status">无法读取交付文件：{currentList.error} <button type="button" onClick={()=>setFileRetry(n=>n+1)}>重新读取</button></p>}
             {message.attachments.length > 0 && snapshot && <MessageAttachments attachments={message.attachments} threadId={snapshot.thread.id} messageId={message.id} loadPreview={onPreviewAttachment} onOpen={attachmentId => onAttachment(message.id, attachmentId)}/>}
-            <div className="ln-message-actions"><button type="button" aria-label={t('复制消息')} title={t('复制消息')} onClick={() => { void copyMessage(message.id, quoted.text) }}><Icon name={copyFeedback?.id === message.id && copyFeedback.ok ? 'check' : 'copy'} size={13}/></button>{copyFeedback?.id === message.id && <span role="status">{copyFeedback.ok ? t('已复制') : t('未能复制，请手动选择消息。')}</span>}{(user || groupedWithPrevious) && <time dateTime={message.createdAt}>{timeText}</time>}</div>
+            <div className="ln-message-actions">
+              <button type="button" aria-label={t('复制消息')} title={t('复制消息')} onClick={() => { void copyMessage(message.id, quoted.text) }}>
+                <Icon name={copyFeedback?.id === message.id && copyFeedback.ok ? 'check' : 'copy'} size={13}/></button>
+              {quoted.text.trim() && <button type="button" aria-label={quoteLabel} title={quoteLabel} onClick={() => fillFromMessage(quoted.text)}>
+                <Icon name="quote" size={13}/></button>}
+              {message.authorType === 'user' && quoted.text.trim() && <button type="button" aria-label={t('重新编辑')} title={t('重新编辑')} onClick={() => fillFromMessage(quoted.text, true)}>
+                <Icon name="refresh" size={13}/></button>}
+              {copyFeedback?.id === message.id && <span role="status">{copyFeedback.ok ? t('已复制') : t('未能复制，请手动选择消息。')}</span>}
+              {(user || groupedWithPrevious) && <time dateTime={message.createdAt}>{timeText}</time>}
+            </div>
           </div>
         </article>
       })}
@@ -1426,7 +1632,7 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
         </article>
       </Fragment>}
       {deliveryThreadId && running.length > 0 && <div ref={progressHost}>
-        <RunProgress {...progress}
+        <RunProgress {...progress} livingState={headerLivingState}
           leadAgent={displayAgents.find(agent => agent.agentId === leadRun?.agentId) ?? null}
           expanded={progressExpanded}
           onExpandedChange={open => { setProgressExpanded(open); if (!open) setAskMode(false) }}
@@ -1525,6 +1731,7 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
                   if (!composing.current && input.current?.value === draft) sendComposer()
                 }}>{hint.kind === 'redirect' ? t('发送改向说明（不停止运行）') : t('发送补充到当前执行')}</button>}
         </div>}
+        {slashActive && <SlashCommandPopup id={slashId} options={slashChoices} activeIndex={slashActiveIndex} onPick={pickSlash} onHover={setSlashIndex}/>}
         {mentionOpen && <MentionPopup id="ln-mention-options" options={mentionChoices} activeIndex={mentionActiveIndex} onPick={pickMention} onHover={setMentionIndex}/>}
         {parallel && <div className="ln-mention-popup" role="group" aria-label={t('选择并行助手')} data-slot="parallel-targets">
           {activeMembers.map((member, index) => {
@@ -1559,17 +1766,35 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
         <textarea ref={input} value={draft}
           onChange={event => { onDraft(event.target.value); syncMention(event.target) }}
           aria-label={t('给{0}发消息', speakerName)} placeholder={t('给 {0} 发消息', speakerName)} rows={1}
-          aria-expanded={mentionOpen ? true : undefined} aria-controls={mentionOpen ? 'ln-mention-options' : undefined}
-          aria-activedescendant={mentionOpen ? `ln-mention-options-option-${mentionActiveIndex}` : undefined}
+          aria-expanded={mentionOpen || slashActive ? true : undefined} aria-controls={mentionOpen ? 'ln-mention-options' : slashActive ? slashId : undefined}
+          aria-activedescendant={mentionOpen ? `ln-mention-options-option-${mentionActiveIndex}` : slashActive ? `${slashId}-${slashActive.id}` : undefined}
           onCompositionStart={() => { composing.current = true; setImeComposing(true); mentionToken.current = null; setMention(null); setMentionIndex(0) }}
           onCompositionEnd={event => { composing.current = false; setImeComposing(false); syncMention(event.currentTarget) }}
           onClick={event => syncMention(event.currentTarget)}
           onKeyUp={event => { if (event.key.startsWith('Arrow') || event.key === 'Home' || event.key === 'End') syncMention(event.currentTarget) }}
-          onBlur={() => { mentionToken.current = null; setMention(null); setMentionIndex(0) }}
+          onFocus={() => setSlashIndex(0)}
+          onBlur={event => {
+            mentionToken.current = null; setMention(null); setMentionIndex(0)
+            if (!event.relatedTarget?.closest('[data-slot="slash-commands"]')) setSlashIndex(null)
+          }}
           onKeyDown={event => {
             // 输入法组合中的按键（含 keyCode 229）一个都不拦：回车/方向键/Tab 交给 IME。
             const composingNow = composing.current || event.nativeEvent.isComposing || event.keyCode === 229
             if (composingNow) return
+            if (slashActive && event.currentTarget.value === draft && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) {
+              if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setSlashIndex(null); return }
+              if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+                event.preventDefault()
+                const step = event.key === 'ArrowDown' ? 1 : -1
+                setSlashIndex((slashActiveIndex + step + slashChoices.length) % slashChoices.length)
+                return
+              }
+              if (event.key === 'Enter' || event.key === 'Tab') {
+                event.preventDefault()
+                if (!event.repeat) pickSlash(slashActive)
+                return
+              }
+            }
             // 弹层状态是上一帧的：Ctrl/Cmd+A 全选、光标移走、草稿在别处被改写之后它可能已经过期。
             // 拦键前按 textarea 的实时正文与选区复核，只有折叠光标仍在显示的查询里才算数；
             // 过期就关掉弹层，Tab/Enter 照常走焦点与发送，不拿旧区间替换正文。
@@ -1590,15 +1815,16 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
             }
           }}/>
           {foregroundAskEligible && <button type="button" data-testid="foreground-open" className="ln-action"
-            title={t('前台快问')} onClick={() => { if (!composing.current) setAskMode(true) }}>{t('快问')}</button>}
+            title={interfaceLanguage === 'en' ? 'Temporary private question' : '无痕临时快问'} onClick={() => { if (!composing.current) setAskMode(true) }}>{t('快问')}</button>}
           {client && modelAgent && onRuntimeSaved && onModelCatalogRetry &&
             <ComposerModelPicker key={JSON.stringify([item?.threadId ?? item?.id, modelAgent.agentId])} client={client} agent={modelAgent}
               permissions={computerAgents} catalog={modelCatalog} theme={theme} onSaved={onRuntimeSaved} onRetry={onModelCatalogRetry}/>}
+        <ComposerVoiceButton key={`voice:${JSON.stringify([item?.id, threadId])}`} draft={draft} onDraft={onDraft} onNotice={setChatNotice}/>
         <button className="ln-send-button" type="submit" aria-label={sendLabel} title={!hasDraftContent ? (sending ? t('正在发送') : t('先输入消息或添加附件')) : sendLabel} disabled={!hasDraftContent || complexBlocked}>{(sending && !hasDraftContent) || complexBlocked ? <span className="ln-spinner"/> : <Icon name="up" size={17}/>}</button></footer>
       </form>}
     </div>
     <ContextActionMenu open={!!chatMenu && menuItems.length > 0} anchor={chatMenu?.point ?? null}
-      title={isHeaderMenu ? title : menuAgent?.displayName} items={menuItems}
+      title={menuMessage ? t('消息操作') : isHeaderMenu ? title : menuAgent?.displayName} items={menuItems}
       theme={theme} onClose={() => setChatMenu(null)}/>
   </main>
   </AgentCitationContext.Provider>

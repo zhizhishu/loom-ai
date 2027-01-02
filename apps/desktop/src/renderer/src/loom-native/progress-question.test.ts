@@ -126,6 +126,9 @@ const dualBrainAbortCases: ReadonlyArray<readonly [string, boolean, DualBrainInt
 
 const dualBrainStatusCases: ReadonlyArray<readonly [string, boolean, DualBrainInterjectionKind]> = [
   ['到哪了', false, 'sidecar_status'], ['到哪了？', true, 'sidecar_status'],
+  ['现在到哪一步了', false, 'sidecar_status'], ['进度怎么样？', true, 'sidecar_status'],
+  ['任务进行到第几步了？', false, 'sidecar_status'], ['到哪一步啦', true, 'sidecar_status'],
+  ['还有多久能完成', false, 'sidecar_status'], ['还在跑着吗？', true, 'sidecar_status'],
   ['现在进展到哪了', false, 'sidecar_status'], ['现在进展到哪了？', true, 'sidecar_status'],
   ['进展', false, 'sidecar_status'], ['进展如何', true, 'sidecar_status'],
   ['做好了吗', false, 'sidecar_status'], ['还在跑吗', true, 'sidecar_status'],
@@ -147,6 +150,7 @@ const dualBrainStatusCases: ReadonlyArray<readonly [string, boolean, DualBrainIn
   ['到哪了，记得用中文注释', false, 'queue'], ['进展如何，还要兼容 Safari', true, 'steer'],
   ['现在进展到哪了？帮我新建一个文件', true, 'steer'],
   ['还在跑吗？记得用中文注释', false, 'queue'],
+  ['现在到第几步了，顺便把测试跑了', true, 'steer'], ['还有多久能完成？再改一下', false, 'queue'],
   ['测试跑完了吗？顺便改主题', true, 'steer'],
   ['status and fix the build', true, 'steer'],
   ['what step are you on? also change theme', true, 'steer'],

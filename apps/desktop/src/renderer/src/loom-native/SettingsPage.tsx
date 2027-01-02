@@ -3,16 +3,19 @@
 // Copyright (c) 2026 rokbot contributors · MIT；沿用 LOOM 的 ConfirmDialog 和离开确认。
 // 页面管理分区导航、搜索定位、未保存改动与错误边界。业务内容和 Host 读写留给各分区。
 // 「账户」仅在 Web 接线注入 `account` 端口时分栏；管理分区只对注入 `admin` 的 Web 所有者开放。
-import { Component, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Component, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from 'react'
+import { createPortal } from 'react-dom'
 import type { WorkspaceSelection } from '@contracts'
 import type { BusinessEnvironment } from '../business-environment'
-import { uiAttribute, useUiText } from '../interface-language'
-import { prefersReducedMotion } from '../reduced-motion'
+import { uiAttribute, useInterfaceLanguage, useUiText } from '../interface-language'
+import { prefersReducedMotion, usePrefersReducedMotion } from '../reduced-motion'
 import type { AgentProfile } from './types'
 import { ConfirmDialog, FormMessage } from './Controls'
 import { SETTINGS_NAV_PANEL_ID, SettingsSidebar, usePhoneSettingsNav, useSettingsScrollHint } from './SettingsSidebar'
 import { Icon } from './icons'
-import { settingsSearchAnchor } from './settings-sidebar-search'
+import { SETTINGS_SEARCH_TABS, settingsSearchAnchor, settingsSearchHits, type SettingsSearchItem } from './settings-sidebar-search'
+import { pairedDevicesPort } from './PairedDevicesSection'
+import { SettingRow, SettingsSection } from './SettingsPrimitives'
 import { availableSettingsSection, DEFAULT_SETTINGS_SECTION, resolveSettingsSection, settingsSectionDef, settingsStorage, visibleSettingsSections, writeStoredSettingsSection, type SettingsSectionId } from './settings-sections'
 import {
   AboutSection, AccountSection, AccountTabs, DiagnosticsSection, MemorySection, PreferencesSection,
@@ -94,23 +97,77 @@ export function highlightSettingsTarget(target: HTMLElement, reducedMotion: bool
   return () => { clearTimeout(timer); clear() }
 }
 
-/** 诊断区可能还在加载；配对按钮也会在空列表到达后换位置。只观察本区，不代点或读取数据。 */
-function revealSettingsAnchor(root: HTMLElement, selector: string) {
+type SearchJump = { section: SettingsSectionId; selector: string; tab?: SettingsSearchItem['tab'] }
+
+/** Only explicit item hits carry a tab. Route through its normal handler (including
+ * the mail/profile/MCP leave guard), never through the destination action itself. */
+function revealSettingsAnchor(root: HTMLElement, { selector, tab }: SearchJump) {
+  const trigger = () => tab ? root.querySelector<HTMLButtonElement>(SETTINGS_SEARCH_TABS[tab]) : null
+  const selected = (button: HTMLElement) => button.matches('[aria-pressed="true"], [aria-selected="true"]')
   let target: HTMLElement | null = null
   let clearHighlight: (() => void) | undefined
   const observer = new MutationObserver(locate)
   const timeout = setTimeout(() => observer.disconnect(), 4000)
   function locate() {
     if (target?.isConnected) return
+    const button = trigger()
+    if (button && !selected(button)) return
     target = root.querySelector<HTMLElement>(selector)
     if (!target) return
     clearTimeout(timeout)
     clearHighlight?.()
     clearHighlight = highlightSettingsTarget(target, prefersReducedMotion(), () => observer.disconnect())
   }
-  observer.observe(root, { childList: true, subtree: true })
+  observer.observe(root, { childList: true, subtree: true, attributeFilter: ['aria-pressed', 'aria-selected'] })
+  const button = trigger()
+  if (button && !button.disabled && !selected(button)) {
+    // Radix manual tabs use keydown/mousedown rather than click. Never repeat a
+    // request on mutation: the user may have declined the draft confirmation.
+    if (button.closest('.ln-account-tabs')) button.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+    else button.click()
+  }
   locate()
   return () => { observer.disconnect(); clearTimeout(timeout); clearHighlight?.() }
+}
+
+/** The shared sidebar owns one search input and the mobile focus trap. Place a
+ * portal immediately after its label so DOM, visual and Tab order stay identical. */
+function SearchHitList({ root, hits, onChoose }: {
+  root: RefObject<HTMLDivElement | null>
+  hits: readonly SettingsSearchItem[]
+  onChoose(hit: SettingsSearchItem): void
+}) {
+  const t = useUiText()
+  const en = useInterfaceLanguage() === 'en'
+  const [slot, setSlot] = useState<HTMLDivElement | null>(null)
+  useLayoutEffect(() => {
+    const label = root.current?.querySelector('.ln-settings-search')
+    if (!label) return
+    const container = label.ownerDocument.createElement('div')
+    container.dataset.slot = 'settings-search-hits'
+    label.after(container)
+    setSlot(container)
+    return () => container.remove()
+  }, [root])
+  return slot && createPortal(<div className="ln-settings-hits" role="group" aria-label={en ? 'Matching settings' : '匹配设置项'}>
+    {hits.map(hit => <button key={hit.id} type="button" className="ln-settings-hit" data-settings-hit={hit.id}
+      title={en ? hit.hintEn : hit.hintZh} onClick={() => onChoose(hit)}>
+      <strong>{en ? hit.labelEn : hit.labelZh}</strong>
+      <small>{t(settingsSectionDef(hit.sectionId).title)}</small>
+    </button>)}
+  </div>, slot)
+}
+
+// Motion follows the existing system/application preference. Show its effective
+// state without inventing a second preference store or overriding the OS.
+function MotionStatus() {
+  const en = useInterfaceLanguage() === 'en'
+  const reduced = usePrefersReducedMotion()
+  return <SettingsSection id="settings-motion">
+    <SettingRow title={en ? 'Interface motion' : '界面动效'} description={en ? 'Respects reduced motion settings' : '遵循系统和应用的减少动态效果设置'}>
+      <span className="ln-settings-value">{reduced ? (en ? 'Reduced' : '已减少') : (en ? 'Standard' : '标准')}</span>
+    </SettingRow>
+  </SettingsSection>
 }
 
 /** 一份分区内容：桌面设置浮层和手机全屏面板共用同一条离开路径。
@@ -135,7 +192,8 @@ export function SettingsPage({
     if (wasOpen.current && !navOpen) toggleRef.current?.focus()
     wasOpen.current = navOpen
   }, [navOpen])
-  const [jump, setJump] = useState<{ section: SettingsSectionId; selector: string } | null>(null)
+  const [jump, setJump] = useState<SearchJump | null>(null)
+  const root = useRef<HTMLDivElement>(null)
   const pane = useRef<HTMLElement>(null)
   // 个人资料和发信设置分属互斥的分区。当前编辑器只上报离开所需的两个标记，不上交草稿。
   const [dirty, setDirty] = useState(false)
@@ -149,6 +207,20 @@ export function SettingsPage({
   // 只有 Web 端口明确标识当前所有者时，才显示管理分区。
   const adminPort = ownerAdminPort(environment.admin)
   const sections = useMemo(() => visibleSettingsSections({ admin: adminPort !== undefined }), [adminPort])
+  const hits = useMemo(() => settingsSearchHits(query, sections).filter(hit => {
+    switch (hit.id) {
+      case 'security': case 'logins': return !!environment.account
+      case 'shares': return !!environment.account && !!environment.shares
+      case 'signout': return !!onLogout
+      case 'window': return !!environment.desktop?.windowClose
+      case 'quick-ask': return !!(environment.desktop?.quickAskShortcut || environment.desktop?.quickAskFloat)
+      case 'sessions': return pairedDevicesPort(environment) !== null
+      case 'push': case 'bark': return !!environment.client?.pushNotifications
+      case 'thinking': return !!modelAgent?.runtimeConfiguration && modelAgent.executionAvailability?.location !== 'remote' && !!onRuntimeSaved
+      case 'audit': return !!adminPort?.listAudit
+      default: return true
+    }
+  }), [query, sections, environment, onLogout, modelAgent, onRuntimeSaved, adminPort])
   // 与地址栏、上次打开的分区共用别名表，插件页仍以 connections 通知宿主。
   const section = resolveSettingsSection(requestedSection)
   // 桌面端或成员拿着 `?section=users` 深链接进来：正文与导航都落回默认分区。
@@ -236,23 +308,51 @@ export function SettingsPage({
   })
   useEffect(() => {
     if (!jump || jump.section !== active || !pane.current) return
-    return revealSettingsAnchor(pane.current, jump.selector)
+    return revealSettingsAnchor(pane.current, jump)
   }, [active, jump])
-  function go(next: SettingsSectionId) {
+  function go(next: SettingsSectionId, hit?: SettingsSearchItem) {
     chooseSettingsSection({
       dirty: unsaved, current: active, next,
       close: () => {
         setNavOpen(false)
-        const selector = settingsSearchAnchor(next, query)
-        setJump(selector ? { section: next, selector } : null)
+        const selector = hit?.selector ?? settingsSearchAnchor(next, query)
+        setJump(selector ? { section: next, selector, tab: hit?.tab } : null)
         setQuery('')
       },
       switchTo: () => onSection(next),
       ask: askLeave
     })
   }
-  return <div className="ln-settings">
+  function onSearchKey(event: ReactKeyboardEvent<HTMLDivElement>) {
+    if (!hits.length || event.nativeEvent.isComposing || event.keyCode === 229 || event.altKey || event.ctrlKey || event.metaKey) return
+    const target = event.target
+    if (!(target instanceof HTMLElement)) return
+    const fromInput = target.matches('.ln-settings-search input')
+    const fromHit = target.closest<HTMLButtonElement>('[data-settings-hit]')
+    if (!fromInput && !fromHit) return
+    const panel = target.closest('.ln-settings-panel')
+    if (!panel) return
+    if (event.key === 'Escape' && fromHit) {
+      event.stopPropagation()
+      if (navOpen) setNavOpen(false)
+      else panel.querySelector('input')?.focus()
+      return
+    }
+    if (!['ArrowDown', 'ArrowUp', 'Enter'].includes(event.key)) return
+    // Handle the direct results before the sidebar's section-only key bindings.
+    event.preventDefault()
+    event.stopPropagation()
+    const buttons = Array.from(panel.querySelectorAll<HTMLButtonElement>('[data-settings-hit]'))
+    if (event.key === 'Enter') { (fromHit ?? buttons[0])?.click(); return }
+    const down = event.key === 'ArrowDown'
+    const index = fromHit ? buttons.indexOf(fromHit) + (down ? 1 : -1) : down ? 0 : buttons.length - 1
+    const next = buttons[index] ?? panel.querySelector('input')
+    next?.focus()
+    next?.scrollIntoView?.({ block: 'nearest' })
+  }
+  return <div className="ln-settings" ref={root} onKeyDownCapture={onSearchKey}>
     <SettingsSidebar sections={sections} current={active} query={query} onQuery={value => { setJump(null); setQuery(value) }} onSelect={go} open={navOpen} onOpenChange={setNavOpen}/>
+    {hits.length > 0 && <SearchHitList root={root} hits={hits} onChoose={hit => go(hit.sectionId, hit)}/>}
     <div className="ln-settings-pane" inert={phone && navOpen}>
       <header className={phone ? 'ln-settings-current' : 'ln-settings-header'}>
         <h1 className="ln-settings-title">{t(definition.title)}</h1>
@@ -306,7 +406,7 @@ function sectionBody(section: SettingsSectionId, slot: SectionSlot): ReactNode {
     case 'account': return slot.personal.environment.account
       ? <AccountTabs personal={slot.personal} port={slot.personal.environment.account} onSwitch={slot.switchTab}/>
       : <AccountSection {...slot.personal}/>
-    case 'preferences': return <PreferencesSection {...slot.personal}/>
+    case 'preferences': return <><PreferencesSection {...slot.personal}/><MotionStatus/></>
     case 'memory': return <MemorySection {...slot.personal}/>
     case 'diagnostics': return <DiagnosticsSection {...slot.personal}/>
     case 'about': return <AboutSection {...slot.personal}/>

@@ -1,11 +1,47 @@
 import { describe, expect, it } from 'vitest'
 import { SETTINGS_GROUP_LABELS, SETTINGS_GROUP_TITLES, visibleSettingsSections, type SettingsSectionId } from './settings-sections'
-import { settingsItemVisible, settingsSearchAnchor } from './settings-sidebar-search'
+import { SETTINGS_SEARCH_ITEMS, SETTINGS_SEARCH_TABS, settingsItemVisible, settingsSearchAnchor, settingsSearchHits } from './settings-sidebar-search'
 
 const matches = (query: string, admin = false) => visibleSettingsSections({ admin }).filter(row => settingsItemVisible({
   query, section: row.id, groupTitle: SETTINGS_GROUP_TITLES[row.group], groupLabel: SETTINGS_GROUP_LABELS[row.group],
   itemTitle: row.title, label: row.title, keywords: row.keywords
 })).map(row => row.id)
+
+describe('direct settings hits', () => {
+  it('indexes every section, using stable unique ids, bilingual copy and fixed destinations', () => {
+    const sections = visibleSettingsSections({ admin: true })
+    expect(new Set(SETTINGS_SEARCH_ITEMS.map(hit => hit.sectionId))).toEqual(new Set(sections.map(section => section.id)))
+    expect(new Set(SETTINGS_SEARCH_ITEMS.map(hit => hit.id)).size).toBe(SETTINGS_SEARCH_ITEMS.length)
+    for (const hit of SETTINGS_SEARCH_ITEMS) {
+      expect([hit.labelZh, hit.labelEn, hit.hintZh, hit.hintEn, hit.selector, ...hit.keywords].every(Boolean)).toBe(true)
+      if (hit.tab) expect(SETTINGS_SEARCH_TABS[hit.tab]).toBeTruthy()
+    }
+  })
+
+  it.each([
+    ['moxing', 'model'], ['ＭＸ', 'model'], ['AI model', 'model'], ['shense', 'theme'], ['Dark mode', 'theme'],
+    ['动效', 'motion'], ['kuaijiejian', 'shortcuts'], ['kjj', 'shortcuts'], ['Profile avatar', 'profile'],
+    ['plugin marketplace', 'plugin-market'], ['插件 MCP', 'plugin-mcp'], ['installed plugins', 'plugin-installed'],
+    ['登录会话', 'sessions'], ['配对码', 'pair'], ['node', 'nodes'], ['default folder', 'default-root'],
+    ['通知 审批', 'approvalHeadsUpEnabled'], ['network access', 'network'], ['git push', 'git-push']
+  ])('ranks %s by the individual destination, not just the section', (query, id) => {
+    const [hit] = settingsSearchHits(query)
+    expect(hit?.id).toBe(id)
+    expect(matches(query)).toContain(hit.sectionId)
+  })
+
+  it('keeps item matches coherent and owner-only tabs out of member results', () => {
+    for (const query of [' ', '模型 头像', '主题 快捷键', '[data-slot="plugin-market"]', 'invite', '审计', 'SMTP']) {
+      expect(settingsSearchHits(query)).toEqual([])
+    }
+    const sections = visibleSettingsSections({ admin: true })
+    for (const [query, tab] of [['成员', 'members'], ['邀请', 'invite'], ['SMTP', 'mail'], ['audit log', 'audit']]) {
+      expect(settingsSearchHits(query, sections)[0]).toMatchObject({ sectionId: 'users', tab })
+    }
+    expect(settingsSearchHits('规则')[0]).toMatchObject({ selector: '[data-slot="plugin-rule"]', tab: 'rule' })
+    expect(settingsSearchHits('peidui')[0]).toMatchObject({ selector: '#settings-pair', tab: 'computers' })
+  })
+})
 
 describe('settings search', () => {
   it('matches every term across fields, independent of whitespace, width, case and order', () => {

@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import type { ActionApprovalView, AgentRunView, RuntimeFailureView, ThreadSnapshot } from '@contracts'
 import type { AgentProfile, ConversationItem } from './types'
-import { RunActivityHistory, RunActivityLine, RunEventLine, RunningActivity, runActivitySummary } from './RunningActivity'
+import { RunActivityHistory, RunActivityLine, RunEventLine, RunningActivity, RunProgress, runActivitySummary } from './RunningActivity'
 import { approvalStatusLabel, ConversationView, RunFailure, runRuntimeGuidance } from './ConversationView'
 
 type TestButton = ReactElement<{ onClick?(): void; disabled?: boolean; children?: ReactNode; 'aria-label'?: string }>
@@ -240,6 +240,58 @@ describe('running row (Mikka agent-activity working row)', () => {
     expect(waiting).not.toContain('Nova正在处理')
     const otherThread = conversation({ questions: [{ ...questions[0], threadId: 'other' }] })
     expect(otherThread).not.toContain('选哪一个？')
+  })
+})
+
+describe('living progress signals', () => {
+  const active = run({ status: 'running', endedAt: null, executionEpoch: 3 })
+  const progress = (row: AgentRunView) => renderToStaticMarkup(createElement(RunProgress, {
+    runs: [row], nameFor: () => 'Nova', waitingRuns: new Set<string>(), pendingApprovalRunIds: [],
+    stoppingRunIds: [], expanded: false, onExpandedChange: () => {}
+  }))
+
+  it('keeps the standalone fallbacks and the original single-run first paint', () => {
+    const working = progress({ ...active, executionToolCount: 4 })
+    expect(working).toContain('data-living-state="working"')
+    expect(working).toContain('>Nova正在处理</span>')
+    expect(working).not.toContain('正在推进第')
+    expect(progress({ ...active, status: 'queued' })).toContain('data-living-state="spawning"')
+    expect(progress({ ...active, waitReason: 'user_input' })).toContain('data-living-state="blocked"')
+  })
+
+  it('shares approval, question and search faces between the header and the running row', () => {
+    for (const [row, state] of [
+      [{ ...active, waitReason: 'approval' }, 'blocked'],
+      [{ ...active, waitReason: 'user_input' }, 'waiting'],
+      [{ ...active, inputSummary: 'Tavily web_search' }, 'searching'],
+      [{ ...active, status: 'queued' }, 'spawning'],
+      [active, 'thinking'],
+      [{ ...active, executionToolCount: 2 }, 'working']
+    ] as const) {
+      const html = conversation({ snapshot: { agentRuns: [row] } })
+      expect(html).toContain(`data-live-state="${state}"`)
+      expect(html.split('class="ln-running-status"')[1]).toContain(`data-living-state="${state}"`)
+      if (state === 'blocked' || state === 'waiting') {
+        expect(html.match(/data-testid="avatar-pending-dot"/g)).toHaveLength(2)
+        expect(html).not.toContain('avatar-running-dot')
+      }
+    }
+    const blocked = conversation({ snapshot: { agentRuns: [{ ...active, waitReason: 'user_input' }], approvals: [approval()] } })
+    expect(blocked).toContain('data-live-state="blocked"')
+  })
+
+  it('uses the newest matching run and epoch only; a real text delta supersedes the search', () => {
+    const tool = {
+      id: 'tool', agentRunId: active.id, executionEpoch: 3, sequence: 1, eventType: 'agent.tool.started',
+      kind: 'tool_call', phase: 'started', payload: { item: { tool: 'LIST_DIR' } },
+      contentBlobId: null, contentByteCount: 0, isTruncated: false, occurredAt: active.createdAt
+    } as const
+    const other = { ...tool, executionEpoch: 2, payload: { title: 'edit' } }
+    const show = (executionEvidence: ThreadSnapshot['executionEvidence']) => conversation({ snapshot: { agentRuns: [active], executionEvidence } })
+    expect(show([tool, other])).toContain('data-live-state="searching"')
+    expect(show([{ ...tool, agentRunId: 'other' }, other])).toContain('data-live-state="thinking"')
+    expect(show([tool, { ...tool, sequence: 2, payload: { title: 'edit', output: 'grep' } }])).toContain('data-live-state="working"')
+    expect(show([tool, { ...tool, sequence: 2, eventType: 'agent.text.delta', kind: 'narration', payload: {} }])).toContain('data-live-state="streaming"')
   })
 })
 

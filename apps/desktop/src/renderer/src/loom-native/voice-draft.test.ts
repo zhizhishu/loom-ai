@@ -48,6 +48,18 @@ describe('local voice capability detection', () => {
     expect(getSpeechRecognitionConstructor({ webkitSpeechRecognition: ctor })).toBe(ctor)
   })
 
+  it('skips SpeechRecognition probes inside Electron hosts where SODA is uninitialized', async () => {
+    const available = vi.fn(async () => 'available')
+    const electronHost = {
+      navigator: { userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 LOOM/0.1.0 Electron/43.1.1 Safari/537.36' },
+      webkitSpeechRecognition: recognitionCtor(available)
+    }
+    expect(getSpeechRecognitionConstructor(electronHost)).toBeNull()
+    expect(detectVoiceCapabilities(electronHost).dictation).toBe('unsupported')
+    await expect(checkLocalDictation(electronHost, 'zh-CN')).resolves.toBe('unsupported')
+    expect(available).not.toHaveBeenCalled()
+  })
+
   it('requires speechSynthesis and SpeechSynthesisUtterance for read aloud', () => {
     const synth = { speak: vi.fn() }
     expect(detectVoiceCapabilities({ speechSynthesis: synth }).readAloud).toBe(false)

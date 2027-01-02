@@ -51,12 +51,12 @@ function subscribeMotion(listener: () => void): () => void {
   window.addEventListener('storage', onStorage)
   window.addEventListener(MOTION_EVENT, listener)
   document.addEventListener(APPEARANCE_READING_CHANGED, listener)
-  media?.addEventListener('change', onMedia)
+  media?.addEventListener?.('change', onMedia)
   return () => {
     window.removeEventListener('storage', onStorage)
     window.removeEventListener(MOTION_EVENT, listener)
     document.removeEventListener(APPEARANCE_READING_CHANGED, listener)
-    media?.removeEventListener('change', onMedia)
+    media?.removeEventListener?.('change', onMedia)
   }
 }
 

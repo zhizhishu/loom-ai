@@ -105,7 +105,7 @@ const dualBrainAbort = /^(?:(?:请|先)?(?:停(?:一下|下|止|了吧)?|暂停(
 
 // 0ms status/ETA fast path; extends isProgressQuestion with the dual-brain wording without changing it.
 const dualBrainStatusZh =
-  /^(?:请问 *)?[你您]?(?:(?:目前|现在|当前) *)?(?:你|您|任务|测试)? *(?:(?:进度|进展|状态)(?: *(?:呢|如何了?|怎么样了?|咋样了?))?|(?:进度|进展|做|跑|进行)?到哪(?:里|儿|一步)?了?|(?:还要|还有)多久|还在(?:做|跑|忙|处理|运行)吗|(?:做完|做好|好|完成|搞定|跑完|弄完|卡住|卡)了吗|(?:正在|在)(?:干嘛|干什么|做什么|忙什么)|怎么样了)(?:呢|啊|呀)?$/
+  /^(?:请问 *)?[你您]?(?:(?:目前|现在|当前) *)?(?:你|您|任务|测试)? *(?:(?:进度|进展|状态)(?: *(?:呢|如何了?|怎么样了?|咋样了?))?|(?:进度|进展|做|跑|进行)?到(?:哪(?:里|儿|一步)?|第几步)(?:了|啦)?|(?:还要|还有)多久(?:能(?:做完|完成|跑完))?|还在(?:做|跑|忙|处理|运行)着?吗|(?:做完|做好|好|完成|搞定|跑完|弄完|卡住|卡)了吗|(?:正在|在)(?:干嘛|干什么|做什么|忙什么)|怎么样了)(?:呢|啊|呀)?$/
 const progressRequestZh = /^(?:帮我)?(?:说|报|看|查)(?:一下|下|说)?(?:当前|现在|目前)?(?:进度|进展|状态)(?:吧|呢)?$/
 const dualBrainStatusEn =
   /^(?:please )?(?:status|progress|update|any updates?|status update|how(?:'s|’s| is) it going|how are things(?: going)?|how far along(?: are you)?|are you (?:done|stuck)|done yet|(?:are you )?still (?:working|running)|how much longer|eta|what step(?: are (?:you|we) (?:on|at))?|what(?:'s|’s| is) the (?:current )?(?:status|progress|step)|what are you (?:doing|working on))(?: please)?$/i
