@@ -173,7 +173,8 @@
   .ln-conversation :is(.ln-composer-footer button,.ln-chat-header button) { position:relative; }
   .ln-conversation :is(.ln-composer-footer button,.ln-chat-header button)::after { content:""; position:absolute; inset:-8px; }
   .ln-conversation .ln-composer-footer [data-testid="foreground-open"]::after { content:""; position:absolute; inset:-7px -4px; min-height:44px; }
-  .ln-conversation .ln-composer-footer :is(.ln-composer-voice,.ln-send-button,.ln-composer-picker)::after { inset:-7px -1px; }
+  .ln-conversation .ln-composer-footer .ln-composer-picker::after { inset:-7px -1px; min-width:44px; min-height:44px; }
+  .ln-conversation .ln-composer-footer .ln-composer-voice::after { inset:-7px; min-width:44px; min-height:44px; }
   .ln-conversation .ln-chat-center :is(.ln-identity-pill,.ln-task-capsule-trigger)::after { inset:-5px -3px; }
   .ln-slash-commands button { grid-template-columns:16px 6rem minmax(0,1fr); gap:6px; min-height:44px; padding-inline:8px; }
 }

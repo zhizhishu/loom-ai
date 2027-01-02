@@ -47,7 +47,7 @@ export const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
   item('preferences', 'permissions', '操作权限', 'Owner permissions', '允许、询问或拒绝', 'Allow, ask or deny', '#settings-owner-permissions', '权限 permission owner quanxian qx'),
   item('preferences', 'computer-use', '电脑操作', 'Computer use', '控制电脑的权限', 'Allow screen control', permissionRow(1), '电脑操作 控制 dian naocaozuo diannaocaozuo dncz'),
   item('preferences', 'dependencies', '依赖安装', 'Install dependencies', '安装软件包的权限', 'Package installation', permissionRow(2), '依赖安装 依赖 dependency package yilaianzhuang ylaz'),
-  item('preferences', 'write-outside', '写出工作区', 'Write outside workspace', '限制目录外写入', 'Limit writes outside the project', permissionRow(3), '写出工作区 越界 写入 xiechugongzuoqu xcgzq'),
+  item('preferences', 'write-outside', '写出工作区', 'Write outside project', '限制目录外写入', 'Limit writes outside the project', permissionRow(3), '写出工作区 越界 写入 xiechugongzuoqu xcgzq'),
   item('preferences', 'network', '联网权限', 'Network access', '允许访问网络', 'Allow internet access', permissionRow(4), '联网 网络 internet lianwang wangluo lw'),
   item('preferences', 'git-push', 'Git 推送', 'Git push', '向远端推送的权限', 'Allow pushing commits', permissionRow(5), 'git push 推送 tuisong ts'),
   item('preferences', 'shortcuts', '键盘快捷键', 'Keyboard shortcuts', '查看按键、组合键与恢复默认', 'Key bindings and reset', '#settings-shortcuts', 'shortcut hotkey keyboard 快捷键 键盘 按键 组合键 恢复默认 kuaijiejian jianpan kjj'),
@@ -68,7 +68,7 @@ export const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
   item('preferences', 'bark', 'Bark 推送', 'Bark push', '服务器地址与密钥', 'Server URL and key', '#notification-push-bark-server', 'bark 通知 推送 tuisong ts'),
 
   item('account', 'profile', '头像与显示名', 'Avatar and display name', '编辑个人资料', 'Edit your profile', '#settings-profile', 'avatar 头像 资料 profile 显示名 昵称 touxiang tx ziliao zl xianshiming xsm', 'profile'),
-  item('account', 'connection', '当前工作空间', 'Current workspace', '刷新当前连接', 'Refresh connection', '#settings-connection', '连接 connection 刷新 refresh lianjie lj', 'profile'),
+  item('account', 'connection', '当前连接状态', 'Current connection', '刷新当前连接', 'Refresh connection', '#settings-connection', '连接 connection 刷新 refresh lianjie lj', 'profile'),
   item('account', 'signout', '退出当前连接', 'Sign out', '保留本机文件', 'Keep local files', '#settings-signout', 'logout signout 退出 退出登录 tuichu tc', 'profile'),
   item('account', 'security', '账号与安全', 'Account security', '密码与账号数据', 'Password and account data', '#settings-auth-account', '安全 密码 password security anquan mima aq mm', 'security'),
   item('account', 'logins', '账号登录记录', 'Account logins', '查看或撤销登录', 'Review active sign-ins', '#settings-auth-devices', '登录记录 login signin denglujl denglujilu dljl', 'logins'),
@@ -177,7 +177,10 @@ export function settingsItemVisible({ query, groupTitle, groupLabel, itemTitle, 
   if (!terms.length) return true
   const aliases = section ? SETTINGS_SECTION_KEYWORDS[section] ?? [] : []
   const text = normalize([groupTitle, groupLabel, itemTitle, label, keywords, ...aliases].join(' '))
-  return terms.every(term => text.includes(term))
+  const words = text.split(/[^a-z0-9]+/).filter(Boolean)
+  return terms.every(term => /^[a-z0-9]+$/.test(term)
+    ? words.some(word => word.startsWith(term))
+    : text.includes(term))
 }
 
 export const SETTINGS_SEARCH_EMPTY = '没有匹配的设置'
