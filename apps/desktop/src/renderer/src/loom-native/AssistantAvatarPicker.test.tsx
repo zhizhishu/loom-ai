@@ -38,6 +38,24 @@ describe('assistant avatar picker', () => {
     expect(html).toContain('上传图片')
   })
 
+  it('always offers the automatic quick option with the LOOM mark at the top', () => {
+    const states = [
+      picker(null),
+      picker(botMemberAvatarRef('cat', '#f4c026', ASSET_ID)),
+      picker(`loom://member-avatar/managed/${ASSET_ID}`)
+    ]
+    for (const html of states) {
+      expect(html).toContain('class="ln-assistant-avatar-auto"')
+      expect(html).toContain('class="ln-brand-mark"')
+      expect(html).toContain('alt="LOOM"')
+      expect(html).toContain('灵动本命默认（自动匹配樱花粉/多彩灵动体与眼神追踪）')
+      const body = html.indexOf('class="ln-assistant-avatar-body"')
+      const quick = html.indexOf('class="ln-assistant-avatar-auto"')
+      expect(quick).toBeGreaterThan(body)
+      expect(quick).toBeLessThan(html.indexOf('class="ln-assistant-avatar-shapes"'))
+    }
+  })
+
   it('shows the saved shape and color as the pressed choice', () => {
     const html = picker(botMemberAvatarRef('cat', '#f4c026', ASSET_ID))
     expect(html).toContain('aria-pressed="true" aria-label="Cat"')
@@ -50,6 +68,7 @@ describe('assistant avatar picker', () => {
   it('previews the uploaded icon instead of implying a selected shape', () => {
     const html = picker(`loom://member-avatar/managed/${ASSET_ID}`)
     expect(html).toContain('src="blob:managed-icon"')
+    expect(html).toContain('恢复自动头像')
     expect(html).not.toContain('aria-pressed="true"')
     expect(client.memberAvatars.save).not.toHaveBeenCalled()
   })
@@ -57,7 +76,9 @@ describe('assistant avatar picker', () => {
   it('disables every control while the caller is saving', () => {
     const enabled = picker(null)
     expect(enabled).toMatch(/<button(?![^>]*disabled)[^>]*class="ln-assistant-avatar/)
+    expect(enabled).toMatch(/<button(?![^>]*disabled)[^>]*class="ln-assistant-avatar-auto"/)
     const html = picker(null, true)
     expect(html).not.toMatch(/<button(?![^>]*disabled)[^>]*class="ln-assistant-avatar/)
+    expect(html).toMatch(/<button[^>]*class="ln-assistant-avatar-auto"[^>]*disabled=""/)
   })
 })

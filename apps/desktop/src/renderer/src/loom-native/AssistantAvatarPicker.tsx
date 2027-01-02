@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ThreadClient } from '../camp-client'
 import { OpenBotAvatar } from '../OpenBotAvatar'
+import { LoomMark } from './Avatar'
 import { AvatarCropDialog } from '../AvatarCropDialog'
 import { normalizeMemberAvatarSource, type NormalizedMemberAvatarSource } from '../member-avatar-image'
 import { avatarDisplayStyle } from '../member-avatar-crop'
@@ -14,7 +15,7 @@ import {
   saveAssistantUploadedAvatar,
   assistantAvatarErrorKey
 } from './assistant-avatar'
-import { UiText, getInterfaceLanguage, uiAttribute } from '../interface-language'
+import { UiText, getInterfaceLanguage, uiAttribute, useInterfaceLanguage } from '../interface-language'
 
 const han = /[\u3400-\u9fff]/u
 function avatarErrorText(cause: unknown, fallback: string): string {
@@ -40,6 +41,7 @@ export function AssistantAvatarPicker({ client, value, disabled, onBusyChange, o
   onBusyChange?(busy: boolean): void
   onChange(value: string | null): void
 }) {
+  const en = useInterfaceLanguage() === 'en'
   const saved = assistantAvatarChoice(value)
   const fallback = ASSISTANT_AVATAR_SHAPES[0] ?? null
   const [shapeId, setShapeId] = useState(saved?.shapeId ?? fallback?.id ?? '')
@@ -112,6 +114,12 @@ export function AssistantAvatarPicker({ client, value, disabled, onBusyChange, o
         : <OpenBotAvatar definition={shape.definition} color={color} label="" followPointer className="ln-assistant-avatar-stage"/>}
     </div>
     <div className="ln-assistant-avatar-body">
+      <button type="button" className="ln-assistant-avatar-auto" disabled={disabled || busy}
+        onClick={() => onChange(null)}>
+        <LoomMark/>{uiAttribute(en
+          ? 'Automatic avatar (Sakura pink or a colorful character whose eyes follow your pointer)'
+          : '灵动本命默认（自动匹配樱花粉/多彩灵动体与眼神追踪）')}
+      </button>
       <div className="ln-assistant-avatar-shapes" role="group" aria-label={uiAttribute("头像外形")}>
         {ASSISTANT_AVATAR_SHAPES.map(item => <button key={item.id} type="button" className="ln-assistant-avatar-shape"
           aria-pressed={!picture && item.id === shape.id} aria-label={item.name} title={item.name} disabled={disabled || busy}

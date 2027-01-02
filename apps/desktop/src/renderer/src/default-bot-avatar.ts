@@ -13,7 +13,10 @@ export const BUILTIN_PRIMARY_BOT_AVATAR = {
   color: '#f4c026'
 } as const
 
-const SILHOUETTES = ['squircle', 'pebble', 'cloud', 'flower', 'clover', 'sparkle', 'tile', 'blob'] as const
+const SILHOUETTES = [
+  'star', 'clover', 'flower', 'cloud', 'heart', 'teardrop', 'sparkle', 'pebble', 'gem', 'leaf',
+  'blob', 'squircle', 'shield', 'dome', 'egg', 'hex', 'house', 'tablet', 'wedge', 'tile'
+] as const
 
 export interface DefaultBotAvatar {
   /** Legacy shape and color remain valid for consumers of the upstream engine. */
@@ -50,7 +53,7 @@ export function defaultBotAvatar(
   if (isBuiltinPrimaryAssistant(isBuiltinPiPrimary)) {
     const primary = openBotAvatarShape(BUILTIN_PRIMARY_BOT_AVATAR.shapeId)
     if (primary) return { shape: primary, color: BUILTIN_PRIMARY_BOT_AVATAR.color,
-      organic: { shape: 'loom', color: '#5B5CE6', blinkDelay } }
+      organic: { shape: 'loom', color: '#EC4899', blinkDelay } }
   }
   if (OPEN_BOT_AVATAR_SHAPES.length === 0) return null
   const shape = OPEN_BOT_AVATAR_SHAPES[
@@ -61,6 +64,11 @@ export function defaultBotAvatar(
   const silhouette = SILHOUETTES[((seed ^ (seed >>> 16)) >>> 0) % SILHOUETTES.length]
   const color = ORGANIC_AVATAR_COLORS[stableAvatarHash(`body:${agentId}`) % ORGANIC_AVATAR_COLORS.length]
   return { shape, color: defaultBotAvatarColor(agentId), organic: { shape: silhouette, color, blinkDelay } }
+}
+
+/** Match speaker accents to the generated face, not its legacy catalog swatch. */
+export function botAccentColor(agentId: string, isBuiltinPiPrimary?: boolean | null): string {
+  return defaultBotAvatar(agentId, isBuiltinPiPrimary)?.organic.color ?? defaultBotAvatarColor(agentId)
 }
 
 /** Legacy engine and resource-failure initial color, never written to the profile. */

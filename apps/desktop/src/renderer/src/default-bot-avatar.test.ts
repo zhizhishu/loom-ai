@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { OPEN_BOT_AVATAR_COLORS, OPEN_BOT_AVATAR_SHAPES } from './open-bot-avatar-catalog'
+import {
+  OPEN_BOT_AVATAR_COLORS, OPEN_BOT_AVATAR_SHAPES, ORGANIC_AVATAR_COLORS, ORGANIC_AVATAR_PATHS
+} from './open-bot-avatar-catalog'
 import {
   BUILTIN_PRIMARY_BOT_AVATAR,
   avatarInkFor,
+  botAccentColor,
   defaultBotAvatar,
   defaultBotAvatarColor,
   isBuiltinPrimaryAssistant,
@@ -16,6 +19,8 @@ describe('default bot avatar', () => {
     expect(first).not.toBeNull()
     expect(second?.shape.id).toBe(first?.shape.id)
     expect(second?.color).toBe(first?.color)
+    expect(second?.organic).toEqual(first?.organic)
+    expect(botAccentColor('agent-stable', null)).toBe(first?.organic.color)
     // Only the shipped catalog may appear, and the color comes from its palette.
     expect(OPEN_BOT_AVATAR_SHAPES.map(shape => shape.id)).toContain(first?.shape.id)
     expect(OPEN_BOT_AVATAR_COLORS).toContain(first?.color)
@@ -29,13 +34,26 @@ describe('default bot avatar', () => {
     expect(shapes.size).toBeGreaterThan(3)
   })
 
-  it('keeps the built-in Pi primary on the bright cat', () => {
+  it('uses all 20 distinct non-primary silhouettes and 12 studio colors for generated faces', () => {
+    const faces = Array.from({ length: 128 }, (_, index) => defaultBotAvatar(`agent-${index}`)!.organic)
+    const silhouettes = new Set(faces.map(face => face.shape))
+    // Square and tile share a path; loom is reserved for the primary.
+    expect(silhouettes).toEqual(new Set(Object.keys(ORGANIC_AVATAR_PATHS).filter(id => id !== 'square' && id !== 'loom')))
+    expect(silhouettes.size).toBe(20)
+    const colors = new Set(faces.map(face => face.color))
+    expect(colors).toEqual(new Set(ORGANIC_AVATAR_COLORS))
+    expect(colors.size).toBe(12)
+  })
+
+  it('gives the primary a Sakura pink LOOM face while retaining the bright cat for the engine', () => {
     for (const agentId of ['agent-pi', 'agent-other']) {
       const avatar = defaultBotAvatar(agentId, true)
       expect(avatar?.shape.id).toBe('cat')
       expect(avatar?.shape.id).toBe(BUILTIN_PRIMARY_BOT_AVATAR.shapeId)
       expect(avatar?.color).toBe(BUILTIN_PRIMARY_BOT_AVATAR.color)
       expect(avatar?.color).toBe('#f4c026')
+      expect(avatar?.organic).toMatchObject({ shape: 'loom', color: '#EC4899' })
+      expect(botAccentColor(agentId, true)).toBe('#EC4899')
     }
     // The same agentId without a Pi runtime still resolves through its own hash,
     // so a saved or non-Pi assistant never silently becomes the primary.
