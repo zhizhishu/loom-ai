@@ -685,7 +685,7 @@ function useConversationGestures(sidebarHidden: boolean, onShowSidebar: () => vo
 export type ConversationViewProps = {
   dualBrainAutoRoute?: boolean
   onToggleProfileDrawer?(): void
-  onSlashCommand?: (command: 'new' | 'settings' | 'canvas' | 'automations' | 'work') => void
+  onSlashCommand?: (command: 'new' | 'settings' | 'canvas' | 'automations' | 'work' | 'model') => void
   /** Scoped and cleared by the foreground controller. Never enters the delivery/steer queue. */
   sidecarPreview?: { sidecarId: string; userText: string; streamingText: string; agentId: string | null } | null
   item: ConversationItem | null; snapshot: ThreadSnapshot | null; agents: AgentProfile[]; bundles: WorkBundle[]; loading: boolean; sending: boolean
@@ -1365,7 +1365,7 @@ export function ConversationView({ client, onCapabilitiesChanged, item, snapshot
           aria-haspopup={onToggleProfileDrawer ? undefined : 'menu'} aria-expanded={onToggleProfileDrawer ? undefined : chatMenu?.id === headerMenuId}
           data-live-state={headerLivingState === 'idle' ? undefined : headerLivingState}
           onClick={event => onToggleProfileDrawer ? onToggleProfileDrawer() : openHeaderMenu(headerMenuId, event.currentTarget)}>
-          {isGroup ? <GroupAvatar title={title} members={activeMembers} size={24}/>
+          {isGroup ? <GroupAvatar title={title} members={activeMembers} size={24} variant="composite"/>
             : <Avatar agent={activeAgent} name={title} size={24} livingState={headerLivingState} idleAnimated
                 showRunningDot={running.length > 0 && !pending} showPendingDot={headerLivingState === 'waiting' || headerLivingState === 'blocked'}/>}
           <strong>{title}</strong>{isGroup && <small>{uiAttribute('{0} 位助手', members.length)}</small>}
@@ -1414,7 +1414,7 @@ export function ConversationView({ client, onCapabilitiesChanged, item, snapshot
     }}>
       {activeSegment === 'chat' && <div className="ln-transcript-inner">
       {loading && !flowEntries.length && !preview && <div className="ln-chat-loading" role="status" aria-label="正在读取对话…"><span className="ln-sr-only">正在读取对话…</span><i/><i/><i/></div>}
-      {showStarterEmpty && <Empty className="ln-chat-empty"><EmptyHeader><EmptyMedia>{isGroup ? <GroupAvatar title={title} members={activeMembers} size={56}/> : <Avatar agent={activeAgent} name={title} size={56} livingState={draft.trim() ? 'listening' : 'idle'} idleAnimated pokeable/>}</EmptyMedia><h1 className="ln-empty__title" data-slot="empty-title">{title}</h1><EmptyDescription>{item?.threadId ? t('发条消息，开始对话') : t('今天想一起做点什么？')}</EmptyDescription></EmptyHeader><EmptyContent><div className="ln-empty-starters" aria-label={t('试试这些例子')}>{[
+      {showStarterEmpty && <Empty className="ln-chat-empty"><EmptyHeader><EmptyMedia>{isGroup ? <GroupAvatar title={title} members={activeMembers} size={56} variant="composite"/> : <Avatar agent={activeAgent} name={title} size={56} livingState={draft.trim() ? 'listening' : 'idle'} idleAnimated pokeable/>}</EmptyMedia><h1 className="ln-empty__title" data-slot="empty-title">{title}</h1><EmptyDescription>{item?.threadId ? t('发条消息，开始对话') : t('今天想一起做点什么？')}</EmptyDescription></EmptyHeader><EmptyContent><div className="ln-empty-starters" aria-label={t('试试这些例子')}>{[
         { icon:'board' as const, title:t('制定项目计划'), detail:t('列出每个阶段要做的事'), prompt:t('帮我把一个新项目拆解成清晰的阶段、交付物和可执行任务。') },
         { icon:'files' as const, title:t('整理任务清单'), detail:t('排一排哪些事要先做'), prompt:t('帮我整理接下来要做的事，按优先级生成一份任务清单。') },
         { icon:'file' as const, title:t('起草项目周报'), detail:t('汇总进展、风险和下周计划'), prompt:t('帮我起草一份项目周报，包含本周进展、风险和下周计划。') },

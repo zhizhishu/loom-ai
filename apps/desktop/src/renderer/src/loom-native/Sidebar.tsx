@@ -266,7 +266,7 @@ export function Sidebar({ compactLayout = false, agents, items, selectedId, onSe
             <button type="button" className="ln-conversation-main" onClick={() => onSelect(item)}
               aria-current={selectedId === item.id ? 'page' : undefined} title={title}
               aria-label={`${title}${primary ? `，${primaryBadge}` : ''}${item.unread ? `，${uiAttribute('有未读消息')}` : ''}${status ? `，${status}` : ''}${item.working ? `，${uiAttribute('正在工作')}` : ''}${waitingCount > 0 ? `，${uiAttribute('有 {0} 项等你处理', waitingCount)}` : ''}`}>
-              {members ? <GroupAvatar title={title} members={members} size={compact ? 28 : 34}/>
+              {members ? <GroupAvatar title={title} members={members} size={compact ? 28 : 34} variant="composite"/>
                 : <Avatar agent={agent} name={title} size={compact ? 28 : 34}
                     livingState={item.working ? 'working' : waitingCount > 0 ? 'blocked' : 'idle'}
                     idleAnimated={selectedId === item.id} showRunningDot={Boolean(item.working)}

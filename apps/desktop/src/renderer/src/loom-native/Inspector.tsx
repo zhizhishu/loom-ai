@@ -356,7 +356,7 @@ export function Inspector({ reader, detail, approvals=[], approvalBusy=false, on
       <div className="ln-inspector-scroll ln-profile-scroll">
         <div className="ln-profile-sheet-hero">
           {isGroupConversation && activeMembers.length > 1
-            ? <GroupAvatar title={conversationTitle || (english ? 'Group chat' : '群聊')} members={activeMembers} size={76}/>
+            ? <GroupAvatar title={conversationTitle || (english ? 'Group chat' : '群聊')} members={activeMembers} size={76} variant="composite"/>
             : <Avatar agent={agent} name={conversationTitle || agent?.displayName || 'LOOM'} size={76} idleAnimated pokeable/>}
           <h2>{title}</h2>
           {subtitle && <p>{subtitle}</p>}
@@ -373,7 +373,7 @@ export function Inspector({ reader, detail, approvals=[], approvalBusy=false, on
                 <h3>{english ? 'Model & reasoning' : '模型与思考'}</h3>
                 <div className="ln-profile-model-controls">
                   <ComposerModelPicker key={JSON.stringify([threadId ?? agent.agentId, agent.agentId])} client={client} agent={agent}
-                    permissions={computerAgents} catalog={runtimeCatalog ?? { status: 'loading', models: [] }} theme={theme}
+                    permissions={computerAgents} catalog={runtimeCatalog ?? { status: 'loading', models: [] }} theme={theme} menuSide="bottom"
                     onSaved={onRuntimeSaved} onRetry={onModelCatalogRetry}/>
                 </div>
               </section>}

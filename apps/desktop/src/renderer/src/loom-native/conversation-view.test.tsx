@@ -117,11 +117,11 @@ describe('composer address names the group, not the lead assistant', () => {
     expect(direct).not.toContain('aria-label="提及助手"')
   })
 
-  it('shows the group as stacked member portraits, not one assistant avatar', () => {
+  it('shows the group as a composite title disc and lead creature badge', () => {
     const group = view(snapshot('发版群', [member('a1', 'Nova'), member('a2', 'Iris')]))
-    expect(group).toContain('ln-group-avatar')
+    expect(group).toContain('ln-group-avatar is-composite')
+    expect(group).toContain('ln-group-composite-disc')
     expect(group).toContain('data-agent="a1"')
-    expect(group).toContain('data-agent="a2"')
   })
 })
 

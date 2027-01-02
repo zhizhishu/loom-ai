@@ -174,9 +174,10 @@ describe('conversation profile drawer', () => {
     expect(actions.onMode).toHaveBeenCalledWith('work')
   })
 
-  it('shows the group roster without exposing the lead’s model picker', async () => {
+  it('shows the group roster with a composite hero badge without exposing the lead’s model picker', async () => {
     const actions = await profile([solo, { ...solo, agentId: 'review', displayName: 'Iris' }])
-    expect(document.querySelectorAll('.ln-profile-sheet-hero .ln-group-avatar .ln-avatar')).toHaveLength(2)
+    expect(find('.ln-profile-sheet-hero .ln-group-avatar.is-composite .ln-group-composite-disc')).not.toBeNull()
+    expect(document.querySelectorAll('.ln-profile-sheet-hero .ln-group-avatar.is-composite .ln-avatar')).toHaveLength(1)
     expect(find('[data-testid="composer-model"]')).toBeNull()
     await click('[data-testid="profile-tab-members"]')
     await click('.ln-profile-members button:nth-child(2)')
