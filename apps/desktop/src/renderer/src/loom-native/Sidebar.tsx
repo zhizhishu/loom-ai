@@ -240,7 +240,11 @@ export function Sidebar({ compactLayout = false, agents, items, selectedId, onSe
           <button type="button" className="ln-conversation-main" onClick={() => onSelect(item)}
             aria-current={selectedId === item.id ? 'page' : undefined} title={rowTitle(item, agent)}
             aria-label={`${rowTitle(item, agent)}${primary ? `，${primaryBadge}` : ''}${item.unread ? `，${uiAttribute('有未读消息')}` : ''}${status ? `，${status}` : ''}${item.working ? `，${uiAttribute('正在工作')}` : ''}${typeof item.waitingCount === 'number' && item.waitingCount > 0 ? `，${uiAttribute('有 {0} 项等你处理', item.waitingCount)}` : ''}`}>
-            {members ? <GroupAvatar title={rowTitle(item, agent)} members={members} size={compact ? 28 : 34}/> : <Avatar agent={agent} name={rowTitle(item, agent)} size={compact ? 28 : 34}/>}
+            {members ? <GroupAvatar title={rowTitle(item, agent)} members={members} size={compact ? 28 : 34}/>
+              : <Avatar agent={agent} name={rowTitle(item, agent)} size={compact ? 28 : 34}
+                  livingState={item.working ? 'working' : typeof item.waitingCount === 'number' && item.waitingCount > 0 ? 'blocked' : 'idle'}
+                  idleAnimated={selectedId === item.id} showRunningDot={Boolean(item.working)}
+                  showPendingDot={Boolean(!item.working && typeof item.waitingCount === 'number' && item.waitingCount > 0)}/>}
             <span className="ln-row-copy">
               <span className="ln-row-head"><strong>{rowTitle(item, agent)}</strong>
                 {primary && showPrimaryBadge && <em>{primaryBadge}</em>}{time && <time>{time}</time>}

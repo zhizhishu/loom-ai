@@ -29,14 +29,15 @@
   box-shadow:0 2px 8px #0000000a; -webkit-backdrop-filter:blur(20px); backdrop-filter:blur(20px);
 }
 .ln-conversation .ln-chat-header .ln-identity-pill > .ln-avatar { flex:none; }
-.ln-chat-header .ln-identity-pill[data-live-state] {
-  --live-tint:#6366e8; border-color:color-mix(in srgb,var(--live-tint) 20%,var(--ln-soft-line));
+.ln-conversation .ln-chat-header .ln-identity-pill[data-live-state]:not([data-live-state="drowsy"]) {
+  border-color:color-mix(in srgb,var(--live-tint, #6366e8) 20%,var(--ln-soft-line));
   animation:ln-header-glow 2.6s ease-in-out infinite;
 }
-.ln-chat-header .ln-identity-pill[data-live-state="waiting"] { --live-tint:#eba023; }
+.ln-conversation .ln-chat-header .ln-identity-pill[data-live-state="waiting"],
+.ln-conversation .ln-chat-header .ln-identity-pill[data-live-state="blocked"] { --live-tint:#eba023; }
 @keyframes ln-header-glow {
-  0%,100% { box-shadow:0 3px 14px color-mix(in srgb,var(--live-tint) 7%,transparent); }
-  50% { box-shadow:0 3px 18px color-mix(in srgb,var(--live-tint) 17%,transparent); }
+  0%,100% { box-shadow:0 3px 14px color-mix(in srgb,var(--live-tint, #6366e8) 7%,transparent); }
+  50% { box-shadow:0 3px 18px color-mix(in srgb,var(--live-tint, #6366e8) 17%,transparent); }
 }
 .ln-chat-header .ln-identity-pill strong { min-width:0; font-size:14px; font-weight:600; line-height:20px; }
 .ln-chat-header .ln-identity-pill > :is(small,svg) { flex:none; color:var(--ln-muted); font-size:12px; }
@@ -44,15 +45,15 @@
 .ln-conversation .ln-thread-tabs-row:not(:focus-within) { width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
 /* A sibling of the scrollport: never scroll or rubber-band the paper fade away on iOS. */
 .ln-transcript-fade-overlay {
-  position:absolute; inset:0 0 auto; height:52px; pointer-events:none; z-index:6;
-  background:linear-gradient(to bottom,var(--ln-bg) 24%,color-mix(in srgb,var(--ln-bg) 78%,transparent) 64%,transparent 100%);
+  position:absolute; inset:0 0 auto; height:68px; pointer-events:none; z-index:6;
+  background:linear-gradient(to bottom, var(--ln-bg) 0%, var(--ln-bg) 46%, color-mix(in srgb, var(--ln-bg) 88%, transparent) 74%, transparent 100%);
 }
-.ln-conversation > .ln-transcript { isolation:isolate; width:100%; max-width:none; margin:0; padding:0; display:block; scroll-padding-top:64px; }
+.ln-conversation > .ln-transcript { isolation:isolate; width:100%; max-width:none; margin:0; padding:0; display:block; scroll-padding-top:68px; }
 .ln-conversation > .ln-results { padding-top:64px; }
 .ln-conversation > :is(.ln-transcript,.ln-results)[hidden] { display:none; }
 .ln-transcript > .ln-transcript-inner {
   box-sizing:border-box; display:flex; flex-direction:column; gap:var(--ln-message-gap,20px);
-  min-height:100%; width:min(800px,calc(100% - 2 * var(--chat-gutter))); margin-inline:auto; padding:64px 0 24px;
+  min-height:100%; width:min(800px,calc(100% - 2 * var(--chat-gutter))); margin-inline:auto; padding:68px 0 24px;
 }
 .ln-transcript-inner > * { flex-shrink:0; }
 .ln-sidecar-text { white-space:pre-wrap; overflow-wrap:anywhere; font-size:15px; line-height:1.55; }
@@ -62,8 +63,11 @@
 .ln-sidecar-pulse i { width:5px; height:5px; border-radius:50%; background:currentColor; animation:ln-living-dot-pulse 1.2s ease-in-out infinite; }
 .ln-sidecar-pulse i:nth-child(2) { animation-delay:.18s; }
 .ln-sidecar-pulse i:nth-child(3) { animation-delay:.36s; }
-.ln-transcript-inner .ln-message.is-user { max-width:100%; }
-.ln-transcript-inner .ln-message.is-user .ln-message-body { flex:0 1 auto; width:fit-content; min-width:0; max-width:min(82%,calc(100% - 68px)); position:relative; }
+.ln-conversation .ln-collapsible-frame.is-folded { max-height:380px; }
+.ln-message[data-message-id] .ln-message-content { -webkit-touch-callout:none; }
+.ln-message[data-message-id] .ln-message-content a { -webkit-touch-callout:default; }
+.ln-transcript-inner .ln-message.is-user { --message-action-width:78px; max-width:100%; }
+.ln-transcript-inner .ln-message.is-user .ln-message-body { flex:0 1 auto; width:fit-content; min-width:0; max-width:min(82%,calc(100% - var(--message-action-width))); position:relative; }
 .ln-transcript-inner .ln-message.is-user .ln-message-content {
   max-width:100%; padding:9px 15px; border-radius:18px; background:var(--ln-primary, #141414); color:var(--ln-primary-text, #ffffff); box-shadow:none; overflow-wrap:anywhere;
 }
@@ -72,12 +76,25 @@
 .ln-transcript-inner .ln-message.is-user:is(.is-group-start,.is-group-middle) .ln-message-content { border-bottom-right-radius:6px; }
 .ln-transcript-inner .ln-message.is-user:is(.is-group-end,.is-group-middle) .ln-message-content { border-top-right-radius:6px; }
 .ln-transcript-inner .ln-message.is-user .ln-message-body > .ln-message-actions {
-  position:absolute; inset:auto 100% 50% auto; transform:translateY(50%); width:max-content; height:auto;
-  display:flex; gap:4px; padding:0 6px 0 0; opacity:0; pointer-events:none; font-size:11px;
+  position:absolute; inset:auto 100% 50% auto; transform:translateY(50%); width:var(--message-action-width); height:auto;
+  display:flex; flex-wrap:wrap; gap:0; padding:0 6px 0 0; opacity:0; pointer-events:none; font-size:11px;
 }
+.ln-transcript-inner .ln-message-actions button { justify-content:center; width:24px; height:22px; border-radius:6px; }
+.ln-transcript-inner .ln-message-actions button:hover { background:var(--ln-hover); color:var(--ln-text); }
+.ln-transcript-inner .ln-message.is-user .ln-message-actions time { order:1; width:100%; text-align:end; }
 .ln-transcript-inner .ln-message.is-user:is(:hover,:focus-within) .ln-message-body > .ln-message-actions { opacity:1; pointer-events:auto; }
 .ln-transcript-inner .ln-message.is-user .ln-message-actions [role=status] { position:absolute; top:100%; right:0; width:max-content; max-width:90px; background:var(--ln-bg); z-index:2; }
 .ln-conversation .ln-composer-area { width:min(800px,calc(100% - 2 * var(--chat-gutter))); padding-inline:0; padding-bottom:max(12px,env(safe-area-inset-bottom)); background:transparent; }
+/* Keep the native button as the focus target. Paint the circular glass independently of its fixed corner radius. */
+.ln-conversation .ln-jump-latest {
+  --ln-bg:transparent; --ln-line:transparent; --ln-shadow:none;
+  top:-46px; left:calc(50% - 17px); width:34px; height:34px; padding:0; color:var(--ln-text); isolation:isolate;
+}
+.ln-conversation .ln-jump-latest::before {
+  content:""; position:absolute; inset:-1px; z-index:-1; pointer-events:none;
+  border-radius:50%; background:var(--chat-glass); backdrop-filter:blur(14px); -webkit-backdrop-filter:blur(14px);
+  border:1px solid var(--ln-soft-line); box-shadow:0 4px 14px rgb(0 0 0 / 12%);
+}
 .ln-conversation form.ln-composer {
   --ln-user-bubble:var(--ln-primary, #141414); --ln-user-bubble-text:var(--ln-primary-text, #ffffff);
   max-width:800px; padding:7px 9px; border-radius:24px; background:var(--chat-glass);
@@ -85,6 +102,35 @@
 }
 .ln-conversation form.ln-composer:focus-within { border-color:color-mix(in srgb,var(--ln-text) 19%,transparent); box-shadow:0 2px 5px #0000000a,0 8px 28px #00000010; }
 .ln-conversation .ln-composer-footer > textarea { outline:none; resize:none; }
+.ln-composer .ln-slash-commands {
+  position:absolute; z-index:6; inset:auto auto calc(100% + 8px) 0; width:min(100%,360px); max-height:min(360px,40dvh);
+  display:grid; gap:2px; padding:5px; overflow-y:auto; overscroll-behavior:contain; border-radius:16px;
+  background:var(--chat-glass); border:1px solid var(--ln-soft-line); box-shadow:0 8px 28px rgb(0 0 0 / 12%);
+  backdrop-filter:blur(14px); -webkit-backdrop-filter:blur(14px);
+}
+.ln-slash-commands button {
+  display:grid; grid-template-columns:18px 7rem minmax(0,1fr); gap:8px; align-items:center; min-width:0; min-height:40px;
+  padding:6px 10px; text-align:start; border-radius:11px; color:var(--ln-muted); font-size:13px;
+}
+.ln-slash-commands button[aria-selected="true"] { background:var(--ln-selected); color:var(--ln-text); }
+.ln-slash-commands strong { color:var(--ln-text); font-weight:600; }
+.ln-slash-commands span { overflow-wrap:anywhere; }
+.ln-conversation .ln-composer-voice {
+  flex:none; display:grid; place-items:center; width:30px; height:30px; padding:0; border-radius:50%; color:var(--ln-muted);
+  background:var(--ln-bubble); touch-action:manipulation;
+}
+.ln-conversation .ln-composer-voice:hover { color:var(--ln-text); background:var(--ln-hover); }
+.ln-conversation .ln-composer-voice[aria-pressed="true"] {
+  color:var(--ln-danger); background:color-mix(in srgb,var(--ln-danger) 12%,var(--ln-bg)); animation:ln-voice-listening 1.7s ease-out infinite;
+}
+@keyframes ln-voice-listening {
+  from { box-shadow:0 0 0 0 color-mix(in srgb,var(--ln-danger) 28%,transparent); }
+  to { box-shadow:0 0 0 6px transparent; }
+}
+@media (prefers-reduced-motion:reduce) {
+  .ln-conversation .ln-composer-voice[aria-pressed="true"], .ln-conversation .ln-chat-header .ln-identity-pill[data-live-state]:not([data-live-state="drowsy"]) { animation:none; }
+}
+:root[data-motion-preference="reduce"] .ln-conversation :is(.ln-composer-voice[aria-pressed="true"],.ln-identity-pill[data-live-state]) { animation:none; }
 .ln-conversation .ln-composer-footer :is(.ln-icon-button,.ln-send-button) { flex:none; width:32px; height:32px; min-width:32px; min-height:32px; padding:0; border-radius:50%; }
 /* The shared disabled rule draws from these two tokens. Keep the fill and dim only the arrow. */
 .ln-conversation .ln-composer-footer .ln-send-button:disabled { --ln-bubble:var(--ln-primary, #141414); --ln-muted:var(--ln-primary-text, #ffffff); }
@@ -101,14 +147,19 @@
   .ln-conversation .ln-composer-footer [data-testid="foreground-open"]::after { content:""; position:absolute; inset:-7px -4px; min-height:44px; }
 }
 @container composer (max-width: 519px) {
-  .ln-conversation .ln-composer-footer { flex-wrap:wrap; gap:3px; }
+  .ln-conversation .ln-composer-footer { flex-wrap:wrap; gap:3px; --voice-space:0px; --ask-space:0px; }
+  .ln-conversation .ln-composer-footer:has(.ln-composer-voice) { --voice-space:33px; }
+  .ln-conversation .ln-composer-footer:has([data-testid="foreground-open"]) { --ask-space:52px; }
   .ln-conversation .ln-composer-footer > textarea { order:-1; flex:1 0 100%; width:100%; min-height:36px; padding:6px; }
-  .ln-conversation .ln-composer-footer .ln-composer-picker { flex:0 1 auto; padding:3px 4px; max-width:30cqi; font-size:11px; }
-  .ln-conversation .ln-composer-footer .ln-composer-picker.is-model { max-width:45cqi; }
-  /* Do not wrap Send onto a third line when both model names are long. */
-  .ln-conversation .ln-composer-footer [data-testid="foreground-open"] ~ .ln-composer-picker { flex:1 1 0; min-width:28px; }
-  .ln-conversation .ln-composer-footer [data-testid="foreground-open"] ~ .ln-composer-picker.is-model { flex-grow:1.5; }
-  .ln-conversation .ln-composer-footer .ln-send-button { margin-inline-start:auto; }
+  .ln-conversation .ln-composer-footer [data-testid="foreground-open"] { margin-inline:2px; padding-inline:7px; white-space:nowrap; }
+  /* Reserve fixed controls before line wrapping; short labels keep their natural width. */
+  .ln-conversation .ln-composer-footer .ln-composer-picker {
+    --picker-space:calc(100cqi - 74px - var(--voice-space) - var(--ask-space));
+    flex:0 1 auto; min-width:0; padding:3px 4px; max-width:calc(var(--picker-space) * .4); font-size:11px;
+  }
+  .ln-conversation .ln-composer-footer .ln-composer-picker.is-model { max-width:calc(var(--picker-space) * .6); }
+  .ln-conversation .ln-composer-footer :is(.ln-composer-voice,.ln-send-button) { margin-inline-start:auto; }
+  .ln-conversation .ln-composer-footer .ln-composer-voice + .ln-send-button { margin-inline-start:2px; }
   .ln-conversation .ln-composer-picker svg { display:none; }
 }
 @media (max-width:800px) {
@@ -122,6 +173,8 @@
   .ln-conversation :is(.ln-composer-footer button,.ln-chat-header button) { position:relative; }
   .ln-conversation :is(.ln-composer-footer button,.ln-chat-header button)::after { content:""; position:absolute; inset:-8px; }
   .ln-conversation .ln-composer-footer [data-testid="foreground-open"]::after { content:""; position:absolute; inset:-7px -4px; min-height:44px; }
+  .ln-conversation .ln-composer-footer :is(.ln-composer-voice,.ln-send-button,.ln-composer-picker)::after { inset:-7px -1px; }
   .ln-conversation .ln-chat-center :is(.ln-identity-pill,.ln-task-capsule-trigger)::after { inset:-5px -3px; }
+  .ln-slash-commands button { grid-template-columns:16px 6rem minmax(0,1fr); gap:6px; min-height:44px; padding-inline:8px; }
 }
 }

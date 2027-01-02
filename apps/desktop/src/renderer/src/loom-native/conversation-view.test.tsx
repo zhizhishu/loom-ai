@@ -1,6 +1,10 @@
-import { Children, createElement, isValidElement, type ReactElement, type ReactNode } from 'react'
+// @vitest-environment happy-dom
+import { act, Children, createElement, isValidElement, type ReactElement, type ReactNode } from 'react'
+import { createRoot } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { ThreadClientProvider, type ThreadClient } from '../camp-client'
+import type { SpeechRecognitionEventLike } from './voice-draft'
 import type { AgentProfile, ConversationItem, ThreadSnapshot } from './types'
 import type { ActionApprovalView, DomainEventView, LoomArtifact, LoomCandidate, MissionRecord } from '@contracts'
 import { ApprovalRequestCard, ConversationView } from './ConversationView'
@@ -8,11 +12,14 @@ import { ArtifactQuoteChip } from './ArtifactQuote'
 import type { WorkBundle } from './types'
 import type { OutgoingSend } from './outgoing-sends'
 
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
 vi.mock('../MemberAvatar', async () => {
   const { createElement: h } = await import('react')
   return {
-    MemberAvatar: vi.fn((props: { agentId: string }) =>
-      h('span', { className: 'member-avatar', 'data-agent': props.agentId }))
+    MemberAvatar: vi.fn((props: { agentId: string; livingState?: string; idleAnimated?: boolean; pokeable?: boolean }) =>
+      h('span', { className: 'member-avatar', 'data-agent': props.agentId, 'data-face': props.livingState,
+        'data-animated': props.idleAnimated || undefined, 'data-pokeable': props.pokeable || undefined }))
   }
 })
 
@@ -54,14 +61,28 @@ const item = (over: Partial<ConversationItem> = {}): ConversationItem => ({
   missionId: null, unread: false, updatedAt: null, ...over
 })
 
-const view = (thread: ThreadSnapshot, row: ConversationItem = item(), quote: import('./artifact-quote').ArtifactQuote | null = null, over: Partial<Parameters<typeof ConversationView>[0]> = {}): string =>
-  renderToStaticMarkup(createElement(ConversationView, {
+// Browser mounts must supply a client, even for a cold tool window rendered to static markup.
+const testClient = { request: async (method: string, args: { threadId: string; agentRunId: string }) => {
+  if (method === 'preferences.tasks.get') return { enabled: false, headsUpAfterSequence: 0, observedThroughChangeSequence: 0 }
+  if (method === 'agentRunExecution.page') return {
+    schemaVersion: 3, threadId: args.threadId, agentRunId: args.agentRunId, blocks: [], activeBlocks: [],
+    requestedBeforeSequence: null, requestedAfterSequence: null, nextBeforeSequence: null, nextAfterSequence: null,
+    throughSequence: 0, throughChangeSequence: 0, hasMore: false
+  }
+  throw new Error(`Unexpected request: ${method}`)
+} } as unknown as ThreadClient
+
+type ViewProps = Parameters<typeof ConversationView>[0]
+const viewElement = (thread: ThreadSnapshot, row: ConversationItem = item(), quote: import('./artifact-quote').ArtifactQuote | null = null, over: Partial<ViewProps> = {}) =>
+  <ThreadClientProvider client={testClient}>{createElement(ConversationView, {
     item: row, snapshot: thread, agents: [nova, iris], bundles: [], loading: false, sending: false,
     draft: '', files: [], error: null, quote, onRemoveQuote: quote ? () => {} : undefined, onDraft: () => {}, onFiles: () => {}, onSend: () => {}, onProfile: () => {},
     onArtifact: () => {}, onShowSidebar: () => {}, sidebarHidden: false, onShowWork: () => {}, inspectorHidden: false,
     onAttachment: () => {}, onResolveApproval: () => {}, approvalBusy: false, onMembers: () => {}, onWorkspaceManager: () => {},
     ...over
-  }))
+  })}</ThreadClientProvider>
+
+const view = (...args: Parameters<typeof viewElement>): string => renderToStaticMarkup(viewElement(...args))
 
 // 占位文案照抄 Mikka：群里写群名（`group-chat-view.tsx:271` 传 group.title，
 // `messages/zh-CN.json:5715`「给 {name} 发消息」），只有单聊才写助手名。
@@ -1085,5 +1106,273 @@ describe('optimistic sending and queued steer supplements', () => {
     const blocked = view(base, item({ title: '与 Nova 的对话' }), null, { error: '连接中断', draft: '后续草稿', errorRecovery: { text: '失败原文', files: [] }, onRetryFailed: () => {} })
     expect(blocked).not.toContain('找回原文')
     expect(blocked).toContain('重试失败消息')
+  })
+})
+
+describe('living conversation and message groups', () => {
+  it('opts the welcome avatar into pokes and listening, but never renders voice on the server', () => {
+    const base = optionalThread({})
+    const idle = view(base)
+    expect(idle).not.toContain('composer-voice-button')
+    expect(idle).not.toContain('data-face="drowsy"')
+    expect(idle).toContain('data-face="idle" data-animated="true" data-pokeable="true"')
+    const listening = view(base, item(), null, { draft: '问题' })
+    expect(listening).toContain('data-live-state="listening"')
+    expect(listening).toContain('data-face="listening" data-animated="true" data-pokeable="true"')
+  })
+
+  it('keeps sidecar replies separate and aligns the only portrait, title and animation at the head of a group', () => {
+    const html = view(optionalThread({ messages: [
+      reply({ id: 'quick', sequence: 1, sourceAgentRunId: null }), reply({ id: 'head', sequence: 2 }),
+      reply({ id: 'middle', sequence: 3 }), reply({ id: 'end', sequence: 4 })
+    ] }))
+    const [quick, head, middle, end] = html.match(/<article\b[^>]*data-message-id="[^"]+"[\s\S]*?<\/article>/g) ?? []
+    expect(quick).not.toContain('is-group-')
+    expect(quick).toContain('class="ln-message-avatar"')
+    expect(quick).not.toContain('data-animated')
+    expect(head).toContain('is-group-start')
+    expect(head).toContain('class="ln-message-avatar"')
+    expect(head).toContain('data-animated="true"')
+    expect(head).toContain('ln-message-author')
+    expect(middle).toContain('is-group-middle')
+    expect(end).toContain('is-group-end')
+    for (const part of [middle, end]) {
+      expect(part).toContain('ln-message-avatar is-placeholder')
+      expect(part).not.toContain('ln-message-author')
+    }
+  })
+
+  it.each(['你好', '新任务：帮我检查文档'])('only suppresses old routing advice with an explicit shell opt-in: %s', draft => {
+    const base = optionalThread({ agentRuns: [thinkingRun()] })
+    const props = { client: testClient, draft }
+    expect(view(base, item(), null, props)).toContain('data-slot="midturn-suggestion"')
+    const auto = view(base, item(), null, { ...props, dualBrainAutoRoute: true })
+    expect(auto).not.toContain('data-slot="midturn-suggestion"')
+    expect(auto).toContain('data-testid="foreground-open"')
+    expect(auto).toContain('title="无痕临时快问"')
+  })
+})
+
+describe('mounted conversation controls', () => {
+  let cleanup: (() => void) | undefined
+  afterEach(() => {
+    cleanup?.()
+    cleanup = undefined
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
+
+  async function mount(initial: Partial<ViewProps> = {}) {
+    const host = document.createElement('div')
+    document.body.append(host)
+    const root = createRoot(host)
+    cleanup = () => { act(() => root.unmount()); host.remove() }
+    const base = optionalThread({})
+    const onDraft = vi.fn(), onSend = vi.fn()
+    let props: Partial<ViewProps> = { onDraft, onSend, ...initial }
+    const update = async (next: Partial<ViewProps>) => {
+      props = { ...props, ...next }
+      await act(async () => { root.render(viewElement(base, item(), null, props)) })
+    }
+    await update({})
+    const input = host.querySelector<HTMLTextAreaElement>('.ln-composer-footer > textarea')!
+    const key = (key: string, init: KeyboardEventInit = {}) => {
+      const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init })
+      act(() => { input.dispatchEvent(event) })
+      return event.defaultPrevented
+    }
+    return { host, input, key, update, onDraft, onSend }
+  }
+
+  it('sleeps only after 90 quiet seconds, wakes on movement or focus and never sleeps over a draft', async () => {
+    vi.useFakeTimers()
+    const { host, input, update } = await mount()
+    const face = () => host.querySelector<HTMLElement>('.ln-identity-pill [data-face]')?.dataset.face
+    expect(face()).toBe('idle')
+    act(() => { vi.advanceTimersByTime(89_999) })
+    expect(face()).toBe('idle')
+    act(() => { vi.advanceTimersByTime(1) })
+    expect(face()).toBe('drowsy')
+    act(() => { window.dispatchEvent(new Event('pointermove')) })
+    expect(face()).toBe('idle')
+    act(() => { vi.advanceTimersByTime(90_000) })
+    expect(face()).toBe('drowsy')
+    act(() => input.focus())
+    expect(face()).toBe('idle')
+    await update({ draft: '正在输入' })
+    act(() => { vi.advanceTimersByTime(90_000) })
+    expect(face()).toBe('listening')
+  })
+
+  it.each([['succeeded', 'finished', 2200], ['failed', 'failed', 5000]] as const)('expires the %s face relative to endedAt, not mount', async (status, state, duration) => {
+    vi.useFakeTimers()
+    const endedAt = new Date(Date.now() - 500).toISOString()
+    const { host } = await mount({ snapshot: optionalThread({ agentRuns: [thinkingRun({ status, endedAt })] }) })
+    const face = () => host.querySelector<HTMLElement>('.ln-identity-pill [data-face]')?.dataset.face
+    expect(face()).toBe(state)
+    act(() => { vi.advanceTimersByTime(duration - 501) })
+    expect(face()).toBe(state)
+    act(() => { vi.advanceTimersByTime(1) })
+    expect(face()).toBe('idle')
+  })
+
+  it('keeps the progress prefix while rotating a secondary hint, then uses the actual tool count', async () => {
+    vi.useFakeTimers()
+    const { host, update } = await mount({ snapshot: optionalThread({ agentRuns: [thinkingRun()] }) })
+    const label = () => host.querySelector('.ln-running-status .ln-activity-shimmer')?.textContent
+    expect(label()).toBe('Nova正在处理')
+    await act(async () => { await vi.advanceTimersByTimeAsync(3200) })
+    expect(label()).toBe('Nova正在处理 · 正在理清思路…')
+    act(() => { vi.advanceTimersByTime(3200) })
+    expect(label()).toContain('正在拆解步骤…')
+    await update({ snapshot: optionalThread({ agentRuns: [thinkingRun({ executionToolCount: 3 })] }) })
+    expect(label()).toBe('Nova正在处理 · 正在推进第 3 步…')
+  })
+
+  it('wraps slash selection, ignores IME, clears only selected words, and never submits the form', async () => {
+    const onSlashCommand = vi.fn()
+    const { host, input, key, onSend, onDraft, update } = await mount({ draft: '/', onSlashCommand })
+    const active = () => host.querySelector('[data-slot="slash-commands"] [aria-selected="true"] strong')?.textContent
+    expect(active()).toBe('/new')
+    expect(key('ArrowUp')).toBe(true)
+    expect(active()).toBe('/clear')
+    key('ArrowDown')
+    key('ArrowDown')
+    expect(active()).toBe('/work')
+    expect(document.getElementById(input.getAttribute('aria-activedescendant')!)?.textContent).toContain('/work')
+    expect(key('Enter', { isComposing: true })).toBe(false)
+    expect(onDraft).not.toHaveBeenCalled()
+    expect(key('Enter')).toBe(true)
+    expect(onSlashCommand).toHaveBeenCalledWith('work')
+    expect(onDraft).toHaveBeenLastCalledWith('')
+    await update({ draft: '/ca' })
+    expect(key('Tab')).toBe(true)
+    expect(onSlashCommand).toHaveBeenLastCalledWith('canvas')
+    await update({ draft: '/n' })
+    expect(key('Escape')).toBe(true)
+    expect(active()).toBeUndefined()
+    expect(onDraft).toHaveBeenCalledTimes(2)
+    expect(onSend).not.toHaveBeenCalled()
+  })
+
+  it('executes local work, stop, clear and find commands without a shell router', async () => {
+    const onShowWork = vi.fn(), onStopRun = vi.fn()
+    const run = thinkingRun({ status: 'queued' })
+    const { host, update, key, onSend, onDraft } = await mount({
+      snapshot: optionalThread({ agentRuns: [run] }), draft: '/wo', onShowWork, onStopRun
+    })
+    act(() => host.querySelector<HTMLButtonElement>('[data-slot="slash-commands"] button')!.click())
+    expect(onShowWork).toHaveBeenCalledOnce()
+    await update({ draft: '/st' })
+    key('Enter')
+    expect(onStopRun).toHaveBeenCalledWith(run)
+    await update({ draft: '/clear' })
+    key('Tab')
+    await update({ draft: '/find' })
+    key('Enter')
+    expect(host.querySelector('.ln-thread-find-trigger')?.getAttribute('aria-expanded')).toBe('true')
+    expect(onDraft.mock.calls).toEqual([[''], [''], [''], ['']])
+    expect(onSend).not.toHaveBeenCalled()
+  })
+
+  it('quotes 160 Unicode characters with multiline Markdown, preserves the draft, and only re-edits user messages', async () => {
+    const text = `首行\n${'😀'.repeat(160)}尾`
+    const { host, input, onDraft, onSend } = await mount({ draft: '保留', snapshot: optionalThread({ messages: [
+      reply({ body: text }), reply({ id: 'mine', authorType: 'user', authorId: 'local_user', body: '再问一遍', sequence: 3 })
+    ] }) })
+    expect(host.querySelectorAll('[aria-label="复制消息"]')).toHaveLength(2)
+    expect(host.querySelectorAll('[aria-label="重新编辑"]')).toHaveLength(1)
+    act(() => host.querySelector<HTMLButtonElement>('.is-assistant [aria-label="引用回复"]')!.click())
+    expect(onDraft).toHaveBeenLastCalledWith(`> 首行\n> ${'😀'.repeat(157)}\n\n保留`)
+    expect(document.activeElement).toBe(input)
+    act(() => host.querySelector<HTMLButtonElement>('.is-user [aria-label="重新编辑"]')!.click())
+    expect(onDraft).toHaveBeenLastCalledWith('再问一遍')
+    expect(onSend).not.toHaveBeenCalled()
+  })
+
+  const touch = (target: Element, type: string, clientX: number, clientY: number) => {
+    const point = { clientX, clientY }
+    const event = Object.assign(new Event(type, { bubbles: true }), { touches: type === 'touchend' ? [] : [point], changedTouches: [point] })
+    act(() => { target.dispatchEvent(event) })
+  }
+
+  it('requires a stationary 450ms press, cancels on scroll, and recognizes only a narrow rightward edge swipe', async () => {
+    vi.useFakeTimers()
+    const onShowSidebar = vi.fn()
+    const { host } = await mount({ sidebarHidden: true, onShowSidebar, snapshot: optionalThread({ messages: [reply()] }) })
+    const content = host.querySelector('.ln-message-content')!
+    for (const [x, dx, dy] of [[25, 90, 0], [12, 67, 0], [12, 80, 42], [24, 68, -41]]) {
+      touch(content, 'touchstart', x, 100)
+      touch(content, 'touchend', x + dx, 100 + dy)
+    }
+    expect(onShowSidebar).toHaveBeenCalledOnce()
+    touch(content, 'touchstart', 60, 100)
+    touch(content, 'touchmove', 60, 120)
+    act(() => { vi.advanceTimersByTime(450) })
+    expect(document.querySelector('.ln-context-action-menu')).toBeNull()
+    touch(content, 'touchstart', 60, 100)
+    act(() => { host.querySelector('.ln-transcript')!.dispatchEvent(new Event('scroll')); vi.advanceTimersByTime(450) })
+    expect(document.querySelector('.ln-context-action-menu')).toBeNull()
+    touch(content, 'touchstart', 60, 100)
+    act(() => { vi.advanceTimersByTime(449) })
+    expect(document.querySelector('.ln-context-action-menu')).toBeNull()
+    await act(async () => { vi.advanceTimersByTime(1) })
+    expect(Array.from(document.querySelectorAll('[role="menuitem"]'), button => button.textContent)).toEqual(['复制消息', '引用回复'])
+  })
+
+  it('right-click re-edit is a draft action, not a retry submission', async () => {
+    const mine = reply({ authorType: 'user', authorId: 'local_user', body: '我的提问', sourceAgentRunId: null })
+    const { host, input, onDraft, onSend } = await mount({ snapshot: optionalThread({ messages: [mine] }) })
+    const event = new MouseEvent('contextmenu', { clientX: 15, clientY: 50, bubbles: true, cancelable: true })
+    await act(async () => { host.querySelector('.ln-message-content')!.dispatchEvent(event) })
+    expect(event.defaultPrevented).toBe(true)
+    const buttons = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
+    expect(buttons.map(button => button.textContent)).toEqual(['复制消息', '引用回复', '填入输入框重发'])
+    await act(async () => { buttons[2].click() })
+    expect(onDraft).toHaveBeenCalledWith('我的提问')
+    expect(document.activeElement).toBe(input)
+    expect(onSend).not.toHaveBeenCalled()
+  })
+
+  it('does not offer unconfirmed or cloud-only recognition', async () => {
+    vi.stubGlobal('SpeechRecognition', class { static available = async () => 'downloadable' })
+    const { host } = await mount()
+    expect(host.querySelector('[data-testid="composer-voice-button"]')).toBeNull()
+  })
+
+  it('dictates finalized segments only into the latest draft and releases the mic on stop and thread switch', async () => {
+    class Recognition {
+      static available = vi.fn(async () => 'available')
+      processLocally = false
+      onresult: ((event: SpeechRecognitionEventLike) => void) | null = null
+      start = vi.fn()
+      stop = vi.fn()
+      abort = vi.fn()
+      constructor() { instances.push(this) }
+    }
+    const instances: Recognition[] = []
+    vi.stubGlobal('SpeechRecognition', Recognition)
+    const { host, update, onDraft, onSend } = await mount({ draft: '原草稿' })
+    const mic = host.querySelector<HTMLButtonElement>('[data-testid="composer-voice-button"]')!
+    expect(Recognition.available).toHaveBeenCalledWith({ langs: ['zh-CN'], processLocally: true })
+    expect(mic.previousElementSibling?.tagName).toBe('TEXTAREA')
+    expect(mic.nextElementSibling?.classList.contains('ln-send-button')).toBe(true)
+    act(() => mic.click())
+    expect(instances[0].processLocally).toBe(true)
+    expect(mic.getAttribute('aria-pressed')).toBe('true')
+    await update({ draft: '改过的' })
+    const results = ['第一段', '第二段', '临时'].map((transcript, index) => ({ 0: { transcript }, isFinal: index !== 2 }))
+    act(() => { instances[0].onresult?.({ results }); instances[0].onresult?.({ results }) })
+    expect(onDraft.mock.calls).toEqual([['改过的第一段'], ['改过的第一段第二段']])
+    act(() => mic.click())
+    expect(instances[0].abort).toHaveBeenCalledOnce()
+    expect(mic.getAttribute('aria-pressed')).toBe('false')
+    act(() => mic.click())
+    const late = instances[1].onresult!
+    await update({ item: item({ id: 'another', threadId: 'another' }), draft: '' })
+    expect(instances[1].abort).toHaveBeenCalledOnce()
+    act(() => late({ results }))
+    expect(onDraft).toHaveBeenCalledTimes(2)
+    expect(onSend).not.toHaveBeenCalled()
   })
 })
