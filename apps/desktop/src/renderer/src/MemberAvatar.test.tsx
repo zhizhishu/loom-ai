@@ -3,7 +3,8 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import { botMemberAvatarRef } from '@contracts'
 import { MemberAvatar } from './MemberAvatar'
-import { BUILTIN_PRIMARY_BOT_AVATAR, defaultBotAvatar, defaultBotAvatarColor } from './default-bot-avatar'
+import type { OpenBotAvatarProps } from './OpenBotAvatar'
+import { defaultBotAvatar, defaultBotAvatarColor } from './default-bot-avatar'
 import { OPEN_BOT_AVATAR_COLORS } from './open-bot-avatar-catalog'
 
 const ASSET_ID = '00000000-0000-4000-8000-000000000001'
@@ -13,11 +14,12 @@ const ASSET_ID = '00000000-0000-4000-8000-000000000001'
 vi.mock('./OpenBotAvatar', async () => {
   const { createElement: h } = await import('react')
   return {
-    OpenBotAvatar: (props: { definition: { id: string }; color: string }) =>
+    OpenBotAvatar: (props: OpenBotAvatarProps) =>
       h('span', {
         className: 'open-bot-avatar member-avatar-bot',
         'data-shape': props.definition.id,
-        'data-color': props.color
+        'data-color': props.color,
+        'data-organic': props.organic?.shape
       })
   }
 })
@@ -48,6 +50,7 @@ describe('member avatar default bot shape', () => {
     expect(markup).toContain('class="open-bot-avatar member-avatar-bot"')
     expect(attribute(markup, 'data-shape')).toBe(expected?.shape.id)
     expect(attribute(markup, 'data-color')).toBe(expected?.color)
+    expect(attribute(markup, 'data-organic')).toBeNull()
     // No black name badge: the initials only appear when a rendition fails.
     expect(markup).not.toContain('class="member-avatar-fallback"')
   })
@@ -59,22 +62,24 @@ describe('member avatar default bot shape', () => {
     )
   })
 
-  it('gives the built-in Pi primary the fixed cat instead of a hash', () => {
+  it('gives the built-in Pi primary the fixed pink ghost instead of a hash', () => {
     const markup = render({ agentId: 'agent-pi', builtinPiPrimary: true })
-    expect(attribute(markup, 'data-shape')).toBe('cat')
-    expect(attribute(markup, 'data-color')).toBe(BUILTIN_PRIMARY_BOT_AVATAR.color)
-    // Another runtime keeps its own hashed shape, not the primary's cat.
+    expect(attribute(markup, 'data-shape')).toBe('ghost')
+    expect(attribute(markup, 'data-color')).toBe('#ec4899')
+    expect(attribute(markup, 'data-organic')).toBeNull()
+    // Without the Core marker even the same id follows the ordinary hash.
     expect(attribute(render({ agentId: 'agent-pi', builtinPiPrimary: false }), 'data-shape'))
       .toBe(defaultBotAvatar('agent-pi')?.shape.id)
   })
 
-  it('renders a saved bot ref exactly as stored', () => {
+  it.each(['star', 'rocket', 'magnifier'])('renders a saved %s exactly as stored, even on the primary', shapeId => {
     const markup = render({
-      avatarRef: botMemberAvatarRef('star', '#f97316', ASSET_ID),
+      avatarRef: botMemberAvatarRef(shapeId, '#f97316', ASSET_ID),
       builtinPiPrimary: true
     })
-    expect(attribute(markup, 'data-shape')).toBe('star')
+    expect(attribute(markup, 'data-shape')).toBe(shapeId)
     expect(attribute(markup, 'data-color')).toBe('#f97316')
+    expect(attribute(markup, 'data-organic')).toBeNull()
   })
 
   it('renders a managed picture and keeps the initials out of the way', () => {

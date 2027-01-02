@@ -78,12 +78,30 @@ export function openBotAvatarShape(id: string): OpenBotAvatarShape | null {
   return SHAPES_BY_ID.get(id) ?? null
 }
 
-/** Existing saved choices must still have a selected swatch in the engine picker. */
-export const OPEN_BOT_AVATAR_COLORS = [
-  '#1f7cf2', '#f97316', '#ec4899', '#8b5cf6', '#1fbf68', '#14b3a5', '#f4c026'
+/** Defaults and the picker share this order. Saved refs use the full catalog above. */
+export const SPIRIT_AVATAR_SHAPE_IDS = [
+  'ghost',
+  'bunny',
+  'cloud',
+  'star',
+  'cat',
+  'witch-hat',
+  'sprout',
+  'book',
+  'chat'
 ] as const
 
-/** Vibrant studio palette for generated faces only. */
+export const SPIRIT_BOT_AVATAR_SHAPES: readonly OpenBotAvatarShape[] =
+  SPIRIT_AVATAR_SHAPE_IDS
+    .map(id => openBotAvatarShape(id))
+    .filter((shape): shape is OpenBotAvatarShape => shape !== null)
+
+/** Preserve all seven swatches for saved choices. */
+export const OPEN_BOT_AVATAR_COLORS = [
+  '#14b3a5', '#ec4899', '#1f7cf2', '#f4c026', '#8b5cf6', '#f97316', '#1fbf68'
+] as const
+
+/** Palette for explicitly requested organic faces only. */
 export const ORGANIC_AVATAR_COLORS = [
   '#ec4899', // Sakura Soul Pink (LOOM signature)
   '#f59e0b', // Grok Bot Translator Amber Gold

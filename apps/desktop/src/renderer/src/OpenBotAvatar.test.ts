@@ -37,7 +37,8 @@ describe('living organic avatars', () => {
 
   it('keeps the primary silhouette and its satellite without a forehead stripe or SMIL', () => {
     const html = renderToStaticMarkup(face({ idleAnimated: true }))
-    expect(primary.organic).toMatchObject({ shape: 'loom', color: '#EC4899' })
+    expect(primary.color).toBe('#ec4899')
+    expect(primary.organic).toMatchObject({ shape: 'loom', color: '#ec4899' })
     expect(html).toContain('class="rok-orb-satellite"')
     expect(html).not.toContain('M21 27Q39')
     expect(html).not.toContain('animateTransform')
@@ -217,6 +218,37 @@ describe('living organic avatars', () => {
 describe('OpenBotAvatar lifecycle', () => {
   beforeEach(() => {
     mountAvatar.mockClear()
+  })
+
+  it('mounts the catalog face without organic and updates its engine mood from the living state', () => {
+    const primary = defaultBotAvatar('pi', true)!
+    const host = document.createElement('div')
+    const root = createRoot(host)
+    const render = (props: Partial<OpenBotAvatarProps>) => act(() => root.render(createElement(OpenBotAvatar, {
+      definition: primary.shape.definition, color: primary.color, label: 'Pi', ...props
+    })))
+    try {
+      render({ livingState: 'finished' })
+      const catalog = host.querySelector('.ln-living-catalog')
+      expect(catalog?.getAttribute('data-bot-shape')).toBe('ghost')
+      expect(catalog?.getAttribute('data-bot-color')).toBe('#ec4899')
+      expect(host.querySelector('[data-organic-shape]')).toBeNull()
+      expect(mountAvatar).toHaveBeenCalledWith(catalog, expect.objectContaining({
+        definition: primary.shape.definition, color: '#ec4899', mood: 'happy'
+      }))
+      const { update } = mountAvatar.mock.results[0].value
+      for (const livingState of ['thinking', 'working', 'searching', 'spawning'] as const) {
+        render({ livingState })
+        expect(update).toHaveBeenLastCalledWith(expect.objectContaining({ mood: 'thinking' }))
+      }
+      render({ livingState: 'waiting' })
+      expect(update).toHaveBeenLastCalledWith(expect.objectContaining({ mood: 'idle' }))
+      render({ livingState: 'thinking', motion: 'happy' })
+      expect(update).toHaveBeenLastCalledWith(expect.objectContaining({ mood: 'happy' }))
+      expect(mountAvatar).toHaveBeenCalledTimes(1)
+    } finally {
+      act(() => root.unmount())
+    }
   })
 
   it('mounts once, pushes updates through update, and destroys exactly once', () => {

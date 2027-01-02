@@ -44,8 +44,10 @@ export function AssistantAvatarPicker({ client, value, disabled, onBusyChange, o
   const en = useInterfaceLanguage() === 'en'
   const saved = assistantAvatarChoice(value)
   const fallback = ASSISTANT_AVATAR_SHAPES[0] ?? null
-  const [shapeId, setShapeId] = useState(saved?.shapeId ?? fallback?.id ?? '')
-  const [color, setColor] = useState(saved?.color ?? fallback?.defaultColor ?? '#f97316')
+  const initialShapeId = saved?.shapeId ?? fallback?.id ?? ''
+  const initialColor = saved?.color ?? fallback?.defaultColor ?? ASSISTANT_AVATAR_COLORS[0]
+  const [shapeId, setShapeId] = useState(initialShapeId)
+  const [color, setColor] = useState(initialColor)
   const [busy, setBusy] = useState(false)
   const [cropSource, setCropSource] = useState<NormalizedMemberAvatarSource | null>(null)
   const [previewShape, setPreviewShape] = useState(false)
@@ -53,15 +55,15 @@ export function AssistantAvatarPicker({ client, value, disabled, onBusyChange, o
   const { url, image, loading } = useManagedAvatarUrl(picture, 'icon', client?.memberAvatars?.read ?? null)
   const [error, setError] = useState('')
   const attempt = useRef(0)
+  // Older saved shapes can still be previewed and reapplied outside the grid.
   const shape = openBotAvatarShape(shapeId) ?? fallback
 
   useEffect(() => () => { attempt.current++ }, [])
   useEffect(() => {
     setPreviewShape(false)
-    if (!saved) return
-    setShapeId(saved.shapeId)
-    setColor(saved.color)
-  }, [value, saved?.shapeId, saved?.color])
+    setShapeId(initialShapeId)
+    setColor(initialColor)
+  }, [value, initialShapeId, initialColor])
   useEffect(() => {
     onBusyChange?.(busy || Boolean(cropSource))
     return () => onBusyChange?.(false)
@@ -117,8 +119,8 @@ export function AssistantAvatarPicker({ client, value, disabled, onBusyChange, o
       <button type="button" className="ln-assistant-avatar-auto" disabled={disabled || busy}
         onClick={() => onChange(null)}>
         <LoomMark/>{uiAttribute(en
-          ? 'Automatic avatar (Sakura pink or a colorful character whose eyes follow your pointer)'
-          : '灵动本命默认（自动匹配樱花粉/多彩灵动体与眼神追踪）')}
+          ? 'Automatic avatar (sakura-pink Little Q for the primary Pi assistant, colorful spirits for other assistants)'
+          : '自动头像（Pi 主助手用樱花粉小 Q，其他助手自动匹配小精灵）')}
       </button>
       <div className="ln-assistant-avatar-shapes" role="group" aria-label={uiAttribute("头像外形")}>
         {ASSISTANT_AVATAR_SHAPES.map(item => <button key={item.id} type="button" className="ln-assistant-avatar-shape"

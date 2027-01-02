@@ -63,11 +63,23 @@ describe('native reference frontend boundaries', () => {
     expect(html).toContain('aria-current="page"');expect(html).toContain('ln-unread-dot')
     expect(html).not.toMatch(/unified-sidebar|camp-nav|mission-rail|使命板|项目目录/)
   })
-  it('uses stable organic silhouettes, unique gradient ids and a dedicated primary face', () => {
+  it('renders the primary as a pink catalog ghost without an organic override', () => {
+    const primary = defaultBotAvatar('agent-1', true)!
+    expect(primary.color).toBe('#ec4899')
+    const html = renderToStaticMarkup(createElement(OpenBotAvatar, {
+      definition: primary.shape.definition, color: primary.color, label: 'Pi'
+    }))
+    expect(html).toContain('class="ln-living-catalog"')
+    expect(html).toContain('data-bot-shape="ghost"')
+    expect(html).toContain('data-bot-color="#ec4899"')
+    expect(html).not.toContain('data-organic-shape')
+  })
+  it('keeps stable silhouettes and unique gradient ids for explicit organic faces', () => {
     const face = defaultBotAvatar('agent-1')!
+    const primary = defaultBotAvatar('agent-1', true)!
     expect(defaultBotAvatar('agent-1')?.organic).toEqual(face.organic)
-    expect(defaultBotAvatar('agent-1', true)?.organic.shape).toBe('loom')
-    expect(defaultBotAvatar('other', true)?.organic.color).toBe(defaultBotAvatar('agent-1', true)?.organic.color)
+    expect(primary.organic).toMatchObject({ shape: 'loom', color: '#ec4899' })
+    expect(defaultBotAvatar('other', true)?.organic.color).toBe(primary.organic.color)
     const avatar = () => createElement(OpenBotAvatar, { definition: face.shape.definition, color: face.color, organic: face.organic, label: 'Nova' })
     const html = renderToStaticMarkup(createElement('div', null, avatar(), avatar()))
     expect(html).toContain(`data-organic-shape="${face.organic.shape}"`)

@@ -5,6 +5,7 @@ import {
   type SaveMemberAvatarAssetInput
 } from '@contracts'
 import type { ThreadClient } from '../camp-client'
+import { OPEN_BOT_AVATAR_SHAPES, SPIRIT_AVATAR_SHAPE_IDS } from '../open-bot-avatar-catalog'
 import {
   ASSISTANT_AVATAR_COLORS,
   ASSISTANT_AVATAR_SHAPES,
@@ -57,10 +58,20 @@ const animated = { kind: 'gif' as const, sourceGif: new Uint8Array([9, 9]), widt
 const crop = { centerX: 0.62, centerY: 0.35, size: 0.48 }
 
 describe('assistant avatar library', () => {
-  it('offers the whole curated shape library and its palette', () => {
-    expect(ASSISTANT_AVATAR_SHAPES.length).toBeGreaterThan(8)
-    expect(ASSISTANT_AVATAR_SHAPES.map(shape => shape.id)).toContain('cat')
-    expect(ASSISTANT_AVATAR_COLORS.length).toBeGreaterThan(3)
+  it('offers the nine spirits starting with a mint ghost and keeps all seven swatches', () => {
+    expect(ASSISTANT_AVATAR_SHAPES.map(shape => shape.id)).toEqual(SPIRIT_AVATAR_SHAPE_IDS)
+    expect(ASSISTANT_AVATAR_SHAPES[0]).toMatchObject({ id: 'ghost', defaultColor: '#14b3a5' })
+    expect(ASSISTANT_AVATAR_COLORS).toEqual([
+      '#14b3a5', '#ec4899', '#1f7cf2', '#f4c026', '#8b5cf6', '#f97316', '#1fbf68'
+    ])
+  })
+
+  it('reads all 22 catalog shapes from saved refs, including those outside the grid', () => {
+    expect(OPEN_BOT_AVATAR_SHAPES).toHaveLength(22)
+    for (const { id } of OPEN_BOT_AVATAR_SHAPES) {
+      const ref = botMemberAvatarRef(id, '#7a7a7a', ASSET_ID)
+      expect(assistantAvatarChoice(ref)).toEqual({ shapeId: id, color: '#7a7a7a' })
+    }
   })
 
   it('reads a saved bot ref back into shape and color, and ignores pictures', () => {
@@ -83,12 +94,13 @@ describe('assistant avatar library', () => {
 })
 
 describe('assistant avatar saving', () => {
-  it('saves a chosen preset as a managed still and returns the bot ref', async () => {
+  it.each(['cat', 'rocket', 'magnifier'])('saves %s as a managed still and returns its bot ref', async shapeId => {
     mockedRasterize.mockClear()
     const { client, save } = store()
-    const ref = await saveAssistantBotAvatar(client, 'cat', '#f4c026')
+    const ref = await saveAssistantBotAvatar(client, shapeId, '#f4c026')
 
-    expect(ref).toBe(botMemberAvatarRef('cat', '#f4c026', ASSET_ID))
+    expect(ref).toBe(botMemberAvatarRef(shapeId, '#f4c026', ASSET_ID))
+    expect(assistantAvatarChoice(ref)).toEqual({ shapeId, color: '#f4c026' })
     expect(mockedRasterize).toHaveBeenCalledTimes(1)
     const [svg, edge] = mockedRasterize.mock.calls[0] as unknown as [string, number]
     expect(svg).toContain('<svg')

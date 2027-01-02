@@ -2,7 +2,8 @@ import { ApprovalDockBar } from './ApprovalDockBar'
 import { ChatFileDeliveryCard } from './ChatFileDeliveryCard'
 import { loadThreadWorkspaceFiles, deliveredFilesByMessage, type ChatDeliveredFile } from './chat-file-delivery'
 import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type TouchEvent as ReactTouchEvent } from 'react'
-import { defaultBotAvatar } from '../default-bot-avatar'
+import { botAccentColor } from '../default-bot-avatar'
+import { assistantAvatarChoice } from './assistant-avatar'
 import { uiAttribute } from '../interface-language'
 import { writeClipboardText } from '../clipboard'
 import type { ActionApprovalView, AgentRunExecutionBlock, AgentRunView, DomainEventView, HostPlatformKey, ThreadMessageView } from '@contracts'
@@ -812,7 +813,8 @@ export function ConversationView({ client, onCapabilitiesChanged, item, snapshot
   const parallelSent = useRef(false)
   const displayAgents = useMemo(() => agents.map(displayAgentCopy), [agents, interfaceLanguage])
   const authorStyles = useMemo(() => new Map(displayAgents.map(author => [author.agentId, {
-    '--ln-author-accent': defaultBotAvatar(author.agentId, author.isBuiltinPiPrimary === true)?.organic.color
+    '--ln-author-accent': assistantAvatarChoice(author.avatarRef)?.color ??
+      botAccentColor(author.agentId, author.isBuiltinPiPrimary === true)
   } as CSSProperties])), [displayAgents])
   const activeAgent = displayAgents.find(agent => agent.agentId === (item?.agentId || snapshot?.thread.defaultLeadAgentId))
   const pendingConfirmation = useMemo(() => new Set(pendingConfirmationIds), [pendingConfirmationIds])

@@ -99,7 +99,6 @@ export function MemberAvatar({
           agentId={agentId}
           definition={botAvatar.shape.definition}
           color={botAvatar.color}
-          organic={generated?.organic}
           // The surrounding member-avatar span owns the accessible name.
           label=""
           className="member-avatar-bot"

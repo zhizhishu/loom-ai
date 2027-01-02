@@ -226,7 +226,7 @@ export async function captureGallery(browser, origin, out) {
       await waitPresent('.ln-settings')
       await waitPresent('h1.ln-settings-title')
       await waitPresent('#notification-push-bark-server')
-      const current = view.key === 'mobile' ? '.ln-settings-current-item[aria-current="page"]' : '.ln-settings-item.is-active[aria-current="page"]'
+      const current = view.key === 'mobile' ? '.ln-settings-current .ln-settings-title' : '.ln-settings-item.is-active[aria-current="page"]'
       await waitPresent(current)
       await browser.wait(q('h1.ln-settings-title') + '.textContent.trim() === "偏好设置" && ' + q(current) + '?.textContent.trim() === "偏好设置"')
       shots.push(await shot('gallery-' + view.key + '-settings', view, 'single-running',

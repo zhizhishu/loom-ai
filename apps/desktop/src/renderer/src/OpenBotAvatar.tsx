@@ -88,7 +88,7 @@ export interface OpenBotAvatarOptions {
   definition: AvatarDefinition
   /** Body color, `#rrggbb` or any CSS color. */
   color: string
-  /** Legacy catalog animation, independent of the organic face states. */
+  /** Explicit engine mood, overriding the one inferred from the living state. */
   motion?: AvatarMotion
   /** Accessible name; empty string marks the avatar decorative. */
   label: string
@@ -158,7 +158,7 @@ export interface LivingAvatarProps {
 export interface OpenBotAvatarProps extends OpenBotAvatarOptions, LivingAvatarProps {
   agentId?: string
   className?: string
-  /** Display-only default. Persisted catalog choices still use their exact engine definition. */
+  /** Optional standalone SVG face instead of the catalog engine. */
   organic?: OrganicAvatar
 }
 
@@ -270,13 +270,19 @@ export function LivingAvatarFrame({ livingState, thinking, showRunningDot, showP
   </span>
 }
 
+function catalogMotionForState(state: BotLivingState): AvatarMotion {
+  if (state === 'finished') return 'happy'
+  if (state === 'thinking' || state === 'working' || state === 'searching' || state === 'spawning') return 'thinking'
+  return 'idle'
+}
+
 export function OpenBotAvatar(props: OpenBotAvatarProps): React.JSX.Element {
   const { organic, className, agentId, label, idleAnimated } = props
   return <LivingAvatarFrame {...props} className={className ? `open-bot-avatar ${className}` : 'open-bot-avatar'}>
     {(state, motion) => organic
       ? <OrganicFace face={organic} label={label} agentId={agentId ?? (label || String(organic.blinkDelay))}
           state={state} animate={motion && (state !== 'idle' || !!idleAnimated)} followPointer={props.followPointer ?? true}/>
-      : <CatalogFace {...props} motion={props.motion ?? (state === 'thinking' ? 'thinking' : 'idle')} reducedMotion={!motion}/>}
+      : <CatalogFace {...props} motion={props.motion ?? catalogMotionForState(state)} reducedMotion={!motion}/>}
   </LivingAvatarFrame>
 }
 
@@ -430,7 +436,7 @@ function OrganicFace({ face, label, agentId, state, animate, followPointer }: {
     </svg>
 }
 
-/** Upstream engine remains mounted only for an explicit catalog choice. */
+/** Default and saved bot avatars share the same engine host. */
 function CatalogFace({
   definition,
   color,
@@ -467,5 +473,5 @@ function CatalogFace({
       reducedMotion: !animate
     })
   }, [definition, color, motion, label, followPointer, still, animate])
-  return <span ref={host} className="ln-living-catalog"/>
+  return <span ref={host} className="ln-living-catalog" data-bot-shape={definition.id} data-bot-color={color}/>
 }

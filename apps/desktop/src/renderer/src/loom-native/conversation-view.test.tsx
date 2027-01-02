@@ -4,10 +4,10 @@ import { createRoot } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ThreadClientProvider, type ThreadClient } from '../camp-client'
-import { defaultBotAvatar } from '../default-bot-avatar'
+import { botAccentColor } from '../default-bot-avatar'
 import type { SpeechRecognitionEventLike } from './voice-draft'
 import type { AgentProfile, ConversationItem, ThreadSnapshot } from './types'
-import type { ActionApprovalView, DomainEventView, LoomArtifact, LoomCandidate, MissionRecord } from '@contracts'
+import { botMemberAvatarRef, type ActionApprovalView, type DomainEventView, type LoomArtifact, type LoomCandidate, type MissionRecord } from '@contracts'
 import { ApprovalRequestCard, ConversationView } from './ConversationView'
 import { ArtifactQuoteChip } from './ArtifactQuote'
 import type { WorkBundle } from './types'
@@ -1133,7 +1133,7 @@ describe('living conversation and message groups', () => {
     expect(quick).toContain('data-animated="true"')
     expect(head).toContain('is-group-start')
     expect(head).toContain('ln-message-author')
-    expect(head).toContain(`--ln-author-accent:${defaultBotAvatar('a1')?.organic.color}`)
+    expect(head).toContain(`--ln-author-accent:${botAccentColor('a1')}`)
     expect(head).toMatch(/>Nova<\/span><time datetime="[^"]+"/i)
     expect(middle).toContain('is-group-middle')
     for (const part of [head, middle]) {
@@ -1144,6 +1144,21 @@ describe('living conversation and message groups', () => {
     expect(end).toContain('class="ln-message-avatar"')
     expect(end).toContain('data-animated="true"')
     for (const part of [middle, end]) expect(part).not.toContain('ln-message-author')
+  })
+
+  it('matches the built-in primary author accent to the pink ghost', () => {
+    const html = view(optionalThread({ messages: [reply()] }), item(), null, {
+      agents: [{ ...nova, isBuiltinPiPrimary: true }]
+    })
+    expect(html).toContain('--ln-author-accent:#ec4899')
+  })
+
+  it('matches a saved bot color even when it overrides the primary ghost', () => {
+    const avatarRef = botMemberAvatarRef('rocket', '#7a7a7a', '00000000-0000-4000-8000-000000000001')
+    const html = view(optionalThread({ messages: [reply()] }), item(), null, {
+      agents: [{ ...nova, isBuiltinPiPrimary: true, avatarRef }]
+    })
+    expect(html).toContain('--ln-author-accent:#7a7a7a')
   })
 
   it.each(['你好', '新任务：帮我检查文档', '顺便兼容一下手机', '换个方法：先跑测试'])('leaves routing advice to Dual-Brain when enabled: %s', draft => {
