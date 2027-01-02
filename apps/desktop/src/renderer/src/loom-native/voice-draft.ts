@@ -97,8 +97,18 @@ export function resolveVoiceHost(scope?: unknown): VoiceHost {
   return {}
 }
 
+export function isElectronVoiceHost(host: VoiceHost): boolean {
+  const nav = host.navigator
+  if (!nav || typeof nav !== 'object') return false
+  const ua = (nav as { userAgent?: unknown }).userAgent
+  return typeof ua === 'string' && /\bElectron\//i.test(ua)
+}
+
 export function getSpeechRecognitionConstructor(scope?: unknown): SpeechRecognitionConstructorLike | null {
   const host = resolveVoiceHost(scope)
+  // Electron does not initialize Chrome's SodaInstaller singleton; probing
+  // SpeechRecognition.available({ processLocally: true }) aborts/hangs the Electron target.
+  if (isElectronVoiceHost(host)) return null
   for (const key of ['SpeechRecognition', 'webkitSpeechRecognition'] as const) {
     const ctor = host[key]
     if (typeof ctor === 'function') return ctor as unknown as SpeechRecognitionConstructorLike
