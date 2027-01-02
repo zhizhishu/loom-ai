@@ -8,10 +8,11 @@ const COMMANDS = [
   { id: 'canvas', icon: 'canvas', label: '打开无限画布', en: 'Open canvas' },
   { id: 'automations', icon: 'clock', label: '打开定时任务', en: 'Open automations' },
   { id: 'settings', icon: 'settings', label: '打开设置中心', en: 'Open settings' },
+  { id: 'model', label: '/model', zh: '打开角色详情与模型切换', en: 'Open bot profile & model settings', icon: 'sparkle' },
   { id: 'clear', icon: 'close', label: '清空当前输入草稿', en: 'Clear draft' }
-] as const satisfies readonly { id: string; icon: IconName; label: string; en: string }[]
+] as const
 
-export type SlashCommand = typeof COMMANDS[number]
+export type SlashCommand = { id: typeof COMMANDS[number]['id']; icon: IconName; label: string; zh?: string; en: string }
 
 type SlashCapabilities = { hasShell?: boolean; canFind?: boolean; canStop?: boolean }
 
@@ -23,6 +24,7 @@ export function slashCommandsForDraft(draft: string, { hasShell = false, canFind
     if (!id.startsWith(prefix)) return false
     switch (id) {
       case 'work':
+      case 'model':
       case 'clear': return true
       case 'find': return canFind
       case 'stop': return canStop

@@ -1,25 +1,24 @@
 import { ApprovalDockBar } from './ApprovalDockBar'
 import { ChatFileDeliveryCard } from './ChatFileDeliveryCard'
 import { loadThreadWorkspaceFiles, deliveredFilesByMessage, type ChatDeliveredFile } from './chat-file-delivery'
-import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type TouchEvent as ReactTouchEvent } from 'react'
-import { composerDocumentFromText, validateComposerDocument } from '../composer-document'
+import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type TouchEvent as ReactTouchEvent } from 'react'
+import { defaultBotAvatar } from '../default-bot-avatar'
 import { uiAttribute } from '../interface-language'
 import { writeClipboardText } from '../clipboard'
 import type { ActionApprovalView, AgentRunExecutionBlock, AgentRunView, DomainEventView, HostPlatformKey, ThreadMessageView } from '@contracts'
 import type { AgentProfile, ArtifactSelection, ConversationItem, ThreadSnapshot, WorkBundle } from './types'
 import type { ThreadClient } from '../camp-client'
 import type { RuntimeSetupRead } from './runtime-setup-service'
-import { ComposerModelPicker, type ComposerModelCatalog, type RuntimeSaved } from './ComposerModelPicker'
+import type { RuntimeSaved } from './ComposerModelPicker'
 import { AgentMarkdown } from './AgentMarkdown'
 import { AgentOpenUiProvider, type AgentOpenUiHost } from './AgentOpenUiButton'
 import { PiQuestionCard } from './PiQuestionCard'
 import { questionKey, type PiAnswer, type PiQuestion } from './pi-questions'
 import { Avatar, type BotLivingState } from './Avatar'
-import { TaskCapsule } from './TaskCapsule'
 import { GroupAvatar } from './GroupAvatar'
 import { ContextActionMenu, type ContextActionItem } from './ContextActionMenu'
 import { useSortableList } from './useSortableList'
-import { composerRecipients, mentionRecipient } from './group-mentions'
+import { composerRecipients } from './group-mentions'
 import { parallelEligible, parallelRecipients, parallelRosterIssue, type ParallelReason } from './parallel-targets'
 import { MentionPopup } from './MentionPopup'
 import { ComposerVoiceButton } from './ComposerVoiceButton'
@@ -65,8 +64,7 @@ import type { ComputerAgentPort } from './host-services'
 import { CURRENT_USER_LABEL, HOST_DEFAULT_ROOT_LABEL, displayAgentCopy } from '../seed-copy'
 import { formatThreadTitle } from '../camp-title'
 import { steerTargetsFor, type SendThreadMessageInput } from './service'
-import { classifyMidturn, isActiveRootRun } from './progress-question'
-import { ForegroundAsk, useForegroundAsk } from './ForegroundAsk'
+import { classifyMidturn } from './progress-question'
 import { knownSubagentUsage, subagentUsageText, type SubagentUsage } from './subagent-usage'
 import type { OutgoingSend } from './outgoing-sends'
 import './run-status.css'
@@ -686,6 +684,7 @@ function useConversationGestures(sidebarHidden: boolean, onShowSidebar: () => vo
 
 export type ConversationViewProps = {
   dualBrainAutoRoute?: boolean
+  onToggleProfileDrawer?(): void
   onSlashCommand?: (command: 'new' | 'settings' | 'canvas' | 'automations' | 'work') => void
   /** Scoped and cleared by the foreground controller. Never enters the delivery/steer queue. */
   sidecarPreview?: { sidecarId: string; userText: string; streamingText: string; agentId: string | null } | null
@@ -725,7 +724,7 @@ export type ConversationViewProps = {
   firstRunThreadId?: string | null
 }
 
-export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, onRuntimeSaved, onCapabilitiesChanged, item, snapshot, agents, bundles, loading, sending, draft, files, error, errorDiagnostic = null, quote = null, onRemoveQuote, onDraft, onFiles, onSend, onPrompt, onProfile, onArtifact, onSourceQuote, onShowSidebar, sidebarHidden, onShowWork, inspectorHidden, onAttachment, onPreviewAttachment, onResolveApproval, approvalBusy, reviewExpanded, onToggleReview, onBatchApprove, onBatchReject, onOpenDelivery, onMembers, onEditAssistant, onManageMembers, theme = 'day', onWorkspaceManager, onRetryRun, onConfigureRuntime, onOpenRuntimeSetup, hostPlatform = null, questions = [], onAnswerQuestion, onStopRun, stoppingRunIds = [], onOpenTaskCitation, computerAgents = null, firstRunThreadId = null, outgoing = EMPTY_OUTGOING, pendingConfirmationIds = EMPTY_MESSAGE_IDS, errorRecovery = null, onRecoverFailed, onRetryFailed, onStartNewTask, sidecarPreview = null, dualBrainAutoRoute = false, onSlashCommand }: ConversationViewProps) {
+export function ConversationView({ client, onCapabilitiesChanged, item, snapshot, agents, bundles, loading, sending, draft, files, error, errorDiagnostic = null, quote = null, onRemoveQuote, onDraft, onFiles, onSend, onPrompt, onProfile, onArtifact, onSourceQuote, onShowSidebar, sidebarHidden, onShowWork, inspectorHidden, onAttachment, onPreviewAttachment, onResolveApproval, approvalBusy, reviewExpanded, onToggleReview, onBatchApprove, onBatchReject, onOpenDelivery, onMembers, onEditAssistant, onManageMembers, theme = 'day', onWorkspaceManager, onRetryRun, onConfigureRuntime, onOpenRuntimeSetup, hostPlatform = null, questions = [], onAnswerQuestion, onStopRun, stoppingRunIds = [], onOpenTaskCitation, firstRunThreadId = null, outgoing = EMPTY_OUTGOING, pendingConfirmationIds = EMPTY_MESSAGE_IDS, errorRecovery = null, onRecoverFailed, onRetryFailed, onStartNewTask, sidecarPreview = null, dualBrainAutoRoute = false, onToggleProfileDrawer, onSlashCommand }: ConversationViewProps) {
   const t = useUiText()
   const interfaceLanguage = useInterfaceLanguage()
   const scroll = useRef<HTMLDivElement>(null)
@@ -785,6 +784,7 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
   const [copyFeedback, setCopyFeedback] = useState<{ id: string; ok: boolean } | null>(null)
   const [chatNotice, setChatNotice] = useState('')
   const [progressExpanded, setProgressExpanded] = useState(false)
+  const returnToComposer = useRef(false)
   const copyRequest = useRef(0)
   const copyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   useEffect(() => {
@@ -811,6 +811,9 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
   const [parallelChoice, setParallelChoice] = useState<{ client: ThreadClient | undefined; context: string; picked: string[] } | null>(null)
   const parallelSent = useRef(false)
   const displayAgents = useMemo(() => agents.map(displayAgentCopy), [agents, interfaceLanguage])
+  const authorStyles = useMemo(() => new Map(displayAgents.map(author => [author.agentId, {
+    '--ln-author-accent': defaultBotAvatar(author.agentId, author.isBuiltinPiPrimary === true)?.organic.color
+  } as CSSProperties])), [displayAgents])
   const activeAgent = displayAgents.find(agent => agent.agentId === (item?.agentId || snapshot?.thread.defaultLeadAgentId))
   const pendingConfirmation = useMemo(() => new Set(pendingConfirmationIds), [pendingConfirmationIds])
   const messages = useMemo(() => snapshot?.messages.filter(message => !message.withdrawn) ?? [], [snapshot?.messages])
@@ -860,7 +863,6 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
   const pendingApprovalRunIds = (snapshot?.approvals ?? []).filter(approval => approval.status === 'pending').map(approval => approval.agentRunId)
   const waitingRuns = new Set([...pendingQuestions.map(question => question.agentRunId), ...pendingApprovalRunIds])
   const running = useMemo(() => snapshot?.agentRuns.filter(run => ['running', 'queued', 'waiting'].includes(run.status)) ?? [], [snapshot?.agentRuns])
-  const activeRootRuns = useMemo(() => running.filter(isActiveRootRun), [running])
   const wakeLines = useMemo(() => snapshot ? wakeRestoreLines(snapshot, displayAgents) : [], [snapshot, displayAgents])
   const terminalRuns = useMemo(() => snapshot?.agentRuns.filter(run => ['succeeded', 'failed', 'cancelled'].includes(run.status)) ?? [], [snapshot?.agentRuns])
   // 最近一次运行：失败时仍在末尾保留可操作的失败卡；终态事实本身进入上面的时间流。
@@ -902,8 +904,6 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
   // 两位以上在册成员才算群聊。群的称呼挂在群上，不挂在其中某一位助手身上。
   const members = snapshot?.members.filter(member => member.membershipStatus === 'active') ?? []
   const isGroup = members.length > 1
-  const composerAgentId = isGroup ? mentionRecipient(draft, rawActiveMembers) : activeAgent?.agentId
-  const composerAgent = displayAgents.find(agent => agent.agentId === composerAgentId) ?? activeAgent
   // Keep the memoized Markdown surface stable through keystrokes and thought deltas.
   const proposalContexts = useMemo(() => {
     if (!client) return null
@@ -915,18 +915,6 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
   // A missing author can save to the library, never enable on the current @recipient.
   const fallbackProposal = useMemo(() => client ? { client, theme, onApplied: onCapabilitiesChanged } : undefined,
     [client, theme, onCapabilitiesChanged])
-  // A group routes messages; it never edits a member's saved settings. During a
-  // thread switch wait for a matching snapshot and the sole member's identity.
-  const canConfigure = item?.threadId
-    ? snapshot?.thread.id === item.threadId && members.length === 1 && members[0].agentId === activeAgent?.agentId
-    : !snapshot && Boolean(item?.agentId)
-  const modelAgent = canConfigure ? activeAgent : undefined
-  const installation = runtimeCatalog?.status === 'ready' && modelAgent?.runtimeConfiguration
-    ? runtimeCatalog.installations.find(row => row.adapterKind === modelAgent.runtimeConfiguration?.adapterKind && row.installationClass === 'managed_default' && row.authScope === 'default') : null
-  const modelCatalog: ComposerModelCatalog = !runtimeCatalog ? { status: 'loading', models: [] }
-    : runtimeCatalog.status === 'error' ? { status: 'error', models: [], error: runtimeCatalog.message }
-    : !installation?.enabled || installation.pathState !== 'valid' ? { status: 'error', models: [] }
-    : { status: 'ready', models: installation.snapshot?.models ?? [] }
   // 群聊的收件人：正文 @ 到的每位成员（去重）或 `@所有人` 的整群广播。没写 @ 时
   // 不造 atom，留给 Core 的 Default 地址（主理人答）。单聊不添成员 atom。
   const addressedRecipients = useMemo(() => isGroup
@@ -951,7 +939,7 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
   // and group sends keep the existing single-send contract.
   const complexBlocked = sending && (files.length > 0 || Boolean(quote) || isGroup)
   const sendLabel = complexBlocked ? t('正在发送')
-    : hasDraftContent ? (steerTargets.length ? t('追加到当前执行') : t('发送消息'))
+    : hasDraftContent ? (!dualBrainAutoRoute && steerTargets.length ? t('追加到当前执行') : t('发送消息'))
     : sending ? t('正在发送') : t('发送消息')
   // @ 补全只在群聊、且会话条目与快照同步时开：单聊、快照缺失、两者不同步一律没有候选。
   const scope = mentionScope(item, snapshot, isGroup)
@@ -982,9 +970,6 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
     onStopRun: deliveryThreadId ? onStopRun : undefined
   }
   const activeRun = running.length === 1 ? running[0] : undefined
-  const composerReady = Boolean(deliveryThreadId && canConfigure && !loading && !approvalBusy
-    && !files.length && !quote && !error && !errorRecovery)
-  // 普通发送在途/回执未确认与隔离快问互不阻塞；草稿路由仍按原条件禁用。
   const ordinarySendInFlight = Boolean(sending || pendingConfirmationIds.length
     || outgoing.some(send => send.status !== 'confirmed'))
   // 同 id、同名也可能是退群后重新加入。名册或档案换版时，旧勾选在这一帧就整批失效。
@@ -1052,79 +1037,15 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
     input.current?.focus()
     onSend(parallelTargets)
   }
-  const composerBaseEligible = composerReady && !ordinarySendInFlight
-  const midturnEligible = Boolean(composerBaseEligible
-    && activeRun?.agentId === activeAgent?.agentId && activeRun?.status === 'running'
-    && !activeRun.waitReason && !waitingRuns.has(activeRun.id) && !pendingQuestions.length && !pendingApprovalRunIds.length
-    && !stoppingRunIds.includes(activeRun.id) && !activeRun.cancelRequestedAt)
+  const midturnEligible = !dualBrainAutoRoute && deliveryThreadId && members.length === 1
+    && activeRun?.status === 'running' && activeRun.agentId === activeAgent?.agentId && members[0].agentId === activeRun.agentId
+    && !activeRun.waitReason && !activeRun.cancelRequestedAt
+    && !stoppingRunIds.includes(activeRun.id) && !pendingQuestions.length && !pendingApprovalRunIds.length
+    && !loading && !approvalBusy && !ordinarySendInFlight && !files.length && !quote && !error && !errorRecovery
   const target = steerTargets.length === 1 ? steerTargets[0] : undefined
   const exactSteer = !!target && !!activeRun && target.agentRunId === activeRun.id
     && target.executionEpoch === activeRun.executionEpoch
   const hint = midturnEligible ? classifyMidturn(draft, exactSteer) : null
-  const showClassifiedHint = Boolean(hint && hint.kind !== 'progress' && (hint.kind !== 'chat' || client)
-    && !(dualBrainAutoRoute === true && (hint.kind === 'separate' || hint.kind === 'chat')))
-  const progressQuestionHint = hint?.kind === 'progress'
-  // Independent quick ask works beside one or many healthy root tasks of the matched single assistant.
-  // It reuses the same safety base as midturn hints without widening single-target steer eligibility.
-  const foregroundAskEligible = Boolean(composerReady && client
-    && activeRootRuns.length > 0 && activeRootRuns.every(run => run.agentId === activeAgent?.agentId
-      && run.status === 'running' && !run.waitReason && !waitingRuns.has(run.id)
-      && !pendingApprovalRunIds.includes(run.id) && !stoppingRunIds.includes(run.id) && !run.cancelRequestedAt)
-    && !pendingQuestions.length && !pendingApprovalRunIds.length)
-  const foregroundScopeKey = activeRootRuns.length
-    ? JSON.stringify([deliveryThreadId, activeAgent?.agentId, activeRootRuns.map(run => [run.id, run.executionEpoch]).sort()])
-    : JSON.stringify([deliveryThreadId, activeRun?.id, activeRun?.executionEpoch])
-  const foregroundAsk = useForegroundAsk({ client: client ?? null, threadId: deliveryThreadId, scopeKey: foregroundScopeKey })
-  const [askMode, setAskMode] = useState(false)
-  const asking = activeSegment === 'chat' && foregroundAskEligible && askMode
-  const returnToComposer = useRef(false)
-  const closeAsk = () => { returnToComposer.current = true; setAskMode(false) }
-  useEffect(() => {
-    if (!foregroundAskEligible || activeSegment !== 'chat') setAskMode(false)
-  }, [foregroundAskEligible, activeSegment])
-  // 单聊里 @ / ＠ 只是正文（提及路由只在多助手群聊生效）；附件和引用仍不算纯文本。
-  const plainDraft = !isGroup && !files.length && !quote
-  const { answer, scope: answerScope } = foregroundAsk
-  const [answerBrought, setAnswerBrought] = useState(false)
-  useEffect(() => { setAnswerBrought(false) }, [answerScope, answer])
-  // `asking` already binds a healthy single chat to its client, thread and active root set.
-  // Bringing text back is not a steer: it needs a valid epoch, not a send target.
-  const canAppendAnswer = asking && !ordinarySendInFlight && plainDraft && !imeComposing && !answerBrought
-    && foregroundAsk.status === 'answered' && !foregroundAsk.pending && Boolean(answerScope.trim())
-    && activeRootRuns.every(run => run.id?.trim() && Number.isSafeInteger(run.executionEpoch) && run.executionEpoch > 0
-      && (!('threadId' in run) || run.threadId === deliveryThreadId))
-  const answerDraft = useMemo(() => {
-    if (!canAppendAnswer || !answer?.trim()) return null
-    const separator = draft && !draft.endsWith('\n') && !answer.startsWith('\n') ? '\n' : ''
-    const text = draft + separator + answer
-    return { text, fits: validateComposerDocument(composerDocumentFromText(text)) }
-  }, [canAppendAnswer, draft, answer])
-  // Only the committed editor may accept a click, even if A → B → A restores identical text and scope.
-  const currentBring = useRef<((value: string, scope: string) => void) | null>(null)
-  const bringAnswerToDraft = (value: string, scope: string) => {
-    if (currentBring.current !== bringAnswerToDraft || composing.current || !answerDraft?.fits
-      || scope !== answerScope || value !== answer) return
-    currentBring.current = null
-    setAnswerBrought(true)
-    onDraft(answerDraft.text)
-    closeAsk()
-  }
-  useLayoutEffect(() => {
-    currentBring.current = bringAnswerToDraft
-    return () => { currentBring.current = null }
-  })
-  // Explicit switcher actions only: default composer Enter/send remains untouched.
-  const canSupplementFromForeground = Boolean(midturnEligible && exactSteer && plainDraft && draft.trim())
-  const supplementScopeKey = canSupplementFromForeground && activeRun && target
-    ? JSON.stringify([deliveryThreadId, activeAgent?.agentId, activeRun.id, activeRun.executionEpoch, target.agentRunId, target.executionEpoch])
-    : null
-  const supplementFromForeground = () => {
-    if (!composing.current && asking && canSupplementFromForeground) { closeAsk(); sendComposer() }
-  }
-  const canStartNewTaskFromForeground = Boolean(!ordinarySendInFlight && foregroundAskEligible && plainDraft && draft.trim() && onStartNewTask)
-  const startNewTaskFromForeground = () => {
-    if (!composing.current && asking && canStartNewTaskFromForeground) { closeAsk(); onStartNewTask?.(draft) }
-  }
   const [fileList, setFileList] = useState<{ client: ThreadClient; threadId: string; files: ChatDeliveredFile[]; error?: string } | null>(null)
   const [fileRetry, setFileRetry] = useState(0)
   const lastMessage = messages.at(-1)
@@ -1198,23 +1119,11 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
     for (const send of outgoing) entries.push({ kind: 'outgoing', key: `outgoing:${send.localId}`, at: send.createdAt, send })
     return entries
   }, [visibleMessages, memberLines, subagentLines, terminalRuns, outgoing])
-  // The final reply may share its one visible portrait with several preceding bubbles.
-  const lastAvatarId = useMemo(() => {
-    if (tail?.authorType !== 'agent') return null
-    let first = tail
-    let index = flowEntries.findLastIndex(entry => entry.kind === 'message' && entry.message === tail)
-    while (index > 0) {
-      const previous = flowEntries[--index]
-      if (previous.kind !== 'message' || !sameMessageGroup(first, previous.message)) break
-      first = previous.message
-    }
-    return first.id
-  }, [flowEntries, tail])
   const lastId = flowEntries[flowEntries.length - 1]?.key
   const hasFailedRun = (snapshot?.agentRuns ?? []).some(run => run.status === 'failed')
   const showStarterEmpty = !loading && !flowEntries.length && !hasFailedRun && !preview && !running.length
   // 换会话就是换候选范围：上一轮的候选和光标区间一律丢掉。
-  useEffect(() => { mentionToken.current = null; setMention(null); setMentionIndex(0); setSegment('chat'); setProgressExpanded(false); setAskMode(false) }, [item?.id, snapshot?.thread.id])
+  useEffect(() => { mentionToken.current = null; setMention(null); setMentionIndex(0); setSegment('chat'); setProgressExpanded(false) }, [item?.id, snapshot?.thread.id])
   const [chatMenu, setChatMenu] = useState<ChatMenu | null>(null)
   const gestures = useConversationGestures(sidebarHidden, onShowSidebar, setChatMenu, JSON.stringify([item?.id, threadId, activeSegment]))
   const headerMenuId = useId()
@@ -1227,7 +1136,7 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
   const slashChoices = slashIndex === null || imeComposing || mentionOpen || parallel ? [] : slashCommandsForDraft(draft, {
     hasShell: Boolean(onSlashCommand), canFind: Boolean(deliveryThreadId),
     canStop: Boolean(leadRun && progress.onStopRun && !leadRun.cancelRequestedAt && !stoppingRunIds.includes(leadRun.id))
-  })
+  }).map(command => command.zh ? { ...command, label: command.zh } : command)
   const slashActiveIndex = Math.min(slashIndex ?? 0, slashChoices.length - 1)
   const slashActive = slashChoices[slashActiveIndex]
   const pickSlash = (command: SlashCommand) => {
@@ -1236,6 +1145,7 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
     onDraft('')
     input.current?.focus()
     switch (command.id) {
+      case 'model': (onToggleProfileDrawer ?? onProfile)(); break
       case 'find': openFind(); break
       case 'stop': if (leadRun) onStopRun?.(leadRun); break
       case 'clear': break
@@ -1269,8 +1179,8 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
     if (!input.current) return
     if (returnToComposer.current) { returnToComposer.current = false; input.current.focus() }
     input.current.style.height = 'auto'
-    input.current.style.height = `${Math.min(180, Math.max(36, input.current.scrollHeight))}px`
-  }, [draft, asking, activeSegment, chatMenu])
+    input.current.style.height = `${Math.min(180, Math.max(24, input.current.scrollHeight))}px`
+  }, [draft, activeSegment, chatMenu])
   useEffect(() => {
     if (!progressExpanded) return
     progressHost.current?.scrollIntoView?.({ block: 'nearest' })
@@ -1392,7 +1302,6 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
     const next = edit ? text : `> ${excerpt}\n\n${draft}`
     setParallelChoice(null)
     setMention(null)
-    if (asking) closeAsk()
     // A modal context menu releases its focus trap only after this click commits.
     if (chatMenu) returnToComposer.current = true
     input.current?.focus()
@@ -1452,15 +1361,17 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
         </button>
       </div>
       <div className="ln-chat-center">
-        <button type="button" className="ln-identity-pill" {...bindItem(headerMenuId)} aria-haspopup="menu" aria-expanded={chatMenu?.id === headerMenuId}
-          data-live-state={headerLivingState === 'idle' ? undefined : headerLivingState} onClick={event => openHeaderMenu(headerMenuId, event.currentTarget)}>
+        <button type="button" className="ln-identity-pill" {...bindItem(headerMenuId)}
+          aria-haspopup={onToggleProfileDrawer ? undefined : 'menu'} aria-expanded={onToggleProfileDrawer ? undefined : chatMenu?.id === headerMenuId}
+          data-live-state={headerLivingState === 'idle' ? undefined : headerLivingState}
+          onClick={event => onToggleProfileDrawer ? onToggleProfileDrawer() : openHeaderMenu(headerMenuId, event.currentTarget)}>
           {isGroup ? <GroupAvatar title={title} members={activeMembers} size={24}/>
             : <Avatar agent={activeAgent} name={title} size={24} livingState={headerLivingState} idleAnimated
                 showRunningDot={running.length > 0 && !pending} showPendingDot={headerLivingState === 'waiting' || headerLivingState === 'blocked'}/>}
           <strong>{title}</strong>{isGroup && <small>{uiAttribute('{0} 位助手', members.length)}</small>}
-          {activeSegment === 'results' && <small>{t('成果')}</small>}<Icon name="down" size={12}/>
+          {activeSegment === 'results' && <small>{t('成果')}</small>}
+          {!onToggleProfileDrawer && <Icon name="down" size={12}/>}
         </button>
-        {activeSegment === 'chat' && running.length > 0 && <TaskCapsule key={threadId} {...progress}/>}
       </div>
       <div ref={headerActions} className="ln-chat-end">
         {activeSegment === 'chat' && snapshot && threadId && item?.threadId === threadId && <ThreadFindBar key={threadId}
@@ -1568,24 +1479,27 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
         const groupedWithNext = sameMessageGroup(message, neighborMessage(1))
         const groupClass = groupedWithPrevious ? groupedWithNext ? ' is-group-middle' : ' is-group-end' : groupedWithNext ? ' is-group-start' : ''
         const senderName = user ? uiAttribute(CURRENT_USER_LABEL) : author?.displayName || message.authorDisplayName || uiAttribute('助手')
+        const portrait = !user && !groupedWithNext && <Avatar agent={author} name={senderName} size={28}
+          idleAnimated={message === tail || entryIndex >= flowEntries.length - 4}/>
         const timeText = new Date(message.createdAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
         // Run citations can still find a completed reply after its redundant event line disappears.
         const completedRun = !user && message.sourceAgentRunId && runById.get(message.sourceAgentRunId)?.status === 'succeeded'
           ? message.sourceAgentRunId : undefined
         return <article className={`ln-message ${user ? 'is-user' : 'is-assistant'} ${handoff ? 'is-record' : ''}${groupClass}`} key={message.id}
           data-message-id={message.id} data-run-id={completedRun} aria-label={`${senderName}，${timeText}`}>
-          {!user && (groupedWithPrevious
+          {!user && (groupedWithNext
             ? <span className="ln-message-avatar is-placeholder" aria-hidden="true" />
             : author && onEditAssistant
               ? <button className="ln-message-avatar" type="button" aria-label={senderName} aria-haspopup="menu"
                   {...bindItem(author.agentId)} onClick={event => {
                     const rect = event.currentTarget.getBoundingClientRect()
                     setChatMenu({ id: author.agentId, point: { x: rect.right, y: rect.bottom } })
-                  }}><Avatar agent={author} name={senderName} size={28} idleAnimated={message.id === lastAvatarId}/></button>
-              : <span className="ln-message-avatar" aria-hidden="true"><Avatar agent={author} name={senderName} size={28} idleAnimated={message.id === lastAvatarId}/></span>)}
+                  }}>{portrait}</button>
+              : <span className="ln-message-avatar" aria-hidden="true">{portrait}</span>)}
           <div className="ln-message-body">
-            {!user && !groupedWithPrevious && <div className="ln-message-header ln-message-author"><span>{senderName}</span><time dateTime={message.createdAt}>{timeText}</time></div>}
-            {/* 思考、工具行与回复共用一个气泡背景；只有该 run 自己的封口块才能进入这个容器。 */}
+            {!user && !groupedWithPrevious && <div className="ln-message-header ln-message-author">
+              <span style={authorStyles.get(message.authorId)}>{senderName}</span><time dateTime={message.createdAt}>{timeText}</time>
+            </div>}
             {handoff && !hasActivity ? messageContent
               : <div className={`ln-message-content${hasActivity ? ' ln-message-with-thinking' : ''}`}>
                 {entries && <ThinkingBubbles entries={entries} live={live}/>}
@@ -1625,7 +1539,7 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
           <span className="ln-message-avatar" aria-hidden="true"><Avatar agent={previewAgent} name={previewName} size={28}
             livingState={preview.streamingText ? 'streaming' : 'thinking'}/></span>
           <div className="ln-message-body">
-            <div className="ln-message-header ln-message-author"><span>{previewName}</span></div>
+            <div className="ln-message-header ln-message-author"><span style={previewAgent && authorStyles.get(previewAgent.agentId)}>{previewName}</span></div>
             <div className="ln-message-content ln-sidecar-text">{preview.streamingText ||
               <span role="status" aria-label={t('思考中…')} className="ln-sidecar-pulse"><i/><i/><i/></span>}</div>
           </div>
@@ -1634,9 +1548,8 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
       {deliveryThreadId && running.length > 0 && <div ref={progressHost}>
         <RunProgress {...progress} livingState={headerLivingState}
           leadAgent={displayAgents.find(agent => agent.agentId === leadRun?.agentId) ?? null}
-          expanded={progressExpanded}
-          onExpandedChange={open => { setProgressExpanded(open); if (!open) setAskMode(false) }}
-          questionHint={progressQuestionHint && !progressExpanded}/>
+          expanded={progressExpanded} onExpandedChange={setProgressExpanded}
+          questionHint={hint?.kind === 'progress' && !progressExpanded}/>
       </div>}
       {wakeLines.map(line => <p key={`wake:${line.recipientAgentId}`} className="ln-wake-restore" role={line.working ? 'status' : 'alert'} data-state={line.state}>{line.label}</p>)}
       {endedRun?.status === 'failed' && <RunFailure run={endedRun} runs={snapshot?.agentRuns ?? []} agent={displayAgents.find(agent => agent.agentId === endedRun.agentId) ?? null} sending={sending} onRetry={retryHint ? undefined : onRetryRun} retryHint={retryHint} onConfigure={onConfigureRuntime} onOpenRuntimeSetup={onOpenRuntimeSetup} platform={hostPlatform}/>}
@@ -1672,23 +1585,7 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
             key={a.id} approval={a} agentName={displayAgents.find(agent=>agent.agentId===a.agentId)?.displayName ?? a.agentId}
             busy={approvalBusy} onResolve={onResolveApproval}/>)}
       {resolvedApproval && <p className="ln-approval-result" data-slot="approval-result" data-state={resolvedApproval.status} aria-label={`${approvalStatusLabel(resolvedApproval.status, resolvedApproval.resolutionCode)}的授权`}><Icon name={resolvedApproval.status === 'approved' ? 'check' : 'blocked'} size={14}/><span>{resolvedApproval.actionSummary}</span><em>{approvalStatusLabel(resolvedApproval.status, resolvedApproval.resolutionCode)}</em></p>}
-      {asking && <ForegroundAsk
-          key={foregroundAsk.scope}
-          onClose={closeAsk}
-          controller={foregroundAsk}
-          draft={ordinarySendInFlight ? '' : draft}
-          plainText={!ordinarySendInFlight && plainDraft}
-          canBringAnswerToDraft={Boolean(answerDraft?.fits)}
-          onBringAnswerToDraft={bringAnswerToDraft}
-          canSupplement={canSupplementFromForeground}
-          onSupplement={supplementFromForeground}
-          supplementKey={supplementScopeKey}
-          canStartNewTask={canStartNewTaskFromForeground}
-          onStartNewTask={startNewTaskFromForeground}/>}
-      {answerDraft && !answerDraft.fits && <p className="ln-composer-hint" role="status">
-        {t('追加后将超过草稿上限，原草稿未更改。')}
-      </p>}
-      {activeSegment === 'chat' && !asking && <form className="ln-composer"
+      {activeSegment === 'chat' && <form className="ln-composer"
         onKeyDown={event => {
           if (!parallel || event.key !== 'Escape' || event.defaultPrevented || composing.current || event.nativeEvent.isComposing || event.keyCode === 229) return
           event.preventDefault(); event.stopPropagation(); cancelParallel()
@@ -1708,7 +1605,7 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
         onPaste={event => { if (pasteAttachments(event.clipboardData, files, onFiles)) { event.preventDefault(); event.stopPropagation() } }} onSubmit={event => { event.preventDefault(); if (!complexBlocked && !composing.current && (draft.trim() || files.length)) sendComposer() }}>
         {quote && onRemoveQuote && <ArtifactQuoteChip quote={quote} onRemove={onRemoveQuote}/>}
         <PendingAttachments files={files} onRemove={onFiles}/>
-        {showClassifiedHint && hint && <div className="ln-composer-hint" data-slot="midturn-suggestion"
+        {hint && hint.kind !== 'progress' && <div className="ln-composer-hint" data-slot="midturn-suggestion"
           key={JSON.stringify([deliveryThreadId, activeRun?.id, activeRun?.executionEpoch, hint.kind])}>
           {hint.kind === 'separate'
             ? <div>
@@ -1717,16 +1614,7 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
                   onClick={() => { if (!composing.current && input.current?.value === draft) onStartNewTask(draft) }}>{t('另起新任务')}</button>}
               </div>
             : hint.kind === 'chat'
-              ? <div>
-                  <small>{t('这是闲聊，可带入前台快问，不会发送。')}</small>
-                  <button type="button" className="ln-action" data-testid="midturn-foreground" onClick={() => {
-                    if (!composing.current && input.current?.value === draft) {
-                      setProgressExpanded(true)
-                      setAskMode(true)
-                      if (!foregroundAsk.pending && !foregroundAsk.text.length) foregroundAsk.setText(draft)
-                    }
-                  }}>{t('带入前台快问')}</button>
-                </div>
+              ? <small>{exactSteer ? t('追加到当前执行') : t('排队发送')}</small>
               : <button type="button" data-testid="midturn-action" onClick={() => {
                   if (!composing.current && input.current?.value === draft) sendComposer()
                 }}>{hint.kind === 'redirect' ? t('发送改向说明（不停止运行）') : t('发送补充到当前执行')}</button>}
@@ -1752,6 +1640,8 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
             autoFocus={invalidParallelRoster} onClick={cancelParallel}>{t('取消')}</button>
         </div>}
         <footer className="ln-composer-footer"><div className="ln-composer-left">
+          <input ref={fileInput} type="file" multiple accept={USER_ATTACHMENT_ACCEPT} hidden onChange={event => { addPickedAttachments(event.target.files, files, onFiles); event.target.value = '' }}/>
+          <IconButton icon="plus" label={t('添加附件，也可以直接粘贴图片')} onClick={() => fileInput.current?.click()}/>
           {isGroup && activeMembers.length > 0 && <IconButton icon="at" label={t('提及助手')} onClick={() => insertMention()}/>}
           {isGroup && activeMembers.length > 1 && <IconButton icon="people" className="ln-parallel-trigger" label={t('并行交给…')} active={!!parallel} onClick={() => {
             if (composing.current) return
@@ -1760,8 +1650,6 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
             parallelSent.current = false
             setParallelChoice({ client, context: parallelContext(), picked: [] })
           }}/>}
-          <input ref={fileInput} type="file" multiple accept={USER_ATTACHMENT_ACCEPT} hidden onChange={event => { addPickedAttachments(event.target.files, files, onFiles); event.target.value = '' }}/>
-          <IconButton icon="plus" label={t('添加附件，也可以直接粘贴图片')} onClick={() => fileInput.current?.click()}/>
         </div>
         <textarea ref={input} value={draft}
           onChange={event => { onDraft(event.target.value); syncMention(event.target) }}
@@ -1814,11 +1702,6 @@ export function ConversationView({ client, runtimeCatalog, onModelCatalogRetry, 
               event.currentTarget.form?.requestSubmit()
             }
           }}/>
-          {foregroundAskEligible && <button type="button" data-testid="foreground-open" className="ln-action"
-            title={interfaceLanguage === 'en' ? 'Temporary private question' : '无痕临时快问'} onClick={() => { if (!composing.current) setAskMode(true) }}>{t('快问')}</button>}
-          {client && modelAgent && onRuntimeSaved && onModelCatalogRetry &&
-            <ComposerModelPicker key={JSON.stringify([item?.threadId ?? item?.id, modelAgent.agentId])} client={client} agent={modelAgent}
-              permissions={computerAgents} catalog={modelCatalog} theme={theme} onSaved={onRuntimeSaved} onRetry={onModelCatalogRetry}/>}
         <ComposerVoiceButton key={`voice:${JSON.stringify([item?.id, threadId])}`} draft={draft} onDraft={onDraft} onNotice={setChatNotice}/>
         <button className="ln-send-button" type="submit" aria-label={sendLabel} title={!hasDraftContent ? (sending ? t('正在发送') : t('先输入消息或添加附件')) : sendLabel} disabled={!hasDraftContent || complexBlocked}>{(sending && !hasDraftContent) || complexBlocked ? <span className="ln-spinner"/> : <Icon name="up" size={17}/>}</button></footer>
       </form>}

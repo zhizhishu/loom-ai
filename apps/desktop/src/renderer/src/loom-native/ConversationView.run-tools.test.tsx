@@ -184,8 +184,8 @@ async function render(element: ReactElement): Promise<Mounted> {
 const executionReads = (request: ReturnType<typeof fakeClient>['request']): unknown[][] =>
   request.mock.calls.filter(call => String(call[0]).startsWith('agentRunExecution.'))
 
-describe('composer controls follow a single assistant, never a group lead', () => {
-  it('drops old menus on thread changes; no duplicated permission controls or group writes', async () => {
+describe('single-row composer', () => {
+  it('keeps model, thinking and permission controls out of direct and group chats across switches', async () => {
     const { client, request } = fakeClient()
     const modeStatus = vi.fn(async (assistantId: string) => ({ assistantId, mode: 'ask' as const }))
     const setMode = vi.fn(), saved = vi.fn()
@@ -203,34 +203,28 @@ describe('composer controls follow a single assistant, never a group lead', () =
         onAttachment={vi.fn()} onResolveApproval={vi.fn()} approvalBusy={false}/></ThreadClientProvider>
     }
     const { host, rerender, unmount } = await render(screen(['a1']))
-    const expectToolbar = (single: boolean) => {
-      expect(host.querySelectorAll('[data-testid="composer-model"]')).toHaveLength(single ? 1 : 0)
-      expect(host.querySelectorAll('[data-testid="composer-thinking"]')).toHaveLength(single ? 1 : 0)
-      expect(host.querySelector('.ln-composer-footer .ln-permission-chip')).toBeNull()
-      expect(host.querySelectorAll('.ln-send-button')).toHaveLength(1)
+    const expectToolbar = (group = false) => {
+      const footer = host.querySelector('form.ln-composer > .ln-composer-footer')!
+      expect(footer.querySelector('[data-testid="composer-model"], [data-testid="composer-thinking"], .ln-permission-chip')).toBeNull()
+      expect(footer.querySelectorAll('button[data-icon="plus"]')).toHaveLength(1)
+      expect(footer.querySelectorAll('button[data-icon="at"]')).toHaveLength(group ? 1 : 0)
+      expect(footer.querySelectorAll('textarea')).toHaveLength(1)
+      expect(footer.querySelectorAll('.ln-send-button')).toHaveLength(1)
     }
     try {
-      for (const id of ['a1', 'a2', 'a1', 'a2', 'a1']) { await rerender(screen([id])); expectToolbar(true) }
-      expect(modeStatus).not.toHaveBeenCalled()
-      await act(async () => { host.querySelector('[data-testid="composer-model"]')!.dispatchEvent(
-        new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 })) })
-      expect(modeStatus).toHaveBeenCalledWith('a1')
-      expect(document.querySelector('[role="menu"]')?.textContent).toContain('需审批')
+      expectToolbar()
       await rerender(screen(['a1'], 'new-thread-for-same-assistant'))
-      expectToolbar(true)
-      expect(document.querySelector('[role="menu"]')).toBeNull()
+      expectToolbar()
       await rerender(screen(['a1'], 'group', 'a1'))
-      expectToolbar(false)
-      expect(document.querySelector('[role="menu"]')).toBeNull()
+      expectToolbar()
       await rerender(screen(['a1', 'a2'], 'group'))
-      expectToolbar(false)
-      expect(host.querySelector('[aria-label="提及助手"]')).not.toBeNull()
-      expect(modeStatus).toHaveBeenCalledTimes(1)
+      expectToolbar(true)
+      await rerender(screen(['a2']))
+      expectToolbar()
+      expect(modeStatus).not.toHaveBeenCalled()
       expect(setMode).not.toHaveBeenCalled()
       expect(saved).not.toHaveBeenCalled()
       expect(request.mock.calls.some(([name]) => name === 'members.runtime.set')).toBe(false)
-      await rerender(screen(['a2']))
-      expectToolbar(true)
     } finally { unmount() }
   })
 })
