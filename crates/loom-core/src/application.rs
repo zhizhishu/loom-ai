@@ -1441,8 +1441,9 @@ fn publish_sidecar_reply(
     let [StructuredThreadMessageSegment::Text { text: prompt }] = question.as_slice() else {
         anyhow::bail!("invalid_sidecar_question");
     };
-    let address = resolve_group_address(tx, thread, &ThreadMessageAddress::Default, &envelope.actor)?
-        .map_err(|_| anyhow::anyhow!("sidecar_question_rejected"))?;
+    let address =
+        resolve_group_address(tx, thread, &ThreadMessageAddress::Default, &envelope.actor)?
+            .map_err(|_| anyhow::anyhow!("sidecar_question_rejected"))?;
     let recipients = address.agent_ids();
     let addressed = serde_json::to_string(&recipients)?;
     let answer = [StructuredThreadMessageSegment::Text {
@@ -15674,7 +15675,9 @@ impl Core {
             }
             // An old receipt with no matching visible pair must not be rebilled.
             anyhow::ensure!(
-                DomainCommandGateway.replay_if_recorded(&db, &envelope)?.is_none(),
+                DomainCommandGateway
+                    .replay_if_recorded(&db, &envelope)?
+                    .is_none(),
                 "sidecar_reply_unavailable"
             );
             let active = sidecar_live_status(db.connection(), tid)?;
@@ -15704,7 +15707,8 @@ impl Core {
             emit_text(&status);
             status
         } else {
-            let (endpoint, model, env_name) = fastloop_settings(&self.data_dir, FastloopMode::Sidecar)?;
+            let (endpoint, model, env_name) =
+                fastloop_settings(&self.data_dir, FastloopMode::Sidecar)?;
             let api_key = {
                 let db = self.database.lock().await;
                 fastloop_key(db.connection(), &env_name)?
@@ -15767,9 +15771,11 @@ impl Core {
             execution.result.payload
         };
         emit_navigation_invalidated(&self.output, "camp.messages.send", Some(tid));
-        Ok(json!({"threadId":tid, "text":text, "sidecar":true, "sidecarId":sidecar_id,
+        Ok(
+            json!({"threadId":tid, "text":text, "sidecar":true, "sidecarId":sidecar_id,
             "agentId":member.id, "userMessageId":receipt["threadMessageId"],
-            "assistantMessageId":receipt["assistantMessageId"]}))
+            "assistantMessageId":receipt["assistantMessageId"]}),
+        )
     }
 
     async fn send_test_camp_message_request(
@@ -44964,14 +44970,19 @@ for line in sys.stdin:
             let db = tokio::time::timeout(Duration::from_secs(2), core.database.lock())
                 .await
                 .unwrap();
-            assert!(sidecar_recent_messages(db.connection(), &tid).unwrap().is_empty());
+            assert!(
+                sidecar_recent_messages(db.connection(), &tid)
+                    .unwrap()
+                    .is_empty()
+            );
             assert!(events.try_recv().is_err());
         }
         let other = core.clone();
         let duplicate = sidecar_test_request(params.clone());
-        let retry = tokio::spawn(async move {
-            response_for_request(&other, &duplicate, Instant::now()).await
-        });
+        let retry =
+            tokio::spawn(
+                async move { response_for_request(&other, &duplicate, Instant::now()).await },
+            );
         tokio::task::yield_now().await;
         gate.release.notify_one();
         let result = pending.await.unwrap().result.unwrap();
@@ -45074,7 +45085,11 @@ for line in sys.stdin:
             .unwrap();
         assert!(!result["sidecarId"].as_str().unwrap().is_empty());
         {
-            assert_eq!(seen.lock().await.len(), 1, "status must not contact the provider");
+            assert_eq!(
+                seen.lock().await.len(),
+                1,
+                "status must not contact the provider"
+            );
             let status = result["text"].as_str().unwrap();
             assert!(status.contains("1 条工具或步骤记录") && status.contains("命令开始"));
             assert!(status.contains("有问题等你回答") && !status.contains("private"));
@@ -45103,29 +45118,50 @@ for line in sys.stdin:
         let ask = sidecar_test_request(json!({"threadId":tid,"text":"这一轮怎么样？",
             "sidecar":true,"kind":"sidecar_status","sidecarId":"local"}));
         let chat = sidecar_test_request(json!({"threadId":tid,"text":"你好","sidecar":true}));
-        assert!(response_for_request(&core, &chat, Instant::now()).await.error.is_some());
+        assert!(
+            response_for_request(&core, &chat, Instant::now())
+                .await
+                .error
+                .is_some()
+        );
         {
             let db = core.database.lock().await;
-            db.connection().execute_batch(
-                "CREATE TEMP TRIGGER reject_sidecar BEFORE INSERT ON camp_message
+            db.connection()
+                .execute_batch(
+                    "CREATE TEMP TRIGGER reject_sidecar BEFORE INSERT ON camp_message
                  WHEN NEW.author_type='agent' BEGIN SELECT RAISE(ABORT,'reply failed'); END;",
-            ).unwrap();
+                )
+                .unwrap();
         }
-        assert!(response_for_request(&core, &ask, Instant::now()).await.error.is_some());
+        assert!(
+            response_for_request(&core, &ask, Instant::now())
+                .await
+                .error
+                .is_some()
+        );
         let preview: Value = serde_json::from_str(&events.try_recv().unwrap()).unwrap();
         assert_eq!(preview["method"], "muse.fastloop.delta");
         assert!(events.try_recv().is_err());
         {
             let db = core.database.lock().await;
-            let empty: bool = db.connection().query_row(
-                "SELECT last_message_sequence=0 AND NOT EXISTS(
+            let empty: bool = db
+                .connection()
+                .query_row(
+                    "SELECT last_message_sequence=0 AND NOT EXISTS(
                     SELECT 1 FROM camp_message WHERE camp_id=?1) FROM camp WHERE id=?1",
-                [&tid], |r| r.get(0),
-            ).unwrap();
+                    [&tid],
+                    |r| r.get(0),
+                )
+                .unwrap();
             assert!(empty);
-            db.connection().execute_batch("DROP TRIGGER reject_sidecar").unwrap();
+            db.connection()
+                .execute_batch("DROP TRIGGER reject_sidecar")
+                .unwrap();
         }
-        let result = response_for_request(&core, &ask, Instant::now()).await.result.unwrap();
+        let result = response_for_request(&core, &ask, Instant::now())
+            .await
+            .result
+            .unwrap();
         assert!(result["text"].as_str().unwrap().contains("暂时没看到"));
         let delta: Value = serde_json::from_str(&events.try_recv().unwrap()).unwrap();
         assert_eq!(delta["params"]["delta"], result["text"]);
@@ -45168,7 +45204,11 @@ for line in sys.stdin:
         );
         {
             let db = core.database.lock().await;
-            assert!(sidecar_recent_messages(db.connection(), &tid).unwrap().is_empty());
+            assert!(
+                sidecar_recent_messages(db.connection(), &tid)
+                    .unwrap()
+                    .is_empty()
+            );
         }
         write_fastloop_provider(
             &root,
@@ -45189,7 +45229,10 @@ for line in sys.stdin:
         assert_eq!(requests[1]["reasoning"]["effort"], "low");
         assert!(requests[2].get("reasoning").is_none());
         assert!(requests[2].get("reasoning_effort").is_none());
-        assert_eq!(requests[2]["input"], json!([{"role":"user","content":"reject-effort"}]));
+        assert_eq!(
+            requests[2]["input"],
+            json!([{"role":"user","content":"reject-effort"}])
+        );
         assert!(
             requests[2]["instructions"]
                 .as_str()

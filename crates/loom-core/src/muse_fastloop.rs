@@ -104,7 +104,9 @@ pub(crate) enum FastloopMode {
 /// Compatibility for clients predating `kind`. Only unambiguous whole questions
 /// qualify: never swallow an instruction appended to a progress question.
 pub(crate) fn is_pure_status_query(prompt: &str) -> bool {
-    if prompt.chars().count() > 60 || prompt.contains(['\n', '\r', '\u{85}', '\u{2028}', '\u{2029}']) {
+    if prompt.chars().count() > 60
+        || prompt.contains(['\n', '\r', '\u{85}', '\u{2028}', '\u{2029}'])
+    {
         return false;
     }
     let text = prompt
@@ -118,19 +120,50 @@ pub(crate) fn is_pure_status_query(prompt: &str) -> bool {
         return true;
     }
     let mut question = text;
-    for prefixes in [["请问", "你", "您"], ["现在", "目前", "当前"], ["任务", "测试", "你"]] {
-        if let Some(rest) = prefixes.iter().find_map(|prefix| question.strip_prefix(*prefix)) {
+    for prefixes in [
+        ["请问", "你", "您"],
+        ["现在", "目前", "当前"],
+        ["任务", "测试", "你"],
+    ] {
+        if let Some(rest) = prefixes
+            .iter()
+            .find_map(|prefix| question.strip_prefix(*prefix))
+        {
             question = rest.trim_start();
         }
     }
     matches!(
         question,
-        "到哪了" | "到哪一步了" | "到第几步了" | "到哪里了" | "做到哪了" | "做到哪一步了"
-            | "进展到哪了" | "进度到哪了" | "进行到哪一步了" | "进行到第几步了" | "进度"
-            | "进展" | "进度呢" | "进展呢" | "进度如何" | "进展如何" | "进度怎么样"
-            | "进度怎么样了" | "进展怎么样" | "进展怎么样了" | "还在跑吗" | "还在运行吗"
-            | "还在做吗" | "还在处理吗" | "还要多久" | "还有多久" | "完成了吗" | "做完了吗"
-            | "跑完了吗" | "卡住了吗"
+        "到哪了"
+            | "到哪一步了"
+            | "到第几步了"
+            | "到哪里了"
+            | "做到哪了"
+            | "做到哪一步了"
+            | "进展到哪了"
+            | "进度到哪了"
+            | "进行到哪一步了"
+            | "进行到第几步了"
+            | "进度"
+            | "进展"
+            | "进度呢"
+            | "进展呢"
+            | "进度如何"
+            | "进展如何"
+            | "进度怎么样"
+            | "进度怎么样了"
+            | "进展怎么样"
+            | "进展怎么样了"
+            | "还在跑吗"
+            | "还在运行吗"
+            | "还在做吗"
+            | "还在处理吗"
+            | "还要多久"
+            | "还有多久"
+            | "完成了吗"
+            | "做完了吗"
+            | "跑完了吗"
+            | "卡住了吗"
     )
 }
 
@@ -991,10 +1024,23 @@ mod tests {
 
     #[test]
     fn only_whole_progress_questions_use_the_legacy_local_path() {
-        for question in ["现在到哪一步了？", "到哪了", "进度怎么样", "还在跑吗", "现在进展到哪了", "STATUS?"] {
+        for question in [
+            "现在到哪一步了？",
+            "到哪了",
+            "进度怎么样",
+            "还在跑吗",
+            "现在进展到哪了",
+            "STATUS?",
+        ] {
             assert!(is_pure_status_query(question), "{question}");
         }
-        for question in ["你是谁", "到哪了？顺便改主题", "还在跑吗\n再跑一次", "翻译进度怎么样", "status and fix it"] {
+        for question in [
+            "你是谁",
+            "到哪了？顺便改主题",
+            "还在跑吗\n再跑一次",
+            "翻译进度怎么样",
+            "status and fix it",
+        ] {
             assert!(!is_pure_status_query(question), "{question}");
         }
     }
@@ -1028,13 +1074,17 @@ mod tests {
                 FastloopDelta::Text(s) => text.push_str(&s),
                 FastloopDelta::Reasoning(_) => panic!("private delta"),
             };
-            for ch in "<think>甲</think>你<THINK>乙<think>丙</think></THINK>好，1 < 2<think>丁</th".chars() {
+            for ch in "<think>甲</think>你<THINK>乙<think>丙</think></THINK>好，1 < 2<think>丁</th"
+                .chars()
+            {
                 let event = if responses {
                     json!({"type":"response.output_text.delta", "delta":ch.to_string()})
                 } else {
                     json!({"choices":[{"delta":{"content":ch.to_string()}}]})
                 };
-                stream.bytes(format!("data: {event}\n\n").as_bytes(), false, &mut collect).unwrap();
+                stream
+                    .bytes(format!("data: {event}\n\n").as_bytes(), false, &mut collect)
+                    .unwrap();
             }
             stream.out.reply.finish_reason = Some("stop".into());
             let reply = stream.finish(false, &mut collect).unwrap();

@@ -5745,7 +5745,9 @@ mod tests {
         }
         assert!(foreign.try_recv().is_err());
         for expected in [1, 2] {
-            assert!(matches!(live.try_recv(), Ok(HubEvent::Invalidate { seq, .. }) if seq == expected));
+            assert!(
+                matches!(live.try_recv(), Ok(HubEvent::Invalidate { seq, .. }) if seq == expected)
+            );
         }
         assert!(live.try_recv().is_err());
         let replay = events.replay(Some(&cursor(EPOCH, 1)));
