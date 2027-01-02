@@ -6,7 +6,7 @@ const ids = (draft: string, options: Parameters<typeof slashCommandsForDraft>[1]
   slashCommandsForDraft(draft, options).map(command => command.id)
 
 describe('slashCommandsForDraft', () => {
-  const commands = ['new', 'work', 'find', 'stop', 'canvas', 'automations', 'settings', 'clear']
+  const commands = ['new', 'work', 'find', 'stop', 'canvas', 'automations', 'settings', 'model', 'clear']
 
   it('keeps the menu order stable and gives every exact command a unique result', () => {
     expect(ids('/')).toEqual(commands)
@@ -18,6 +18,12 @@ describe('slashCommandsForDraft', () => {
     }
   })
 
+  it('describes the model command in both languages', () => {
+    expect(slashCommandsForDraft('/model', all)[0]).toMatchObject({
+      id: 'model', label: '/model', zh: '打开角色详情与模型切换', en: 'Open bot profile & model settings', icon: 'sparkle'
+    })
+  })
+
   it('filters by case-insensitive prefix, not substring', () => {
     expect(ids('/n')).toEqual(['new'])
     expect(ids('/st')).toEqual(['stop'])
@@ -25,14 +31,17 @@ describe('slashCommandsForDraft', () => {
     expect(ids('/C')).toEqual(['canvas', 'clear'])
     expect(ids('/s')).toEqual(['stop', 'settings'])
     expect(ids('/SET')).toEqual(['settings'])
+    expect(ids('/m')).toEqual(['model'])
+    expect(ids('/MODEL')).toEqual(['model'])
+    expect(ids('/odel')).toEqual([])
     expect(ids('/ind')).toEqual([])
     expect(ids('/unknown')).toEqual([])
   })
 
   it('offers only usable commands as shell, thread and stop capabilities change', () => {
-    expect(slashCommandsForDraft('/').map(option => option.id)).toEqual(['work', 'find', 'clear'])
-    expect(ids('/', { canFind: false })).toEqual(['work', 'clear'])
-    expect(ids('/', { canStop: true })).toEqual(['work', 'find', 'stop', 'clear'])
+    expect(slashCommandsForDraft('/').map(option => option.id)).toEqual(['work', 'find', 'model', 'clear'])
+    expect(ids('/', { canFind: false })).toEqual(['work', 'model', 'clear'])
+    expect(ids('/', { canStop: true })).toEqual(['work', 'find', 'stop', 'model', 'clear'])
     expect(ids('/s', { hasShell: true })).toEqual(['settings'])
     expect(ids('/st', { hasShell: true })).toEqual([])
     expect(ids('/ca', {})).toEqual([])
